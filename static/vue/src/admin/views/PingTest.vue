@@ -144,17 +144,11 @@ function getProgressWidth(id: string): string {
 </script>
 
 <template>
-  <div class="ping-test-page fx-stagger">
-    <!-- Header -->
-    <div class="pt-header">
-      <h1 class="pt-title">
-        <svg class="pt-title-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10" />
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-        </svg>
-        {{ t('admin.ping.title') }}
-      </h1>
+  <div class="ping-test-page adm-page fx-stagger">
+    <!-- Header: same title scale as every other admin page; the counts sit in the
+         head, not floating under a 22px wordmark with a globe next to it. -->
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.ping.title') }}</h1>
       <div class="pt-summary">
         <span class="pt-summary-item">
           {{ t('admin.ping.total') }}: <strong>{{ sources.length }}</strong>
@@ -173,7 +167,7 @@ function getProgressWidth(id: string): string {
 
 
     <!-- Source selection -->
-    <div class="pt-section">
+    <div class="pt-section adm-card">
       <div class="pt-section-header">
         <h3>{{ t('admin.ping.sources') }}</h3>
         <button class="pt-btn pt-btn-sm" @click="toggleAllSources">
@@ -190,7 +184,7 @@ function getProgressWidth(id: string): string {
     </div>
 
     <!-- Test type selection -->
-    <div class="pt-section">
+    <div class="pt-section adm-card">
       <div class="pt-section-header">
         <h3>{{ t('admin.ping.testTypes') }}</h3>
         <button class="pt-btn pt-btn-sm" @click="toggleAllTests">
@@ -222,13 +216,16 @@ function getProgressWidth(id: string): string {
       <button v-if="isRunning" class="pt-btn pt-btn-cancel" @click="handleCancel">
         {{ t('common.cancel') }}
       </button>
-      <input
-        v-model="customTag"
-        class="pt-tag-input"
-        :placeholder="t('admin.ping.tagPlaceholder')"
-        :disabled="isRunning"
-        @keyup.enter="handleRun"
-      />
+      <label class="pt-tag-field">
+        <span class="pt-tag-label">{{ t('admin.ping.tagField') }}</span>
+        <input
+          v-model="customTag"
+          class="pt-tag-input"
+          :placeholder="t('admin.ping.tagPlaceholder')"
+          :disabled="isRunning"
+          @keyup.enter="handleRun"
+        />
+      </label>
     </div>
 
     <!-- Error state -->
@@ -243,8 +240,8 @@ function getProgressWidth(id: string): string {
     </div>
 
     <!-- Results table -->
-    <div class="pt-table-wrap">
-      <table class="pt-table">
+    <div class="pt-table-wrap adm-scroll-x">
+      <table class="pt-table adm-table">
         <thead>
           <tr>
             <th class="pt-th-source">{{ t('admin.ping.colSource') }}</th>
@@ -280,11 +277,13 @@ function getProgressWidth(id: string): string {
               </td>
               <td class="pt-cell-status">
                 <SourceTestBar
+                  v-if="runningSources.has(id) || sourceTestResults[id]"
                   :segments="getActiveTests(id).map((test) => ({ key: test, status: getInlineSegStatus(id, test), label: getDotLabel(id, test) }))"
                   :revealed="Object.keys(sourceTestResults[id]?.steps ?? {}).length"
                   :running="runningSources.has(id)"
                   :done="!runningSources.has(id) && sourceTestResults[id]?.status !== 'testing'"
                   :fill-width="getProgressWidth(id)" />
+                <span v-else class="pt-cell-num">—</span>
               </td>
               <td class="pt-cell-num">{{ formatMs(sourceTestResults[id]?.steps?.['ping']?.latency_ms ?? results[id]?.api_latency_ms) }}</td>
               <td class="pt-cell-num">{{ formatMs(sourceTestResults[id]?.steps?.['preview']?.latency_ms ?? results[id]?.download_time_ms) }}</td>
@@ -321,39 +320,10 @@ function getProgressWidth(id: string): string {
 </template>
 
 <style scoped>
-/* ─── Design tokens (matches base.css / admin.css) ─── */
-.ping-test-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
+/* Page frame, title and card are `.adm-*` in admin/style.css. `.ping-test-page`
+   and `.pt-*` remain as hooks for this screen's own pieces. */
 
-/* ─── Header ─── */
-.pt-header {
-  margin-bottom: 20px;
-}
-
-.pt-title {
-  font-family: var(--font);
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  margin: 0 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.pt-title-icon {
-  width: 24px;
-  height: 24px;
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
+/* ─── Header summary ─── */
 .pt-summary {
   display: flex;
   align-items: center;
@@ -416,6 +386,21 @@ function getProgressWidth(id: string): string {
   font-size: 13px;
 }
 
+.pt-tag-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+
+.pt-tag-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text2);
+  white-space: nowrap;
+}
+
 .pt-btn-icon {
   width: 16px;
   height: 16px;
@@ -459,46 +444,19 @@ function getProgressWidth(id: string): string {
 
 /* ─── Table ─── */
 .pt-table-wrap {
-  overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--surface);
 }
 
 .pt-table {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 14px;
   table-layout: fixed;
 }
 
-.pt-table thead tr {
-  background: var(--surface);
-}
-
-.pt-table th {
-  text-align: left;
-  padding: 12px 16px;
-  font-weight: 600;
-  font-size: 11px;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
 .pt-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
   overflow-wrap: break-word;
   word-wrap: break-word;
-}
-
-.pt-table tr:last-child td {
-  border-bottom: none;
 }
 
 /* Column widths */
@@ -527,9 +485,8 @@ function getProgressWidth(id: string): string {
 
 .pt-empty {
   text-align: center;
-  padding: 32px 16px !important;
+  padding: 24px 12px !important;
   color: var(--text2);
-  font-style: italic;
 }
 
 /* ─── Source cell ─── */
@@ -649,28 +606,21 @@ function getProgressWidth(id: string): string {
 }
 
 /* ─── Sections (source & test checkboxes) ─── */
-.pt-section {
-  margin-bottom: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  padding: 16px;
-}
-
 .pt-section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
 .pt-section-header h3 {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text2);
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.06em;
 }
 
 .pt-source-grid,
@@ -835,8 +785,8 @@ function getProgressWidth(id: string): string {
   font-family: var(--font);
   font-size: 14px;
   width: 160px;
+  max-width: 100%;
   transition: border-color var(--transition);
-  margin-left: auto;
 }
 
 .pt-tag-input:focus {
@@ -878,17 +828,35 @@ function getProgressWidth(id: string): string {
 
 /* ─── Responsive ─── */
 @media (max-width: 768px) {
-  .ping-test-page {
-    padding: 16px;
-  }
-
-  .pt-title {
-    font-size: 18px;
-  }
-
   .pt-summary {
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  .pt-actions {
+    flex-wrap: wrap;
+  }
+
+  .pt-actions .pt-btn,
+  .pt-tag-field {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+
+  .pt-tag-input {
+    min-height: 44px;
+    flex: 1;
+    width: auto;
+  }
+
+  /* Five fixed columns do not fit 390px: the table keeps its columns and
+     scrolls inside its bordered box. */
+  .pt-table {
+    min-width: 720px;
+  }
+
+  .pt-checkbox-label {
+    min-height: 44px;
   }
 }
 </style>

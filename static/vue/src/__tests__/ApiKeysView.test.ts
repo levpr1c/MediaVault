@@ -25,15 +25,6 @@ const settings = {
   fetch_backend: { rule34: 'api_raw', danbooru: 'gallerydl' },
 }
 
-const pluginCredentials = {
-  credentials: {
-    myplugin: {
-      username: { type: 'string', title: 'Plugin Login', format: 'text', default: '' },
-      password: { type: 'string', title: 'Plugin Password', format: 'password', default: '' },
-    },
-  },
-}
-
 function mountView() {
   return mount(ApiKeysView, {
     global: {
@@ -45,15 +36,12 @@ function mountView() {
 function stubFetch(overrides?: {
   settings?: unknown
   credStatus?: unknown
-  pluginCreds?: unknown
   setBackend?: MockResponse
 }): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     if (url === '/api/settings') return Promise.resolve(okJson(overrides?.settings ?? settings))
     if (url === '/api/credential_status')
       return Promise.resolve(okJson(overrides?.credStatus ?? { active: 'plain', available: ['KeyringStore', 'plain'] }))
-    if (url === '/api/admin/plugin-credentials')
-      return Promise.resolve(okJson(overrides?.pluginCreds ?? pluginCredentials))
     if (url === '/api/set_credential_backend') {
       return Promise.resolve(overrides?.setBackend ?? okJson({ ok: true, current: 'KeyringStore' }))
     }
@@ -152,15 +140,16 @@ describe('ApiKeysView', () => {
     expect((wrapper.find('.api-cred-option[data-backend="KeyringStore"] input').element as HTMLInputElement).checked).toBe(false)
   })
 
-  it('(d) plugin credential schema fields render from GET /api/admin/plugin-credentials', async () => {
-    stubFetch()
+  it('(d) does not call the deleted plugin-credentials endpoint', async () => {
+    // The plugin system was removed (pass 2c) and `GET /api/admin/plugin-credentials`
+    // answers 404, so the view must not spend a request on it — and the card it fed
+    // (an always-empty schema) must not be in the DOM.
+    const fetchMock = stubFetch()
     const wrapper = mountView()
     await flushPromises()
 
-    const card = wrapper.find('.api-site-card[data-plugin="myplugin"]')
-    expect(card.exists()).toBe(true)
-    expect(card.text()).toContain('Plugin Login')
-    expect(card.text()).toContain('Plugin Password')
-    expect(card.find('input[data-field="password"]').attributes('type')).toBe('password')
+    const urls = (fetchMock.mock.calls as Array<[string]>).map((c) => c[0])
+    expect(urls).not.toContain('/api/admin/plugin-credentials')
+    expect(wrapper.find('.api-site-card[data-plugin]').exists()).toBe(false)
   })
 })

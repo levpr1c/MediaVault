@@ -208,16 +208,14 @@ async function confirmPassword(): Promise<void> {
 </script>
 
 <template>
-  <div class="uv-page fx-stagger">
-    <div class="uv-header">
-      <h1 class="uv-title">{{ t('admin.title.access') }}</h1>
+  <div class="uv-page adm-page fx-stagger">
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.title.access') }}</h1>
       <button class="uv-btn uv-btn-primary uv-add-btn" @click="openAdd">
         <PhUserPlus class="uv-btn-icon" />
         {{ t('admin.access.add') }}
       </button>
     </div>
-
-    <p class="uv-intro">{{ t('admin.access.intro') }}</p>
 
     <div v-if="loadError" class="uv-banner uv-banner-error">
       <PhWarning class="uv-banner-icon" />
@@ -227,8 +225,8 @@ async function confirmPassword(): Promise<void> {
     <div class="uv-card">
       <div v-if="loading && users.length === 0" class="uv-empty">{{ t('common.loading') }}</div>
       <div v-else-if="users.length === 0" class="uv-empty">{{ t('admin.access.empty') }}</div>
-      <div v-else class="uv-table-wrap">
-        <table class="uv-table">
+      <div v-else class="uv-table-wrap adm-scroll-x">
+        <table class="uv-table adm-table">
           <thead>
             <tr>
               <th>{{ t('admin.access.username') }}</th>
@@ -259,13 +257,19 @@ async function confirmPassword(): Promise<void> {
                     class="uv-btn uv-btn-sm uv-expand-btn"
                     :class="{ 'uv-expand-open': isExpanded(u) }"
                     :aria-expanded="isExpanded(u)"
+                    :aria-label="t('admin.access.permissions')"
                     @click="toggleExpand(u)"
                   >
                     <PhCaretDown v-if="isExpanded(u)" class="uv-btn-icon" />
                     <PhCaretRight v-else class="uv-btn-icon" />
                     <span>{{ t('admin.access.permissions') }}</span>
                   </button>
-                  <button class="uv-btn uv-btn-sm uv-password-btn" :title="t('admin.access.setPassword')" @click="openPassword(u)">
+                  <button
+                    class="uv-btn uv-btn-sm uv-password-btn"
+                    :title="t('admin.access.setPassword')"
+                    :aria-label="t('admin.access.setPassword')"
+                    @click="openPassword(u)"
+                  >
                     <PhKey class="uv-btn-icon" />
                     <span>{{ t('admin.access.setPassword') }}</span>
                   </button>
@@ -273,6 +277,7 @@ async function confirmPassword(): Promise<void> {
                     class="uv-btn uv-btn-sm uv-reset-2fa-btn"
                     :disabled="!canReset2fa(u) || reset2faBusy"
                     :title="canReset2fa(u) ? t('admin.access.reset2fa') : t('admin.access.reset2faGodGuard')"
+                    :aria-label="t('admin.access.reset2fa')"
                     @click="openReset2fa(u)"
                   >
                     <PhLockKeyOpen class="uv-btn-icon" />
@@ -282,6 +287,7 @@ async function confirmPassword(): Promise<void> {
                     class="uv-btn uv-btn-sm uv-btn-danger uv-delete-btn"
                     :disabled="!canDelete(u)"
                     :title="canDelete(u) ? '' : t('admin.access.lastAdminGuard')"
+                    :aria-label="t('common.delete')"
                     @click="openDelete(u)"
                   >
                     <PhTrash class="uv-btn-icon" />
@@ -340,14 +346,13 @@ async function confirmPassword(): Promise<void> {
     </div>
 
     <!-- Role presets -->
-    <div class="uv-card uv-presets-card" :class="{ 'uv-presets-open': presetsExpanded }">
+    <div class="uv-card adm-card uv-presets-card" :class="{ 'uv-presets-open': presetsExpanded }">
       <button class="uv-presets-header" @click="togglePresets">
         <PhListChecks class="uv-presets-icon" />
         <span class="uv-presets-title">{{ t('admin.access.presets') }}</span>
         <PhCaretDown v-if="presetsExpanded" class="uv-presets-caret" />
         <PhCaretRight v-else class="uv-presets-caret" />
       </button>
-      <p class="uv-presets-desc">{{ t('admin.access.presetsDesc') }}</p>
 
       <div class="uv-presets-collapse">
         <div class="uv-presets-clip">
@@ -383,14 +388,13 @@ async function confirmPassword(): Promise<void> {
     </div>
 
     <!-- W5-7 download matrix: device preset + server roles per role -->
-    <div class="uv-card uv-matrix-card" :class="{ 'uv-matrix-open': matrixExpanded }">
+    <div class="uv-card adm-card uv-matrix-card" :class="{ 'uv-matrix-open': matrixExpanded }">
       <button class="uv-matrix-header" @click="toggleMatrix">
         <PhDownloadSimple class="uv-matrix-icon" />
         <span class="uv-matrix-title">{{ t('admin.access.downloads') }}</span>
         <PhCaretDown v-if="matrixExpanded" class="uv-matrix-caret" />
         <PhCaretRight v-else class="uv-matrix-caret" />
       </button>
-      <p class="uv-matrix-desc">{{ t('admin.access.downloadsDesc') }}</p>
 
       <div class="uv-matrix-collapse">
         <div class="uv-matrix-clip">
@@ -506,37 +510,9 @@ async function confirmPassword(): Promise<void> {
 </template>
 
 <style scoped>
-.uv-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
-
-/* ─── Header ─── */
-.uv-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.uv-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  margin: 0;
-}
-
-.uv-intro {
-  margin: -6px 0 20px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text2);
-}
+/* Page frame, title and card are `.adm-*` in admin/style.css. `.uv-page` stays
+   as a test-visible hook and adds nothing but its 100%-height removal: the shell
+   owns the scroll container. */
 
 /* ─── Banner ─── */
 .uv-banner {
@@ -562,44 +538,8 @@ async function confirmPassword(): Promise<void> {
 }
 
 /* ─── Card / table (shared uv-card — в style.css) ─── */
-.uv-empty {
-  padding: 32px 16px;
-  text-align: center;
-  color: var(--text2);
-  font-style: italic;
-}
-
 .uv-table-wrap {
   overflow-x: auto;
-}
-
-.uv-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 14px;
-}
-
-.uv-table th {
-  text-align: left;
-  padding: 12px 16px;
-  font-weight: 600;
-  font-size: 11px;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.uv-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
-
-.uv-table tr:last-child td {
-  border-bottom: none;
 }
 
 .uv-table tbody tr:hover td {
@@ -743,8 +683,7 @@ async function confirmPassword(): Promise<void> {
 /* ─── Role presets card + W5-7 download matrix card (shared looks) ─── */
 .uv-presets-card,
 .uv-matrix-card {
-  margin-top: 20px;
-  padding: 24px;
+  margin-top: 0;
 }
 
 .uv-presets-header,
@@ -752,12 +691,15 @@ async function confirmPassword(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  min-height: 32px;
   background: none;
   border: none;
   cursor: pointer;
   padding: 0;
   font-family: var(--font);
   color: var(--text);
+  text-align: left;
 }
 
 .uv-presets-icon,
@@ -779,7 +721,7 @@ async function confirmPassword(): Promise<void> {
   width: 14px;
   height: 14px;
   color: var(--text2);
-  margin-left: 4px;
+  margin-left: auto;
   transition: transform 0.2s ease;
 }
 
@@ -939,23 +881,73 @@ async function confirmPassword(): Promise<void> {
   transform: translateY(0);
 }
 
-/* ─── Responsive ─── */
-@media (max-width: 768px) {
-  .uv-page {
-    padding: 16px;
+/* ─── Responsive ───
+   The users table becomes a stack of records on a phone: the four action
+   buttons were the fourth and fifth columns, i.e. off-screen inside a scroller
+   nobody knows to swipe. Stacked, every control is on screen at once. */
+@media (max-width: 720px) {
+  .uv-table-wrap {
+    overflow: visible;
   }
 
-  .uv-title {
-    font-size: 18px;
+  .uv-table,
+  .uv-table tbody {
+    display: block;
   }
 
-  .uv-header {
-    flex-direction: column;
-    align-items: flex-start;
+  .uv-table thead {
+    display: none;
+  }
+
+  .uv-user-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .uv-user-row td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .uv-actions {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
   }
 
   .uv-actions .uv-btn span {
-    display: none;
+    display: none; /* icon-only: four targets fit one row */
+  }
+
+  .uv-actions .uv-btn {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px;
+  }
+
+  .uv-table td.uv-perm-cell {
+    display: block;
+  }
+
+  .uv-presets-grid,
+  .uv-matrix-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .uv-presets-header,
+  .uv-matrix-header {
+    min-height: 44px;
+  }
+
+  .uv-perm-check {
+    min-height: 32px;
   }
 }
 

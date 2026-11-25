@@ -535,10 +535,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="dash-page fx-stagger">
-    <div class="dash-header">
-      <h1 class="dash-title">{{ t('admin.title.dashboard') }}</h1>
-      <div class="dash-header-right">
+  <div class="dash-page adm-page fx-stagger">
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.title.dashboard') }}</h1>
+      <div class="dash-header-right adm-actions">
         <VaultBadge />
         <span v-if="updatedAt" class="dash-updated">{{ t('admin.dashboard.updated') }}: {{ updatedAt }}</span>
         <button class="dash-btn" :disabled="loading" data-ripple @click="refresh">
@@ -652,30 +652,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.dash-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
+/* Page frame and title are `.adm-*` in admin/style.css. */
 
 /* ─── Header ─── */
-.dash-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 20px;
-}
-
-.dash-title {
-  font-size: 22px;
-  font-weight: 700;
-  margin: 0;
-}
-
 .dash-header-right {
   display: flex;
   align-items: center;
@@ -772,7 +751,7 @@ onUnmounted(() => {
   gap: 6px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   position: relative;
   overflow: hidden;
   will-change: transform;
@@ -826,7 +805,7 @@ onUnmounted(() => {
    обрезал бы overflow:hidden. */
 .dash-chart-card {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--surface);
   padding: 14px 16px;
   position: relative;
@@ -869,7 +848,7 @@ onUnmounted(() => {
 /* ─── Recent activity ─── */
 .dash-activity {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--surface);
   padding: 16px;
 }
@@ -1037,17 +1016,13 @@ onUnmounted(() => {
 
 /* ─── Responsive ─── */
 @media (max-width: 768px) {
-  .dash-page {
-    padding: 16px;
+  .dash-header-right {
+    flex-wrap: wrap;
+    width: 100%;
   }
 
-  .dash-title {
-    font-size: 18px;
-  }
-
-  .dash-header {
-    flex-direction: column;
-    align-items: flex-start;
+  .dash-btn {
+    min-height: 44px;
   }
 }
 </style>

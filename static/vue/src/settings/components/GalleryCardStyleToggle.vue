@@ -24,10 +24,10 @@
      (`masonry | bento`), the PACKING algorithm, per
      `useGalleryToolbarFilters.ts:19-25`. Same word, different meaning. So this
      group is named for what it changes, not for the word the toolbar borrowed:
-     the label is about TILE TAGS, the three options describe WHERE the tags
-     sit ("On tile" / "On hover" / "Below"), and the hint says outright that it
-     is NOT the toolbar's card style. This control is deliberately ABSENT from
-     the toolbar.
+     the label is about TILE TAGS and the three options describe WHERE the tags
+     sit ("On tile" / "On hover" / "Below"). The hint is one line, and it only
+     says where the chips land. This control is deliberately ABSENT from the
+     toolbar.
 
      ── IT WRITES THE MODE, AND BACK-COMPAT IS THE BACKEND'S JOB ──────────────
      `setGalleryCardStyle(next)` posts `{show_gallery_tags: 'card' | 'simple' |
@@ -54,13 +54,12 @@
      on this page uses.
 
      ── THE GROUP WRAPS; IT DOES NOT RUN OFF THE CARD ──────────────────────────
-     `HANDOFF §400`: the page's existing 4-way effects segment already reaches
-     the edge of its card, and `.st-card` clips (`overflow: hidden`) — a control
-     wider than its card loses its first and last characters silently. So this
-     group is `flex-wrap: wrap` with `min-width: 0` on both buttons and
-     `max-width: 100%` on the group: it reflows INSIDE the card instead of
-     being shaved by it. `flex: 1 1 auto` is what lets a two-button group share
-     the row and still wrap below ~360px.
+     `HANDOFF §400`: the page's effects segment already reaches the edge of its
+     card, and a control wider than its row loses its first and last characters
+     silently. So this group is `flex-wrap: wrap` with `min-width: 0` on both
+     buttons and `max-width: 100%` on the group: it reflows INSIDE the card
+     instead of being shaved by it. Below 560px the row stacks — label above,
+     the three options as a full-width grid.
 
      ── IT DOES NOT RESTYLE THE PAGE ──────────────────────────────────────────
      Every token is the settings build's own (`--accent`, `--surface2`,
@@ -115,8 +114,10 @@ async function choose(next: CardMode): Promise<void> {
 
 <template>
   <div class="gcs" :data-card-style="mode">
-    <div class="gcs__label">{{ t('settings.galleryCardStyle.label') }}</div>
-    <p class="gcs__hint">{{ t('settings.galleryCardStyle.hint') }}</p>
+    <div class="gcs__text">
+      <div class="gcs__label">{{ t('settings.galleryCardStyle.label') }}</div>
+      <p class="gcs__hint">{{ t('settings.galleryCardStyle.hint') }}</p>
+    </div>
     <div
       class="gcs__seg"
       role="group"
@@ -141,48 +142,55 @@ async function choose(next: CardMode): Promise<void> {
 </template>
 
 <style scoped>
+/* Same row grammar as SettingsApp's `.st-row`: label left, control right, and
+   the two stack below 560px. The parent's label/hint classes are `scoped` there,
+   so the pair's typography is repeated here instead of borrowed. */
 .gcs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
   min-width: 0;
 }
 
-/* The page's label/hint classes are `scoped` in SettingsApp.vue, so a child
-   component's inner nodes never match them: these two rules repeat the pair's
-   typography here instead of depending on the parent's scope id. */
+.gcs__text {
+  min-width: 0;
+}
+
 .gcs__label {
   display: block;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--text, #e0e0e0);
 }
 
 .gcs__hint {
-  font-size: 12px;
-  color: var(--text2, #999);
   margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text2, #999);
 }
 
 .gcs__seg {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 2px;
   max-width: 100%;
   min-width: 0;
-  margin-top: 10px;
   padding: 3px;
   background: var(--surface2, #2a2a2a);
   border: 1px solid var(--border, #333);
   border-radius: var(--radius, 8px);
 }
 
-/* `flex: 1 1 auto` + `min-width: 0`: the two buttons share the row, each keeps
-   its own width down to the text, and the group wraps rather than overflowing
-   the clipped card. `auto` basis on purpose — an equal split would letterbox
-   "On hover" next to "On tile" for no reason. */
+/* `flex: 1 1 auto` + `min-width: 0`: the three buttons share the row, each keeps
+   its own width down to the text, and the group wraps rather than overflowing. */
 .gcs__btn {
   appearance: none;
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -198,7 +206,7 @@ async function choose(next: CardMode): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: background 0.2s, color 0.2s, border-color 0.2s;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .gcs__btn:hover:not(.gcs__btn--on) {
@@ -206,7 +214,7 @@ async function choose(next: CardMode): Promise<void> {
 }
 
 .gcs__btn--on {
-  background: color-mix(in srgb, var(--accent, #64b5f6) 14%, transparent);
+  background: color-mix(in srgb, var(--accent, #64b5f6) 12%, transparent);
   border-color: var(--accent, #64b5f6);
   color: var(--accent, #64b5f6);
 }
@@ -214,7 +222,21 @@ async function choose(next: CardMode): Promise<void> {
 .gcs__btn:focus-visible {
   outline: none;
   border-color: var(--accent, #64b5f6);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #64b5f6) 18%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #64b5f6) 22%, transparent);
+}
+
+@media (max-width: 560px) {
+  .gcs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .gcs__seg {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .gcs__btn { min-height: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

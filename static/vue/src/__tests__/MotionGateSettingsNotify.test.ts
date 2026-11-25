@@ -147,8 +147,14 @@ describe('A4 — settings build answers prefers-reduced-motion', () => {
     expect(SETTINGS_APP).toContain("import { MotionConfig, motion, useReducedMotion } from 'motion-v'")
   })
 
-  it('no spring survives outside reveal(): 11 bind sites, 0 inline :initial', () => {
-    expect((SETTINGS_APP.match(/v-bind="reveal\(/g) ?? [])).toHaveLength(11)
+  it('no spring survives outside reveal(): every motion node binds reveal(), 0 inline :initial', () => {
+    // Count-free on purpose: the invariant is "every animated node goes through
+    // the ONE gated helper", not a fixed number of cards. A page gaining or
+    // losing a panel must not need this test edited, while a hand-written
+    // `:initial="{ opacity: 0 }"` still fails it.
+    const motionNodes = SETTINGS_APP.match(/<motion\.[a-z]+/g) ?? []
+    expect(motionNodes.length).toBeGreaterThan(0)
+    expect((SETTINGS_APP.match(/v-bind="reveal\(/g) ?? [])).toHaveLength(motionNodes.length)
     expect((SETTINGS_APP.match(/:initial="\{/g) ?? [])).toHaveLength(0)
     expect((SETTINGS_APP.match(/:transition="\{/g) ?? [])).toHaveLength(0)
   })

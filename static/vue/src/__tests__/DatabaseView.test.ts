@@ -86,12 +86,12 @@ afterEach(() => {
 })
 
 describe('DatabaseView', () => {
-  it('(a) tools grid renders all 15 tools', async () => {
+  it('(a) tools grid renders every distinct tool (14: remove_duplicates was a duplicate label)', async () => {
     stubFetch()
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.findAll('.db-tool')).toHaveLength(15)
+    expect(wrapper.findAll('.db-tool')).toHaveLength(14)
   })
 
   it('(b) clear_database confirm → POST /api/clear_database', async () => {
@@ -349,5 +349,60 @@ describe('DatabaseView', () => {
         (x) => x.message === 'No media directory is set — save a folder first' && x.type === 'error',
       ),
     ).toBe(true)
+  })
+})
+/* ═══════════════════════════════════════════════════════════
+ * The panel was restructured (folders first, tools grouped, SFW prose cut).
+ * The failure a restructure invites is the silent one: a control dropped while
+ * its endpoint stays live. These two cases fail if any tool, any folder field or
+ * any SFW control leaves the page.
+ * ═══════════════════════════════════════════════════════════ */
+describe('DatabaseView — no control may disappear', () => {
+  const ALL_TOOLS = [
+    'clear_thumb_cache', 'regenerate_thumbnails', 'generate_missing_thumbnails',
+    'clear_browser_cache', 'clear_tag_cache', 'save_fetched_tags', 'clear_tags',
+    'find_duplicates', 'deduplicate', 'find_samples',
+    'rehash', 'clear_database', 'clear_all', 'delete_all',
+  ]
+
+  it('every tool keeps a button, and every button sits in one of the five groups', async () => {
+    stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    const rendered = wrapper.findAll('.db-tool').map((b) => b.attributes('data-tool'))
+    expect(rendered).toEqual(expect.arrayContaining(ALL_TOOLS))
+    expect(new Set(rendered).size).toBe(ALL_TOOLS.length)
+
+    const groups = wrapper.findAll('.db-tool-group').map((g) => g.attributes('data-group'))
+    expect(groups).toEqual(['thumbs', 'cache', 'tags', 'duplicates', 'data'])
+    // No button lives outside a group: an orphan would render with no heading.
+    const inGroups = wrapper.findAll('.db-tool-group .db-tool')
+    expect(inGroups).toHaveLength(ALL_TOOLS.length)
+  })
+
+  it('every persisted folder setting keeps an input', async () => {
+    stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    const values = wrapper.findAll('[data-folders] .db-folder-grid input').map((i) => (i.element as HTMLInputElement).value)
+    expect(values).toEqual(['/media', 'Gallery', 'Comics', 'Downloads'])
+    expect(wrapper.find('[data-folders] .db-folder-save').exists()).toBe(true)
+  })
+
+  it('SFW panel keeps run / cancel / auto controls and both readouts', async () => {
+    stubFetch()
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-sfw-classify]').exists()).toBe(true)
+    expect(wrapper.find('.db-sfw-run').exists()).toBe(true)
+    expect(wrapper.find('.db-sfw-cancel').exists()).toBe(true)
+    expect(wrapper.find('.db-sfw-auto-box').exists()).toBe(true)
+    expect(wrapper.find('[data-sfw-last-run]').exists()).toBe(true)
+    // The invented explainer paragraphs are gone; the panel is chips + numbers.
+    expect(wrapper.find('.db-sfw-hint').exists()).toBe(false)
+    expect(wrapper.find('.db-sfw-weakness').exists()).toBe(false)
   })
 })

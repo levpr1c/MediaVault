@@ -56,8 +56,8 @@ describe('i18n ru-locale', () => {
     const text = wrapper.text()
     // Заголовок раздела
     expect(text).toContain('Права доступа')
-    // Вводный текст
-    expect(wrapper.find('.uv-intro').text()).toContain('Управление доступом: роли и права пользователей')
+    // Вводного абзаца больше нет: заголовок раздела и колонки сами объясняют экран.
+    expect(wrapper.find('.uv-intro').exists()).toBe(false)
     // Заголовки колонок
     expect(text).toContain('Имя пользователя')
     expect(text).toContain('Действия')

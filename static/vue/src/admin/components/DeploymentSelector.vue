@@ -43,7 +43,7 @@ async function saveDeployment(): Promise<void> {
 
 <template>
   <!-- Права доступа: режим развёртывания -->
-  <div class="uv-card uv-deploy-card">
+  <div class="uv-card adm-card uv-deploy-card">
     <h2 class="uv-deploy-title">{{ t('admin.access.deploymentTitle') }}</h2>
 
     <label class="uv-radio" :class="{ 'uv-radio--selected': deployment === 'personal' }">
@@ -74,15 +74,16 @@ async function saveDeployment(): Promise<void> {
 /* Single-use: весь deploy-сет только здесь (из AccessView удалён).
    Shared uv-card/uv-btn — глобально в admin/style.css. */
 .uv-deploy-card {
-  margin-top: 20px;
-  padding: 24px;
+  margin-top: 0;
 }
 
 .uv-deploy-title {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--text);
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text2);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
 }
 
 .uv-radio {

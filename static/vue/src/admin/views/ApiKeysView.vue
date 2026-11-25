@@ -85,20 +85,11 @@ for (const site of sites) {
   fetchBackend[site.id] = site.backends[0]
 }
 
-// ─── Plugin credentials (schema-driven) ───
-interface PluginField {
-  type?: string
-  title?: string
-  format?: string
-  default?: string
-}
-
-const pluginSchemas = ref<Record<string, Record<string, PluginField>>>({})
-const pluginCreds = reactive<Record<string, Record<string, string>>>({})
-
-function isPluginSecret(field: PluginField): boolean {
-  return field.format === 'password' || field.type === 'password'
-}
+// Plugin credentials are GONE with the plugin system: the endpoint this view
+// used to call (`GET /api/admin/plugin-credentials`) answers 404 since pass 2c,
+// so the third request bought a guaranteed 404 on every page load and the card
+// it fed could never render (its schema was always empty). There is one
+// credential store per site now, and that is all this page owns.
 
 // ─── Credential storage backend (Keyring / plain) ───
 const credBackend = ref('plain')
@@ -120,19 +111,16 @@ function toggleReveal(key: string): void {
 // ─── Load / save ───
 async function loadAll(): Promise<void> {
   try {
-    const [settingsResp, statusResp, pluginResp] = await Promise.all([
+    const [settingsResp, statusResp] = await Promise.all([
       fetch('/api/settings'),
       fetch('/api/credential_status'),
-      fetch('/api/admin/plugin-credentials'),
     ])
     if (!settingsResp.ok) throw new Error(`HTTP ${settingsResp.status}`)
     const settingsData = (await settingsResp.json()) as {
       credentials?: Record<string, Record<string, string>>
       fetch_backend?: Record<string, string>
-      plugin_credentials?: Record<string, Record<string, string>>
     }
     const status = (await statusResp.json()) as { active?: string; available?: string[] }
-    const pluginData = (await pluginResp.json()) as { credentials?: Record<string, Record<string, PluginField>> }
 
     const rawCreds = settingsData.credentials ?? {}
     for (const site of sites) {
@@ -140,17 +128,6 @@ async function loadAll(): Promise<void> {
       for (const f of site.fields) creds[site.id][f.id] = raw[f.id] ?? ''
       const fb = settingsData.fetch_backend ?? {}
       fetchBackend[site.id] = fb[site.id] ?? site.backends[0]
-    }
-
-    const schemas = pluginData.credentials ?? {}
-    pluginSchemas.value = schemas
-    const rawPlugin = settingsData.plugin_credentials ?? {}
-    for (const name of Object.keys(schemas)) {
-      const raw = rawPlugin[name] ?? {}
-      pluginCreds[name] = {}
-      for (const fk of Object.keys(schemas[name])) {
-        pluginCreds[name][fk] = raw[fk] ?? schemas[name][fk]?.default ?? ''
-      }
     }
 
     if (typeof status.active === 'string') credBackend.value = status.active
@@ -167,11 +144,6 @@ function saveAll(): void {
     const body: Record<string, unknown> = {
       credentials: credsOut,
       fetch_backend: { ...fetchBackend },
-    }
-    if (Object.keys(pluginSchemas.value).length > 0) {
-      const pluginOut: Record<string, Record<string, string>> = {}
-      for (const name of Object.keys(pluginSchemas.value)) pluginOut[name] = { ...pluginCreds[name] }
-      body.plugin_credentials = pluginOut
     }
     try {
       const resp = await fetch('/api/settings', {
@@ -222,24 +194,19 @@ onBeforeUnmount(() => {
   for (const site of sites) {
     for (const f of site.fields) creds[site.id][f.id] = ''
   }
-  for (const name of Object.keys(pluginCreds)) {
-    for (const fk of Object.keys(pluginCreds[name])) pluginCreds[name][fk] = ''
-  }
-  pluginSchemas.value = {}
   for (const key of Object.keys(revealed)) delete revealed[key]
 })
 </script>
 
 <template>
-  <div class="api-page fx-stagger">
-    <div class="api-header">
-      <h1 class="api-title">{{ t('admin.title.apiKeys') }}</h1>
+  <div class="api-page adm-page fx-stagger">
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.title.apiKeys') }}</h1>
     </div>
 
     <!-- Per-site credentials -->
-    <div class="api-card">
-      <div class="api-card-title">{{ t('admin.apiKeys.sites') }}</div>
-      <div class="api-card-desc">{{ t('admin.apiKeys.sitesDesc') }}</div>
+    <div class="api-card adm-card">
+      <div class="api-card-title adm-card-title">{{ t('admin.apiKeys.sites') }}</div>
 
       <div v-for="site in sites" :key="site.id" class="api-site-card" :data-site="site.id">
         <div class="api-site-header">
@@ -284,43 +251,9 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
-    <!-- Plugin credentials -->
-    <div v-if="Object.keys(pluginSchemas).length > 0" class="api-card">
-      <div class="api-card-title">{{ t('admin.apiKeys.plugins') }}</div>
-      <div v-for="(fields, name) in pluginSchemas" :key="name" class="api-site-card" :data-plugin="name">
-        <div class="api-site-header">
-          <span class="api-site-name">{{ name }}</span>
-        </div>
-        <div class="api-site-fields">
-          <div v-for="(meta, fk) in fields" :key="fk" class="api-field">
-            <span class="api-field-label">{{ meta.title || fk }}</span>
-            <div class="api-field-row">
-              <input
-                v-model="pluginCreds[name][fk]"
-                class="api-input"
-                :type="revealed[revealKey('plugin', name, fk)] ? 'text' : isPluginSecret(meta) ? 'password' : 'text'"
-                :data-field="fk"
-              />
-              <button
-                v-if="isPluginSecret(meta)"
-                type="button"
-                class="api-reveal-btn"
-                :aria-label="revealed[revealKey('plugin', name, fk)] ? t('admin.apiKeys.hide') : t('admin.apiKeys.reveal')"
-                @click="toggleReveal(revealKey('plugin', name, fk))"
-              >
-                <PhEyeSlash v-if="revealed[revealKey('plugin', name, fk)]" class="api-reveal-icon" />
-                <PhEye v-else class="api-reveal-icon" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Credential storage backend -->
-    <div class="api-card">
-      <div class="api-card-title">{{ t('admin.apiKeys.credBackend') }}</div>
-      <div class="api-card-desc">{{ t('admin.apiKeys.credBackendDesc') }}</div>
+    <div class="api-card adm-card">
+      <div class="api-card-title adm-card-title">{{ t('admin.apiKeys.credBackend') }}</div>
       <div
         v-for="name in credAvailable"
         :key="name"
@@ -352,50 +285,17 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.api-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
-
-.api-header {
-  margin-bottom: 20px;
-}
-
-.api-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  margin: 0;
-}
-
-.api-card {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  padding: 18px 20px;
-  margin-bottom: 16px;
-}
+/* Page frame, title and card come from `.adm-*`; `.api-card` only keeps the
+   stack offset it needs inside the page. */
 
 .api-card-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
+  /* `.adm-card-title` carries the type; this rule exists so the class keeps a
+     definition of its own rather than being a selector with no styles. */
   margin-bottom: 4px;
 }
 
-.api-card-desc {
-  font-size: 13px;
-  color: var(--text2);
-  margin-bottom: 14px;
+.api-card .api-site-card:first-of-type {
+  margin-top: 12px;
 }
 
 .api-btn {
@@ -440,7 +340,7 @@ onBeforeUnmount(() => {
 /* ─── Site cards ─── */
 .api-site-card {
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--surface2);
   padding: 14px 16px;
   margin-bottom: 12px;
@@ -624,16 +524,19 @@ onBeforeUnmount(() => {
 
 /* ─── Responsive ─── */
 @media (max-width: 768px) {
-  .api-page {
-    padding: 16px;
-  }
-
-  .api-title {
-    font-size: 18px;
-  }
-
   .api-site-fields {
     grid-template-columns: 1fr;
+  }
+
+  .api-btn,
+  .api-input,
+  .api-reveal-btn {
+    min-height: 44px;
+  }
+
+  .api-save-btn {
+    width: 100%;
+    justify-content: center;
   }
 }
 </style>

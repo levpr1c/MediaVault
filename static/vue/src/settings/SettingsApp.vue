@@ -13,12 +13,11 @@ const store = useSettingsStore()
 const { notify } = useNotify()
 
 // ─── Motion gate (A4) ───────────────────────────────────────────────────────
-// motion-v's own default is `reducedMotion: 'never'`, so the eleven springs this
-// file used to hardcode ignored the OS setting completely. `MotionConfig
-// reduced-motion="user"` (template root) makes motion-v collapse POSITIONAL keys
-// (y / scale); opacity is not positional and would still fade, so `reveal()`
-// below also zeroes the transition and skips `initial`. Same idiom as
-// LightboxToolbar.vue / PageFilmstrip.vue.
+// motion-v's own default is `reducedMotion: 'never'`, so the springs below would
+// ignore the OS setting completely. `MotionConfig reduced-motion="user"` (template
+// root) makes motion-v collapse POSITIONAL keys (y / scale); opacity is not
+// positional and would still fade, so `reveal()` also zeroes the transition and
+// skips `initial`. Same idiom as LightboxToolbar.vue / PageFilmstrip.vue.
 const reduceMotion = useReducedMotion()
 
 interface Reveal {
@@ -27,9 +26,10 @@ interface Reveal {
   transition: { duration: number } | { type: 'spring'; stiffness: number; damping: number; delay?: number }
 }
 
-/** Entrance for a section (y 20, 240/24) or a card (y 14, 220/22).
- *  Delays are the hand-tuned cascade the restyle shipped with — kept as-is. */
-function reveal(kind: 'section' | 'card', delay = 0): Reveal {
+/** Entrance for a group (one per section) or a panel (one per card).
+ *  Everything that animates is routed through here, so no spring can be written
+ *  inline and skip the reduced-motion gate. */
+function reveal(kind: 'section' | 'panel', delay = 0): Reveal {
   if (reduceMotion.value) {
     return { initial: false, animate: { opacity: 1, y: 0 }, transition: { duration: 0 } }
   }
@@ -37,7 +37,7 @@ function reveal(kind: 'section' | 'card', delay = 0): Reveal {
     ? { stiffness: 240, damping: 24 }
     : { stiffness: 220, damping: 22 }
   return {
-    initial: { opacity: 0, y: kind === 'section' ? 20 : 14 },
+    initial: { opacity: 0, y: kind === 'section' ? 12 : 8 },
     animate: { opacity: 1, y: 0 },
     transition: { type: 'spring', ...spring, delay },
   }
@@ -99,6 +99,11 @@ async function run(action: () => Promise<void>, successMsg: string): Promise<voi
 
 function onThemeChange(theme: string): void {
   themeChoice.value = theme
+  // Apply it to THIS page immediately, exactly as the shared AppHeader does.
+  // Without this the button only wrote the setting: the page kept its old
+  // colours until the next load, so a freshly selected "Light" sat on a dark
+  // screen and looked like a control that did nothing.
+  document.documentElement.setAttribute('data-theme', theme)
   void run(() => store.setTheme(theme), t('settings.saved'))
 }
 
@@ -247,191 +252,148 @@ function cancelDisable2fa(): void {
 
 <template>
   <!-- A4: motion-v defaults to `reducedMotion: "never"`; this is what makes the
-       eleven springs above obey the OS setting instead of ignoring it. -->
+       springs below obey the OS setting instead of ignoring it. -->
   <MotionConfig reduced-motion="user" :skip-animations="reduceMotion">
     <div class="st-shell">
-      <!-- Общий хедер (D2): единый AppHeader как в Admin/MV/CM -->
       <AppHeader app="mv" brand="#6366f1" />
 
       <div class="st-settings">
-        <!-- Blob atmospheric background -->
-        <div class="st-bg" aria-hidden="true">
-          <div class="st-blob st-blob--a" />
-          <div class="st-blob st-blob--b" />
-        </div>
+        <!-- ─── APPEARANCE ─── -->
+        <motion.section class="st-section" v-bind="reveal('section')">
+          <h2 class="st-section-title">{{ t('settings.tabs.appearance') }}</h2>
 
-        <!-- ─── APPEARANCE SECTION ─── -->
-        <motion.section
-          class="st-section"
-          :style="{ '--sec-accent': 'var(--accent-settings, #38bdf8)' }"
-          v-bind="reveal('section')"
-        >
-          <div class="st-section-head">
-            <span class="st-section-dot" />
-            <h2 class="st-section-title">{{ t('settings.tabs.appearance') }}</h2>
-          </div>
-
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.05)"
-          >
-            <div class="st-card-title">{{ t('settings.language.label') }}</div>
-            <div class="st-row st-row-wrap">
-              <button
-                v-for="lg in ['en', 'ru']" :key="lg" type="button"
-                class="st-btn st-btn-outline st-lang-btn"
-                :class="{ 'st-btn-active': languageChoice === lg }"
-                @click="onLanguageChange(lg)"
-              >
-                {{ t(`settings.language.${lg}`) }}
-              </button>
+          <motion.div class="st-card" v-bind="reveal('panel', 0.04)">
+            <div class="st-row">
+              <span class="st-label" id="st-lang-label">{{ t('settings.language.label') }}</span>
+              <div class="st-row-control" role="group" :aria-labelledby="'st-lang-label'">
+                <button
+                  v-for="lg in ['en', 'ru']" :key="lg" type="button"
+                  class="st-btn st-btn-outline st-lang-btn"
+                  :class="{ 'st-btn-active': languageChoice === lg }"
+                  :aria-pressed="languageChoice === lg ? 'true' : 'false'"
+                  @click="onLanguageChange(lg)"
+                >
+                  {{ t(`settings.language.${lg}`) }}
+                </button>
+              </div>
             </div>
-          </motion.div>
 
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.10)"
-          >
-            <div class="st-card-title">{{ t('settings.theme.label') }}</div>
-            <div class="st-row st-row-wrap">
-              <button
-                v-for="th in ['dark', 'light']" :key="th" type="button"
-                class="st-btn st-btn-outline"
-                :class="{ 'st-btn-active': themeChoice === th }"
-                @click="onThemeChange(th)"
-              >
-                {{ t(`settings.theme.${th}`) }}
-              </button>
+            <div class="st-row">
+              <span class="st-label" id="st-theme-label">{{ t('settings.theme.label') }}</span>
+              <div class="st-row-control" role="group" :aria-labelledby="'st-theme-label'">
+                <button
+                  v-for="th in ['dark', 'light']" :key="th" type="button"
+                  class="st-btn st-btn-outline"
+                  :class="{ 'st-btn-active': themeChoice === th }"
+                  :aria-pressed="themeChoice === th ? 'true' : 'false'"
+                  @click="onThemeChange(th)"
+                >
+                  {{ t(`settings.theme.${th}`) }}
+                </button>
+              </div>
             </div>
-          </motion.div>
 
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.15)"
-          >
-            <div class="st-label">{{ t('settings.effects.label') }}</div>
-            <div class="st-hint">{{ t('settings.effects.description') }}</div>
-            <div class="st-seg" role="group" aria-label="Effects level">
-              <button
-                v-for="n in [3, 2, 1, 0]" :key="n" type="button"
-                class="st-seg-btn"
-                :class="{ 'st-seg-active': effectsLevelChoice === n }"
-                :data-effects-level="n"
-                @click="onLevelChange(n)"
-              >
-                <span class="st-seg-num">{{ n }}</span>
-                <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
-              </button>
+            <div class="st-row">
+              <span class="st-label" id="st-effects-label">{{ t('settings.effects.label') }}</span>
+              <div class="st-seg" role="group" :aria-labelledby="'st-effects-label'">
+                <button
+                  v-for="n in [3, 2, 1, 0]" :key="n" type="button"
+                  class="st-seg-btn"
+                  :class="{ 'st-seg-active': effectsLevelChoice === n }"
+                  :data-effects-level="n"
+                  :aria-pressed="effectsLevelChoice === n ? 'true' : 'false'"
+                  @click="onLevelChange(n)"
+                >
+                  <span class="st-seg-num">{{ n }}</span>
+                  <span class="st-seg-label">{{ t(`portal.setup.level${n}Label`) }}</span>
+                </button>
+              </div>
             </div>
-          </motion.div>
 
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.20)"
-          >
-            <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
-            <SettingsDropdown
-              id="st-browser-cache"
-              v-model="browserCache"
-              :label="t('settings.browserCache.label')"
-              :options="[
-                { value: 'default', label: t('settings.browserCache.default') },
-                { value: 'nocache', label: t('settings.browserCache.nocache') },
-              ]"
-              @change="onBrowserCacheChange"
-            />
+            <div class="st-row">
+              <label class="st-label" for="st-browser-cache">{{ t('settings.browserCache.label') }}</label>
+              <SettingsDropdown
+                id="st-browser-cache"
+                v-model="browserCache"
+                :label="t('settings.browserCache.label')"
+                :options="[
+                  { value: 'default', label: t('settings.browserCache.default') },
+                  { value: 'nocache', label: t('settings.browserCache.nocache') },
+                ]"
+                @change="onBrowserCacheChange"
+              />
+            </div>
           </motion.div>
         </motion.section>
 
-        <!-- ─── GALLERY CARD STYLE (Todo 25) ─── -->
-        <!-- Owns the pre-existing `show_gallery_tags` key (config.py:186). It is a
-             CHILD, not another inline card body: this file is already 848 lines and
-             the control owns its own wrapping, its own labels and its own write
-             path. Deliberately NOT in the gallery toolbar — the toolbar's "card
-             style" is the store `layout`, a different setting. -->
-        <motion.div
-          class="st-card"
-          v-bind="reveal('card', 0.175)"
-        >
-          <GalleryCardStyleToggle />
-        </motion.div>
+        <!-- ─── GALLERY ─── -->
+        <!-- `show_gallery_tags` (config.py:186) is owned here and nowhere else;
+             the control lives in its own child so the key has one writer. -->
+        <motion.section class="st-section" v-bind="reveal('section', 0.06)">
+          <h2 class="st-section-title">{{ t('settings.tabs.gallery') }}</h2>
+          <motion.div class="st-card" v-bind="reveal('panel', 0.08)">
+            <GalleryCardStyleToggle />
+          </motion.div>
+        </motion.section>
 
-        <!-- ─── ACCOUNT SECTION ─── -->
-        <motion.section
-          class="st-section"
-          :style="{ '--sec-accent': 'var(--accent-account, #6366f1)' }"
-          v-bind="reveal('section', 0.12)"
-        >
-          <div class="st-section-head">
-            <span class="st-section-dot" />
-            <h2 class="st-section-title">{{ t('settings.tabs.account') }}</h2>
-          </div>
+        <!-- ─── ACCOUNT ─── -->
+        <motion.section class="st-section" v-bind="reveal('section', 0.12)">
+          <h2 class="st-section-title">{{ t('settings.tabs.account') }}</h2>
 
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.18)"
-          >
-            <div class="st-card-title">{{ t('settings.account.usernameLabel') }}</div>
-            <div class="st-row st-row-between">
+          <motion.div class="st-card" v-bind="reveal('panel', 0.14)">
+            <div class="st-row st-row-value">
+              <span class="st-label">{{ t('settings.account.usernameLabel') }}</span>
               <span class="st-username">{{ store.username }}</span>
             </div>
           </motion.div>
 
-          <div class="st-grid-2">
-            <motion.div
-              class="st-card"
-              v-bind="reveal('card', 0.23)"
-            >
-              <div class="st-card-title">{{ t('settings.account.passwordTitle') }}</div>
-              <div class="st-field">
-                <label class="st-label" for="st-pw-current">{{ t('settings.account.currentPassword') }}</label>
+          <motion.div class="st-card" v-bind="reveal('panel', 0.16)">
+            <h3 class="st-card-title">{{ t('settings.account.passwordTitle') }}</h3>
+            <div class="st-form">
+              <label class="st-field">
+                <span class="st-label">{{ t('settings.account.currentPassword') }}</span>
                 <input id="st-pw-current" v-model="pwCurrent" type="password" autocomplete="current-password" class="st-input">
-              </div>
-              <div class="st-field">
-                <label class="st-label" for="st-pw-new">{{ t('settings.account.newPassword') }}</label>
+              </label>
+              <label class="st-field">
+                <span class="st-label">{{ t('settings.account.newPassword') }}</span>
                 <input id="st-pw-new" v-model="pwNew" type="password" autocomplete="new-password" class="st-input">
-              </div>
-              <div class="st-field">
-                <label class="st-label" for="st-pw-confirm">{{ t('settings.account.confirmPassword') }}</label>
+              </label>
+              <label class="st-field">
+                <span class="st-label">{{ t('settings.account.confirmPassword') }}</span>
                 <input id="st-pw-confirm" v-model="pwConfirm" type="password" autocomplete="new-password" class="st-input">
-              </div>
-              <div class="st-row st-row-end">
-                <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
-                  {{ t('settings.account.changePassword') }}
-                </button>
-              </div>
-            </motion.div>
+              </label>
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-primary st-pw-submit" @click="onChangePassword">
+                {{ t('settings.account.changePassword') }}
+              </button>
+            </div>
+          </motion.div>
 
-            <motion.div
-              class="st-card"
-              v-bind="reveal('card', 0.28)"
-            >
-              <div class="st-card-title">{{ t('settings.account.usernameTitle') }}</div>
-              <div class="st-field">
-                <label class="st-label" for="st-username-new">{{ t('settings.account.newUsername') }}</label>
-                <input id="st-username-new" v-model="usernameNew" type="text" class="st-input">
-              </div>
-              <div class="st-field">
-                <label class="st-label" for="st-username-password">{{ t('settings.account.usernamePassword') }}</label>
+          <motion.div class="st-card" v-bind="reveal('panel', 0.18)">
+            <h3 class="st-card-title">{{ t('settings.account.usernameTitle') }}</h3>
+            <div class="st-form st-form-2">
+              <label class="st-field">
+                <span class="st-label">{{ t('settings.account.newUsername') }}</span>
+                <input id="st-username-new" v-model="usernameNew" type="text" autocomplete="username" class="st-input">
+              </label>
+              <label class="st-field">
+                <span class="st-label">{{ t('settings.account.usernamePassword') }}</span>
                 <input id="st-username-password" v-model="usernamePassword" type="password" autocomplete="current-password" class="st-input">
-              </div>
-              <div class="st-row st-row-end">
-                <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
-                  {{ t('settings.account.changeUsername') }}
-                </button>
-              </div>
-            </motion.div>
-          </div>
+              </label>
+            </div>
+            <div class="st-row st-row-end">
+              <button type="button" class="st-btn st-btn-primary" @click="onChangeUsername">
+                {{ t('settings.account.changeUsername') }}
+              </button>
+            </div>
+          </motion.div>
 
-          <motion.div
-            class="st-card"
-            v-bind="reveal('card', 0.33)"
-          >
-            <div class="st-card-title">{{ t('settings.2fa.title') }}</div>
-            <div class="st-hint">{{ t('settings.2fa.description') }}</div>
+          <motion.div class="st-card" v-bind="reveal('panel', 0.20)">
+            <h3 class="st-card-title">{{ t('settings.2fa.title') }}</h3>
 
             <template v-if="!twofaEnabled && !twofaSetupData && !twofaDisabling">
-              <div class="st-row st-row-end st-2fa-row">
+              <div class="st-row st-2fa-row">
                 <span class="st-2fa-status">{{ t('settings.2fa.disabled') }}</span>
                 <button type="button" class="st-btn st-btn-primary" :disabled="twofaBusy" @click="onEnable2fa">
                   {{ t('settings.2fa.enable') }}
@@ -442,7 +404,7 @@ function cancelDisable2fa(): void {
             <template v-else-if="twofaSetupData">
               <div class="st-2fa-qr" v-html="twofaSetupData.qr_svg"></div>
               <div class="st-hint">{{ t('settings.2fa.scanQr') }}</div>
-              <div class="st-field">
+              <div class="st-row st-row-stack">
                 <label class="st-label" for="st-2fa-code">{{ t('settings.2fa.code') }}</label>
                 <input id="st-2fa-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
               </div>
@@ -464,7 +426,7 @@ function cancelDisable2fa(): void {
             </template>
 
             <template v-else-if="twofaDisabling">
-              <div class="st-field">
+              <div class="st-row st-row-stack">
                 <label class="st-label" for="st-2fa-disable-code">{{ t('settings.2fa.code') }}</label>
                 <input id="st-2fa-disable-code" v-model="twofaCode" type="text" inputmode="numeric" autocomplete="one-time-code" class="st-input" placeholder="••••••">
               </div>
@@ -479,7 +441,7 @@ function cancelDisable2fa(): void {
             </template>
 
             <template v-else>
-              <div class="st-row st-row-end st-2fa-row">
+              <div class="st-row st-2fa-row">
                 <span class="st-2fa-status">{{ t('settings.2fa.enabled') }}</span>
                 <button type="button" class="st-btn st-btn-outline" :disabled="twofaBusy" @click="startDisable2fa">
                   {{ t('settings.2fa.disable') }}
@@ -497,55 +459,32 @@ function cancelDisable2fa(): void {
 
 <style scoped>
 /* ============================================================================
-   Settings — M3 Prismatic Restyle
-   Two-column color-accented sections (Appearance sky on the left,
-   Account indigo on the right; collapses to one column on narrow screens),
-   blob atmosphere anchoring the whole content block, M3 tonal cards,
-   spring motion-v animations. All .st-* selectors preserved for tests.
+   Settings — one column of labelled groups.
+   A group is a heading plus one card; a card is a stack of label/control rows
+   separated by a hairline. No decorative copy, no atmospheric layers: the page
+   only states what can be changed and shows its current value.
+   Spacing ladder: 8 / 12 / 16 / 24 / 32.
    ========================================================================== */
 
-/* ---------- M3 color tokens ---------- */
+/* ---------- tokens (this build's own :root, see settings/style.css) ---------- */
 .st-settings {
   --st-bg: var(--bg, #121212);
   --st-surface: var(--surface, #1e1e1e);
   --st-surface2: var(--surface2, #2a2a2a);
-  --st-surface-high: var(--surface3, #383838);
   --st-text: var(--text, #e0e0e0);
   --st-text2: var(--text2, #999);
   --st-accent: var(--accent, #64b5f6);
   --st-border: var(--border, #333);
   --st-danger: var(--danger, #ef5350);
-  --st-success: var(--success, #66bb6a);
-  --st-accent-glow: var(--accent-glow, rgba(100, 181, 246, 0.12));
-  /* M3 Prismatic — per-section accents */
-  --accent-settings: #38bdf8;
-  --accent-settings-container: rgba(56, 189, 248, 0.14);
-  --accent-account: #6366f1;
-  --accent-account-container: rgba(99, 102, 241, 0.14);
   font-family: var(--font, 'Medeo Sans', sans-serif);
   color: var(--st-text);
-  max-width: 1080px;
+  width: 100%;
+  max-width: 720px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
-  position: relative;
-  /* Two-column: Appearance (left) | Account (right), collapses to one column */
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 28px 28px;
-  align-items: start;
-}
-
-@media (max-width: 920px) {
-  .st-settings {
-    grid-template-columns: 1fr;
-  }
-}
-
-[data-theme="light"] .st-settings {
-  --accent-settings: #0284c7;
-  --accent-settings-container: rgba(2, 132, 199, 0.10);
-  --accent-account: #5558e0;
-  --accent-account-container: rgba(85, 88, 224, 0.10);
+  padding: 32px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
 }
 
 /* ---------- shell ---------- */
@@ -556,235 +495,195 @@ function cancelDisable2fa(): void {
   background: var(--st-bg);
 }
 
-/* Regression fix (S1 follow-up): .st-bg is position:fixed + opaque and paints
-   over the static AppHeader (positioned z-index:0 wins over normal flow).
-   Lift the shared header above the bg layer — same layer as .st-section (2). */
-.st-shell > .app-header {
-  position: relative;
-  z-index: 2;
-}
-
-/* ---------- atmospheric background: blobs (frame the whole content block) ---------- */
-.st-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0; /* above shell flat bg, below .st-section (z-index:2) content */
-  overflow: hidden;
-  background: var(--st-bg);
-  transition: background-color 0.35s;
-  pointer-events: none;
-}
-.st-blob {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(96px);
-  will-change: transform;
-}
-.st-blob--a {
-  width: 520px;
-  height: 520px;
-  left: -160px;
-  top: -40px;
-  opacity: 0.38;
-  background: radial-gradient(circle at 35% 35%, var(--accent-settings, #38bdf8), transparent 70%);
-  animation: stDriftA 18s ease-in-out infinite alternate;
-}
-.st-blob--b {
-  width: 480px;
-  height: 480px;
-  right: -140px;
-  bottom: -120px;
-  opacity: 0.28;
-  background: radial-gradient(circle at 60% 40%, var(--accent-account, #6366f1), transparent 70%);
-  animation: stDriftB 22s ease-in-out infinite alternate;
-}
-@keyframes stDriftA {
-  to { transform: translate(80px, 50px) scale(1.1); }
-}
-@keyframes stDriftB {
-  to { transform: translate(-70px, -60px) scale(1.08); }
-}
-[data-theme="light"] .st-blob {
-  opacity: 0.20;
-}
-
-/* ---------- section (replaces tab pane) ---------- */
+/* ---------- group ---------- */
 .st-section {
-  margin-bottom: 32px;
-  position: relative;
-  z-index: 2;
-}
-.st-section-head {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-.st-section-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--sec-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sec-accent, #38bdf8) 14%, transparent);
-}
-.st-section-title {
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--sec-accent);
-  white-space: nowrap;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
-/* ---------- card: M3 tonal surface ---------- */
+.st-section-title {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--st-text2);
+}
+
+/* ---------- card: the only surface on the page ---------- */
 .st-card {
   position: relative;
-  overflow: hidden;
   background: var(--st-surface);
   border: 1px solid var(--st-border);
-  border-radius: 20px;
-  padding: 18px 20px;
-  margin-bottom: 14px;
-  transition: border-color 0.3s var(--ease-out, cubic-bezier(0.22,1,0.36,1)),
-              box-shadow 0.3s var(--ease-out, cubic-bezier(0.22,1,0.36,1));
-}
-.st-card:hover {
-  border-color: color-mix(in srgb, var(--sec-accent, #38bdf8) 18%, transparent);
-  box-shadow: 0 2px 12px color-mix(in srgb, var(--sec-accent, #38bdf8) 10%, transparent);
-}
-/* corner highlight on hover */
-.st-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse 120px 80px at 8% 8%, color-mix(in srgb, var(--sec-accent, #38bdf8) 16%, transparent), transparent 70%),
-    radial-gradient(ellipse 90px 70px at 92% 92%, color-mix(in srgb, var(--sec-accent, #38bdf8) 10%, transparent), transparent 70%);
-  opacity: 0;
-  transition: opacity 0.35s;
-  z-index: 1;
-}
-.st-card:hover::before {
-  opacity: 1;
+  border-radius: var(--radius, 8px);
+  padding: 4px 16px;
+  min-width: 0;
 }
 
 .st-card-title {
-  font-family: var(--font-display);
-  font-weight: 600;
+  margin: 12px 0 12px;
   font-size: 14px;
-  letter-spacing: 0.01em;
-  margin-bottom: 12px;
-  display: block;
-  align-items: center;
-  gap: 8px;
-  position: relative;
-  z-index: 2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--st-text);
 }
 
-/* ---------- layout helpers ---------- */
-.st-row { display: flex; align-items: center; gap: 10px; position: relative; z-index: 2; }
-.st-row-wrap { flex-wrap: wrap; }
-.st-row-between { justify-content: space-between; }
-.st-row-end { justify-content: flex-end; margin-top: 4px; }
+/* ---------- row: label left, control right, hairline between ---------- */
+.st-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+  min-width: 0;
+}
 
-/* ---------- labels & hints ---------- */
+.st-row + .st-row,
+.st-form + .st-row,
+.st-card-title + .st-row {
+  border-top: 1px solid color-mix(in srgb, var(--st-border) 60%, transparent);
+}
+
+/* A control that must take the full width sits under its label. */
+.st-row-stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.st-row-end {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.st-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ---------- labels ---------- */
 .st-label {
   display: block;
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--st-text);
-  position: relative;
-  z-index: 2;
-  white-space: nowrap;
+  min-width: 0;
 }
-.st-hint { font-size: 12px; color: var(--st-text2); margin-top: 2px; position: relative; z-index: 2; }
+
+.st-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--st-text2);
+}
 
 /* ---------- inputs ---------- */
 .st-input {
   width: 100%;
+  min-height: 40px;
   background: var(--st-bg);
   border: 1px solid var(--st-border);
   border-radius: var(--radius, 8px);
   color: var(--st-text);
   font: inherit;
-  font-size: 13px;
+  font-size: 14px;
   padding: 8px 10px;
-  transition: border-color 0.2s, box-shadow 0.2s;
-  position: relative;
-  z-index: 2;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
+
 .st-input:focus-visible {
   outline: none;
-  border-color: var(--sec-accent, var(--st-accent));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 18%, transparent);
+  border-color: var(--st-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--st-accent) 22%, transparent);
 }
+
 .st-input:disabled { opacity: 0.6; cursor: not-allowed; }
-.st-select { width: 100%; }
-.st-field { margin-bottom: 12px; position: relative; z-index: 2; }
+
+.st-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.st-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  padding-bottom: 12px;
+}
 
 /* ---------- buttons ---------- */
 .st-btn {
   appearance: none;
+  min-height: 36px;
   border-radius: var(--radius, 8px);
   border: 1px solid transparent;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  padding: 8px 16px;
+  padding: 8px 14px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  position: relative;
-  z-index: 2;
-  transition: background 0.2s, border-color 0.2s, color 0.2s;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
+
 .st-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
 .st-btn-primary {
-  background: var(--sec-accent, var(--st-accent));
+  background: var(--st-accent);
   color: #0a0a0a;
 }
-.st-btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+
+.st-btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+
 .st-btn-outline {
   background: transparent;
   border-color: var(--st-border);
   color: var(--st-text);
 }
+
 .st-btn-outline:hover:not(:disabled) {
-  border-color: var(--sec-accent, var(--st-accent));
-  color: var(--sec-accent, var(--st-accent));
+  border-color: var(--st-accent);
+  color: var(--st-accent);
 }
+
 .st-btn-outline.st-btn-active {
-  border-color: var(--sec-accent, var(--st-accent));
-  color: var(--sec-accent, var(--st-accent));
-  background: color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 14%, transparent);
+  border-color: var(--st-accent);
+  color: var(--st-accent);
+  background: color-mix(in srgb, var(--st-accent) 12%, transparent);
 }
 
 /* ---------- segmented control (effects level) ---------- */
 .st-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
-  margin-top: 10px;
   padding: 3px;
   background: var(--st-surface2);
   border: 1px solid var(--st-border);
   border-radius: var(--radius, 8px);
-  position: relative;
-  z-index: 2;
+  min-width: 0;
 }
+
 .st-seg-btn {
   appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  min-height: 34px;
+  padding: 6px 10px;
   border: 1px solid transparent;
   border-radius: calc(var(--radius, 8px) - 3px);
   background: transparent;
@@ -793,38 +692,51 @@ function cancelDisable2fa(): void {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.2s, color 0.2s, border-color 0.2s;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.st-seg-btn:hover:not(.st-seg-active) { color: var(--st-text); }
-.st-seg-btn.st-seg-active {
-  background: color-mix(in srgb, var(--sec-accent, var(--st-accent, #38bdf8)) 14%, transparent);
-  border-color: var(--sec-accent, var(--st-accent));
-  color: var(--sec-accent, var(--st-accent));
-}
-.st-seg-num { min-width: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* ---------- account-specific ---------- */
-.st-username { font-size: 14px; font-weight: 600; position: relative; z-index: 2; }
+.st-seg-btn:hover:not(.st-seg-active) { color: var(--st-text); }
+
+.st-seg-btn.st-seg-active {
+  background: color-mix(in srgb, var(--st-accent) 12%, transparent);
+  border-color: var(--st-accent);
+  color: var(--st-accent);
+}
+
+.st-seg-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+/* ---------- account ---------- */
+.st-username {
+  font-size: 14px;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- 2FA ---------- */
-.st-2fa-row { margin-top: 10px; }
-.st-2fa-status { font-size: 13px; color: var(--st-text2); }
+.st-2fa-status { font-size: 14px; color: var(--st-text2); }
+
 .st-2fa-qr {
-  margin: 10px 0;
+  margin: 0 0 12px;
   padding: 10px;
   background: #fff;
   border-radius: var(--radius, 8px);
   display: inline-block;
-  position: relative;
-  z-index: 2;
 }
+
 .st-2fa-qr :deep(svg) { display: block; }
+
 .st-2fa-codes {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 10px;
+  margin: 8px 0 12px;
 }
+
 .st-2fa-code {
   font-family: var(--font-mono, monospace);
   font-size: 13px;
@@ -834,28 +746,56 @@ function cancelDisable2fa(): void {
   border-radius: var(--radius, 8px);
 }
 
-/* ---------- 2-column sub-grid (account password + username) ---------- */
-.st-grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
+/* ---------- narrow screens ---------- */
 @media (max-width: 560px) {
-  .st-grid-2 {
-    grid-template-columns: 1fr;
+  .st-settings {
+    padding: 20px 12px 40px;
+    gap: 24px;
   }
+
+  .st-card { padding: 4px 12px; }
+
+  /* Label above its control: nothing can be squeezed out of the row. */
+  .st-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 0;
+  }
+
+  /* A read-only value stays on its label's line: stacking it would put a lone
+     word under a lone word. */
+  .st-row-value {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+
+  .st-row-end { justify-items: stretch; }
+
+  /* The shared AppHeader's buttons are 36×32; on a phone the page's three
+     chrome controls are the only targets above the fold, so they get the
+     44×44 floor. :deep() because the header is another component's markup. */
+  :deep(.app-header .app-btn) {
+    min-width: 44px;
+    min-height: 44px;
+    height: 44px;
+  }
+
+  /* Effects: 2×2 instead of one line of four. */
+  .st-seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .st-btn,
+  .st-seg-btn { min-height: 44px; }
+
+  .st-input { min-height: 44px; }
 }
 
 /* ---------- reduced motion ----------
-   Every animated declaration above must appear here: `.st-bg` cross-fades the
-   canvas on theme switch and `.st-card::before` fades the corner highlight —
-   both shipped ungated until 2026-11-09. The eleven motion-v springs are gated
-   in `reveal()` + the `MotionConfig` at the top of the template, not here. */
+   Every animated declaration above must appear here; the motion-v springs are
+   gated in `reveal()` + the MotionConfig at the top of the template. */
 @media (prefers-reduced-motion: reduce) {
-  .st-blob { animation: none; }
-  .st-bg { transition: none; }
-  .st-card { transition: none; }
-  .st-card::before { transition: none; }
   .st-btn { transition: none; }
   .st-seg-btn { transition: none; }
   .st-input { transition: none; }
@@ -863,17 +803,12 @@ function cancelDisable2fa(): void {
 </style>
 
 <style>
-/* Regression fix (dropdown clipping): .st-card keeps overflow:hidden for
-   rounded corners, but that clips the open SettingsDropdown listbox
-   (.st-dd-menu lives inside the child component, so this block is
-   intentionally unscoped). While the menu is in the DOM, :has() lifts the
-   clipping and raises card + section above neighbours so the menu paints
-   fully and stays clickable. Closed state is untouched. */
+/* Regression fix (dropdown clipping): the panel keeps its own bounds for the
+   rounded corners, but the open SettingsDropdown listbox must paint outside it.
+   `.st-dd-menu` lives in the child component, so this block is intentionally
+   unscoped. While the menu is in the DOM, :has() lifts the clipping. */
 .st-card:has(.st-dd-menu) {
   overflow: visible;
-  z-index: 5;
-}
-.st-section:has(.st-dd-menu) {
   z-index: 5;
 }
 </style>

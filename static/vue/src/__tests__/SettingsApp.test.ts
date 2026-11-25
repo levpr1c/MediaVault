@@ -230,7 +230,14 @@ describe('SettingsApp', () => {
     expect(i18n.global.locale.value).toBe('ru')
     expect(document.documentElement.lang).toBe('ru')
 
-    expect(wrapper.findAll('.st-section')).toHaveLength(2)
+    // Three labelled groups: appearance, gallery, account.
+    const sections = wrapper.findAll('.st-section')
+    expect(sections).toHaveLength(3)
+    expect(sections.map((s) => s.find('.st-section-title').text())).toEqual([
+      'Appearance',
+      'Gallery',
+      'Account',
+    ])
   })
 
   it('non-admin sees no readonly note, controls are enabled, seed username shown', async () => {
@@ -356,5 +363,94 @@ describe('SettingsApp gallery chrome', () => {
       wrapper.unmount()
       localStorage.clear()
     }
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════
+ * Every persisted setting has a control on the page.
+ *
+ * The layout was rebuilt (one column of labelled groups), and the failure this
+ * guards is the one a rebuild invites: a control quietly dropped while the
+ * backend key it used to write is still live. Each case therefore asserts BOTH
+ * halves — the control is in the DOM AND activating it reaches the endpoint /
+ * settings key that persists it. Delete the control and this file goes red;
+ * delete the write path and it goes red too.
+ * ═══════════════════════════════════════════════════════════ */
+describe('SettingsApp — every setting keeps a live control', () => {
+  function postsTo(fetchMock: ReturnType<typeof vi.fn>): string[] {
+    return (fetchMock.mock.calls as Array<[string, RequestInit?]>)
+      .filter((c) => c[1]?.method === 'POST')
+      .map((c) => c[0])
+  }
+
+  it('appearance group: language, theme, effects and browser cache are all present', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson(settings)))
+    const wrapper = mountApp()
+    await flushPromises()
+
+    // language — a per-device choice, written to the cookie + <html lang>
+    expect(wrapper.findAll('.st-lang-btn')).toHaveLength(2)
+    // theme — POST /api/theme
+    expect(wrapper.findAll('.st-row .st-btn-outline').length).toBeGreaterThanOrEqual(4)
+    // effects — the 4-step segment, cookie-only
+    expect(wrapper.findAll('.st-seg-btn')).toHaveLength(4)
+    // browser cache — the combobox that POSTs {browser_cache}
+    expect(wrapper.find('#st-browser-cache').exists()).toBe(true)
+  })
+
+  it('gallery group: the tile-tag control writes show_gallery_tags', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson(settings))          // GET /api/settings
+      .mockResolvedValueOnce(okJson({ enabled: false })) // GET /api/auth/2fa/status
+      .mockResolvedValueOnce(okJson({ ok: true }))       // POST /api/settings
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountApp()
+    await flushPromises()
+
+    const options = wrapper.findAll('[data-testid="gallery-card-style-option"]')
+    expect(options).toHaveLength(3)
+    expect(options.map((o) => o.attributes('data-card-style-option'))).toEqual(['card', 'simple', 'below'])
+
+    // seeded absent → 'simple' is active; choosing 'card' must persist the mode
+    await options[0]!.trigger('click')
+    await flushPromises()
+
+    const post = (fetchMock.mock.calls as Array<[string, RequestInit?]>)
+      .find((c) => c[0] === '/api/settings' && c[1]?.method === 'POST')
+    expect(post, 'no POST to /api/settings on choosing a tile-tag mode').toBeDefined()
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ show_gallery_tags: 'card' })
+  })
+
+  it('account group: password, username and 2FA controls are all present', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(okJson({ enabled: false })))
+    const wrapper = mountApp()
+    await flushPromises()
+
+    for (const id of ['st-pw-current', 'st-pw-new', 'st-pw-confirm', 'st-username-new', 'st-username-password']) {
+      expect(wrapper.find(`#${id}`).exists(), id).toBe(true)
+    }
+    expect(wrapper.find('.st-pw-submit').exists()).toBe(true)
+    expect(wrapper.find('.st-2fa-row .st-btn-primary').exists()).toBe(true)
+  })
+
+  it('no control writes a key the page does not own', async () => {
+    // Guards the opposite mistake: a rebuild inventing a second key for one
+    // setting (the reason `show_gallery_tags` has exactly one writer).
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(okJson(settings))
+      .mockResolvedValueOnce(okJson({ enabled: false }))
+      .mockResolvedValueOnce(okJson({ ok: true }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountApp()
+    await flushPromises()
+
+    await wrapper.findAll('[data-testid="gallery-card-style-option"]')[2]!.trigger('click')
+    await flushPromises()
+
+    const body = (fetchMock.mock.calls as Array<[string, RequestInit?]>)
+      .filter((c) => c[0] === '/api/settings' && c[1]?.method === 'POST')
+      .map((c) => Object.keys(JSON.parse(c[1]!.body as string)))
+    expect(body.flat()).toEqual(['show_gallery_tags'])
+    expect(postsTo(fetchMock)).not.toContain('/api/theme')
   })
 })

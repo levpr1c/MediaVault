@@ -30,7 +30,7 @@ const { regenActive, regenBar, regenText, regenError, startRegen, cancelRegen } 
 const { rehashActive, rehashBar, rehashText, startRehash, stopRehashPoll } =
   useRehash({ t, notify, readError, errorText })
 const {
-  tools, confirmTarget, onToolClick, confirmAction,
+  tools, toolGroups, confirmTarget, onToolClick, confirmAction,
   exportDb, importFile, onImportFile, importDb,
 } = useDbTools({
   t, notify, errorText, readError,
@@ -312,185 +312,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="db-page fx-stagger">
-    <div class="db-header">
-      <h1 class="db-title">{{ t('admin.title.database') }}</h1>
+  <div class="db-page adm-page fx-stagger">
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.title.database') }}</h1>
     </div>
 
-    <!-- File actions (export / import) -->
-    <div class="db-card db-file-card">
-      <div class="db-card-title">{{ t('admin.database.file') }}</div>
-      <div class="db-file-actions">
-        <button class="db-btn db-export" @click="exportDb">
-          <PhDownload class="db-btn-icon" />
-          {{ t('admin.database.export') }}
-        </button>
-        <label class="db-btn db-import">
-          <PhUpload class="db-btn-icon" />
-          {{ t('admin.database.import') }}
-          <input type="file" accept=".db,.sqlite,.sqlite3" class="db-import-input" @change="onImportFile" />
-        </label>
-        <button class="db-btn db-btn-primary" :disabled="!importFile" @click="importDb">
-          {{ t('admin.database.importOk') }}
-        </button>
-      </div>
-    </div>
-
-    <!-- Tools grid (15) -->
-    <div class="db-card">
-      <div class="db-card-title">{{ t('admin.database.tools') }}</div>
-      <div class="db-tools">
-        <button
-          v-for="tool in tools"
-          :key="tool.id"
-          class="db-tool"
-          :class="{ 'db-tool-danger': tool.danger }"
-          :data-tool="tool.id"
-          @click="onToolClick(tool)"
-        >
-          <component :is="tool.icon" class="db-tool-icon" />
-          <span>{{ t(tool.labelKey) }}</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- SFW/NSFW classification -->
-    <div class="db-card db-sfw-card" data-sfw-classify>
-      <div class="db-card-title">
-        {{ t('admin.database.sfw') }}
-        <span v-if="sfwSourceLabel" class="db-sfw-source">{{ sfwSourceLabel }}</span>
-      </div>
-      <p class="db-sfw-hint">{{ t('admin.database.sfwHint') }}</p>
-
-      <div v-if="!sfwTagger.available" class="db-sfw-warn">
-        <PhWarning class="db-error-icon" />
-        <span>
-          {{ t('admin.database.sfwNoExtra') }}
-          <code class="db-sfw-cmd">{{ sfwTagger.hint }}</code>
-        </span>
-      </div>
-
-      <div class="db-sfw-actions">
-        <button
-          class="db-btn db-btn-primary db-sfw-run"
-          :disabled="sfwBusy || sfwRunning"
-          @click="startSfw"
-        >
-          <PhPlay class="db-btn-icon" />
-          {{ t('admin.database.sfwRun') }}
-        </button>
-        <button class="db-btn db-sfw-cancel" :disabled="!sfwRunning" @click="cancelSfw">
-          <PhX class="db-btn-icon" />
-          {{ t('admin.database.cancel') }}
-        </button>
-        <label class="db-sfw-auto">
-          <input
-            type="checkbox"
-            class="db-sfw-auto-box"
-            :checked="sfwStatus.auto_classify"
-            @change="onSfwAutoChange"
-          />
-          {{ t('admin.database.sfwAuto') }}
-        </label>
-      </div>
-
-      <div v-if="sfwRunning" class="db-sfw-progress">
-        <div class="db-progress-track">
-          <div class="db-progress-fill db-sfw-bar" :style="{ width: sfwPercent + '%' }"></div>
-        </div>
-        <div class="db-progress-row">
-          <span class="db-progress-text db-sfw-count">{{ sfwProgress }}</span>
-          <span class="db-progress-text db-sfw-eta">{{ sfwEta }}</span>
-        </div>
-      </div>
-
-      <div v-if="sfwError" class="db-error-text db-sfw-error">
-        <PhWarning class="db-error-icon" />
-        {{ sfwError }}
-      </div>
-
-      <!-- Что в БД ПРЯМО СЕЙЧАС: живой GROUP BY files.content_rating с сервера.
-           Рисуется всегда, независимо от прогона, — именно этой строки не хватало,
-           и панель показывала нули прогона как будто это состояние библиотеки. -->
-      <div v-if="sfwHasDistribution" class="db-sfw-results db-sfw-library" data-sfw-distribution>
-        <span class="db-sfw-results-label">{{ t('admin.database.sfwLibrary') }}:</span>
-        <span
-          v-for="key in sfwDistributionKeys"
-          :key="key"
-          class="db-sfw-chip"
-          :class="{ 'db-sfw-chip-empty': key === 'unrated' }"
-          :data-rating="key"
-        >
-          <span class="db-sfw-chip-n">{{ sfwDistribution[key] ?? 0 }}</span>
-          {{ t('admin.database.sfwRating_' + key) }}
-        </span>
-      </div>
-
-      <!-- Счётчики ЭТОГО прогона. Нули до первого кадра и после рестарта не
-           печатаем: вместо них — честная фраза о том, что прогона не было. -->
-      <div class="db-sfw-results db-sfw-last-run" data-sfw-last-run>
-        <span class="db-sfw-results-label">{{ t('admin.database.sfwLastRun') }}:</span>
-        <template v-if="sfwRunReadout === 'counts'">
-          <span
-            v-for="key in sfwRatingKeys"
-            :key="key"
-            class="db-sfw-chip"
-            :data-rating="key"
-          >
-            <span class="db-sfw-chip-n">{{ sfwCounts[key] ?? 0 }}</span>
-            {{ t('admin.database.sfwRating_' + key) }}
-          </span>
-          <span class="db-sfw-results-total">
-            {{ t('admin.database.sfwDone') }}: {{ sfwStatus.classified }}
-            <template v-if="sfwStatus.skipped"> · {{ sfwStatus.skipped }} {{ t('admin.database.sfwSkipped') }}</template>
-            <template v-if="sfwStatus.errors"> · {{ sfwStatus.errors }} err</template>
-          </span>
-        </template>
-        <span v-else-if="sfwRunReadout === 'warming'" class="db-sfw-run-note db-sfw-run-warming">
-          {{ t('admin.database.sfwRunWarming') }}
-        </span>
-        <span v-else-if="sfwRunReadout === 'skipped'" class="db-sfw-run-note db-sfw-run-skipped">
-          {{ t('admin.database.sfwRunSkipped', { n: sfwStatus.skipped, total: sfwStatus.total }) }}
-        </span>
-        <span v-else class="db-sfw-run-note db-sfw-run-none">
-          {{ t('admin.database.sfwRunNone') }}
-        </span>
-      </div>
-
-      <p class="db-sfw-weakness">{{ t('admin.database.sfwWeakness') }}</p>
-    </div>
-
-    <!-- Regen progress -->
-    <div v-if="regenActive || regenError" class="db-card db-progress-card">
-      <div class="db-card-title">{{ t('admin.database.regenerateThumbnails') }}</div>
-      <div v-if="regenError" class="db-error-text">
-        <PhWarning class="db-error-icon" />
-        {{ regenError }}
-      </div>
-      <template v-else>
-        <div class="db-progress-track">
-          <div class="db-progress-fill db-regen-bar" :style="{ width: regenBar + '%' }"></div>
-        </div>
-        <div class="db-progress-row">
-          <span class="db-progress-text">{{ regenText }}</span>
-          <button class="db-btn db-btn-sm db-cancel-regen" @click="cancelRegen">
-            {{ t('admin.database.cancel') }}
-          </button>
-        </div>
-      </template>
-    </div>
-
-    <!-- Rehash progress -->
-    <div v-if="rehashActive" class="db-card db-progress-card">
-      <div class="db-card-title">{{ t('admin.database.rehash') }}</div>
-      <div class="db-progress-track">
-        <div class="db-progress-fill db-rehash-bar" :style="{ width: rehashBar + '%' }"></div>
-      </div>
-      <div class="db-progress-text">{{ rehashText }}</div>
-    </div>
-
-    <!-- Folders -->
-    <div class="db-card">
+    <!-- Folders: the only persisted configuration on this page comes first. -->
+    <div class="db-card" data-folders>
       <div class="db-card-title">
         {{ t('admin.database.folders') }}
         <span v-if="mountState" class="db-mount" :class="mountState.mounted && !mountState.empty ? 'db-mount-ok' : 'db-mount-fail'">
@@ -558,6 +386,177 @@ onBeforeUnmount(() => {
           <div class="db-progress-text">{{ scanText }}</div>
         </template>
       </div>
+    </div>
+
+    <!-- Tools, grouped by what they act on -->
+    <div class="db-card">
+      <div class="db-card-title">{{ t('admin.database.tools') }}</div>
+      <div class="db-tool-groups">
+        <div v-for="group in toolGroups" :key="group.group" class="db-tool-group" :data-group="group.group">
+          <div class="db-tool-group-title">{{ t(group.labelKey) }}</div>
+          <div class="db-tools">
+            <button
+              v-for="tool in group.tools"
+              :key="tool.id"
+              class="db-tool"
+              :class="{ 'db-tool-danger': tool.danger }"
+              :data-tool="tool.id"
+              @click="onToolClick(tool)"
+            >
+              <component :is="tool.icon" class="db-tool-icon" />
+              <span>{{ t(tool.labelKey) }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- File actions (export / import) -->
+    <div class="db-card db-file-card">
+      <div class="db-card-title">{{ t('admin.database.file') }}</div>
+      <div class="db-file-actions">
+        <button class="db-btn db-export" @click="exportDb">
+          <PhDownload class="db-btn-icon" />
+          {{ t('admin.database.export') }}
+        </button>
+        <label class="db-btn db-import">
+          <PhUpload class="db-btn-icon" />
+          {{ t('admin.database.import') }}
+          <input type="file" accept=".db,.sqlite,.sqlite3" class="db-import-input" @change="onImportFile" />
+        </label>
+        <button class="db-btn db-btn-primary" :disabled="!importFile" @click="importDb">
+          {{ t('admin.database.importOk') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- SFW/NSFW classification: counters, status, actions. No prose. -->
+    <div class="db-card db-sfw-card" data-sfw-classify>
+      <div class="db-card-title">
+        {{ t('admin.database.sfw') }}
+        <span v-if="sfwSourceLabel" class="db-sfw-source">{{ sfwSourceLabel }}</span>
+      </div>
+
+      <div v-if="!sfwTagger.available" class="db-sfw-warn">
+        <PhWarning class="db-error-icon" />
+        <span>
+          {{ t('admin.database.sfwNoExtra') }}
+          <code class="db-sfw-cmd">{{ sfwTagger.hint }}</code>
+        </span>
+      </div>
+
+      <div class="db-sfw-actions">
+        <button
+          class="db-btn db-btn-primary db-sfw-run"
+          :disabled="sfwBusy || sfwRunning"
+          @click="startSfw"
+        >
+          <PhPlay class="db-btn-icon" />
+          {{ t('admin.database.sfwRun') }}
+        </button>
+        <button class="db-btn db-sfw-cancel" :disabled="!sfwRunning" @click="cancelSfw">
+          <PhX class="db-btn-icon" />
+          {{ t('admin.database.cancel') }}
+        </button>
+        <label class="db-sfw-auto">
+          <input
+            type="checkbox"
+            class="db-sfw-auto-box"
+            :checked="sfwStatus.auto_classify"
+            @change="onSfwAutoChange"
+          />
+          {{ t('admin.database.sfwAuto') }}
+        </label>
+      </div>
+
+      <div v-if="sfwRunning" class="db-sfw-progress">
+        <div class="db-progress-track">
+          <div class="db-progress-fill db-sfw-bar" :style="{ width: sfwPercent + '%' }"></div>
+        </div>
+        <div class="db-progress-row">
+          <span class="db-progress-text db-sfw-count">{{ sfwProgress }}</span>
+          <span class="db-progress-text db-sfw-eta">{{ sfwEta }}</span>
+        </div>
+      </div>
+
+      <div v-if="sfwError" class="db-error-text db-sfw-error">
+        <PhWarning class="db-error-icon" />
+        {{ sfwError }}
+      </div>
+
+      <!-- Live GROUP BY files.content_rating: what is in the DB right now. -->
+      <div v-if="sfwHasDistribution" class="db-sfw-results db-sfw-library" data-sfw-distribution>
+        <span class="db-sfw-results-label">{{ t('admin.database.sfwLibrary') }}:</span>
+        <span
+          v-for="key in sfwDistributionKeys"
+          :key="key"
+          class="db-sfw-chip"
+          :class="{ 'db-sfw-chip-empty': key === 'unrated' }"
+          :data-rating="key"
+        >
+          <span class="db-sfw-chip-n">{{ sfwDistribution[key] ?? 0 }}</span>
+          {{ t('admin.database.sfwRating_' + key) }}
+        </span>
+      </div>
+
+      <!-- Counters for the run in THIS process. Zeros are not printed as facts. -->
+      <div class="db-sfw-results db-sfw-last-run" data-sfw-last-run>
+        <span class="db-sfw-results-label">{{ t('admin.database.sfwLastRun') }}:</span>
+        <template v-if="sfwRunReadout === 'counts'">
+          <span
+            v-for="key in sfwRatingKeys"
+            :key="key"
+            class="db-sfw-chip"
+            :data-rating="key"
+          >
+            <span class="db-sfw-chip-n">{{ sfwCounts[key] ?? 0 }}</span>
+            {{ t('admin.database.sfwRating_' + key) }}
+          </span>
+          <span class="db-sfw-results-total">
+            {{ t('admin.database.sfwDone') }}: {{ sfwStatus.classified }}
+            <template v-if="sfwStatus.skipped"> · {{ sfwStatus.skipped }} {{ t('admin.database.sfwSkipped') }}</template>
+            <template v-if="sfwStatus.errors"> · {{ sfwStatus.errors }} err</template>
+          </span>
+        </template>
+        <span v-else-if="sfwRunReadout === 'warming'" class="db-sfw-run-note db-sfw-run-warming">
+          {{ t('admin.database.sfwRunWarming') }}
+        </span>
+        <span v-else-if="sfwRunReadout === 'skipped'" class="db-sfw-run-note db-sfw-run-skipped">
+          {{ t('admin.database.sfwRunSkipped', { n: sfwStatus.skipped, total: sfwStatus.total }) }}
+        </span>
+        <span v-else class="db-sfw-run-note db-sfw-run-none">
+          {{ t('admin.database.sfwRunNone') }}
+        </span>
+      </div>
+    </div>
+
+    <!-- Regen progress -->
+    <div v-if="regenActive || regenError" class="db-card db-progress-card">
+      <div class="db-card-title">{{ t('admin.database.regenerateThumbnails') }}</div>
+      <div v-if="regenError" class="db-error-text">
+        <PhWarning class="db-error-icon" />
+        {{ regenError }}
+      </div>
+      <template v-else>
+        <div class="db-progress-track">
+          <div class="db-progress-fill db-regen-bar" :style="{ width: regenBar + '%' }"></div>
+        </div>
+        <div class="db-progress-row">
+          <span class="db-progress-text">{{ regenText }}</span>
+          <button class="db-btn db-btn-sm db-cancel-regen" @click="cancelRegen">
+            {{ t('admin.database.cancel') }}
+          </button>
+        </div>
+      </template>
+    </div>
+
+    <!-- Rehash progress -->
+    <div v-if="rehashActive" class="db-card db-progress-card">
+      <div class="db-card-title">{{ t('admin.database.rehash') }}</div>
+      <div class="db-progress-track">
+        <div class="db-progress-fill db-rehash-bar" :style="{ width: rehashBar + '%' }"></div>
+      </div>
+      <div class="db-progress-text">{{ rehashText }}</div>
     </div>
 
     <!-- Confirm modal -->
@@ -638,25 +637,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.db-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
-
-.db-header {
-  margin-bottom: 20px;
-}
-
-.db-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  margin: 0;
-}
+/* Page frame (padding / gap / title) is `.adm-page` + `.adm-title` in
+   admin/style.css — the view adds no copy of it. `.db-page` survives only as a
+   test-visible hook. */
 
 /* ─── File actions ─── */
 .db-file-actions {
@@ -675,25 +658,49 @@ onBeforeUnmount(() => {
   display: none;
 }
 
-/* ─── Tools grid ─── */
-.db-tools {
+/* ─── Tools, grouped by what they act on ─── */
+/* One group per line: label left, its buttons in one wrapping row. Five rows
+   read top-down; a field of equal-weight buttons does not. */
+.db-tool-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.db-tool-group {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
+  grid-template-columns: 168px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.db-tool-group-title {
+  padding-top: 11px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text2);
+}
+
+.db-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .db-tool {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface2);
   color: var(--text);
   font-family: var(--font);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition: all var(--transition);
   text-align: left;
@@ -704,9 +711,18 @@ onBeforeUnmount(() => {
   color: var(--accent);
 }
 
+/* Destructive tools are marked by their ICON, not by a red button: nine of the
+   fourteen tools are confirmed-destructive, and nine red buttons communicate
+   nothing. The label stays in the normal text colour so the group heading and
+   the confirm dialog carry the warning; the icon is the at-a-glance signal. */
+.db-tool-danger .db-tool-icon {
+  color: var(--danger);
+}
+
 .db-tool-danger:hover {
   border-color: var(--danger);
   color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .db-tool-icon {
@@ -774,14 +790,6 @@ onBeforeUnmount(() => {
 }
 
 /* ─── SFW/NSFW classification ─── */
-.db-sfw-hint {
-  margin: 0 0 12px;
-  max-width: 78ch;
-  color: var(--text2);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
 .db-sfw-source {
   margin-left: 10px;
   color: var(--brand);
@@ -924,23 +932,34 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-.db-sfw-weakness {
-  margin: 12px 0 0;
-  max-width: 78ch;
-  color: var(--text2);
-  font-size: 12px;
-  line-height: 1.5;
-  opacity: 0.85;
-}
-
 /* ─── Responsive ─── */
 @media (max-width: 768px) {
-  .db-page {
-    padding: 16px;
+  .db-folder-grid {
+    grid-template-columns: 1fr;
   }
 
-  .db-title {
-    font-size: 18px;
+  .db-folder-actions .db-btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .db-tool-group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .db-tool-group-title {
+    padding-top: 0;
+  }
+
+  .db-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .db-tool {
+    min-height: 44px;
+    justify-content: flex-start;
   }
 }
 </style>

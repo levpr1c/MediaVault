@@ -155,10 +155,10 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="trash-page fx-stagger">
-    <div class="trash-header">
-      <h1 class="trash-title">{{ t('admin.title.trash') }}</h1>
-      <div class="trash-header-actions">
+  <div class="trash-page adm-page fx-stagger">
+    <div class="adm-head">
+      <h1 class="adm-title">{{ t('admin.title.trash') }}</h1>
+      <div class="trash-header-actions adm-actions">
         <span class="trash-total" data-role="trash-total">{{ t('admin.trash.summary', { count: total }) }}</span>
         <button class="db-btn db-btn-sm trash-refresh-btn" type="button" :disabled="loading" @click="load">
           {{ t('admin.trash.refresh') }}
@@ -171,22 +171,20 @@ onMounted(() => {
     </div>
 
     <div class="db-card">
-      <div class="trash-desc">{{ t('admin.trash.desc') }}</div>
-
       <div v-if="loadError" class="db-error-text trash-load-error">
         <PhWarning class="db-error-icon" />
         {{ loadError }}
       </div>
 
-      <div v-else-if="loading" class="db-empty trash-loading">{{ t('common.loading') }}</div>
+      <div v-else-if="loading" class="adm-empty trash-loading">{{ t('common.loading') }}</div>
 
-      <div v-else-if="isEmpty" class="trash-empty">
-        <div class="db-empty">{{ t('admin.trash.empty') }}</div>
+      <div v-else-if="isEmpty" class="adm-empty trash-empty">
+        <div>{{ t('admin.trash.empty') }}</div>
         <div class="trash-empty-hint">{{ t('admin.trash.emptyHint', { days: RETENTION_DAYS }) }}</div>
       </div>
 
-      <div v-else class="trash-table-wrap">
-        <table class="trash-table">
+      <div v-else class="trash-table-wrap adm-scroll-x">
+        <table class="trash-table adm-table">
           <thead>
             <tr>
               <th>{{ t('admin.trash.colPath') }}</th>
@@ -252,84 +250,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.trash-page {
-  padding: 28px 32px;
-  color: var(--text);
-  font-family: var(--font);
-  font-size: 14px;
-  height: 100%;
-  overflow-y: auto;
-}
-
-.trash-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-bottom: 20px;
-}
-
-.trash-title {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  margin: 0;
-}
-
-.trash-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
+/* Page frame, title, card, table and empty state are `.adm-*` in
+   admin/style.css. `.trash-*` survives for the cells this table owns. */
 
 .trash-total {
   font-size: 12px;
   font-weight: 600;
   color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-
-.trash-desc {
-  font-size: 13px;
-  color: var(--text2);
-  margin-bottom: 14px;
-}
-
-/* ─── Table ─── */
-.trash-table-wrap {
-  overflow-x: auto;
-}
-
-.trash-table {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  font-size: 14px;
-}
-
-.trash-table th {
-  text-align: left;
-  padding: 12px 16px;
-  font-weight: 600;
-  font-size: 11px;
-  color: var(--text2);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
-.trash-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-  vertical-align: middle;
-}
-
-.trash-table tr:last-child td {
-  border-bottom: none;
 }
 
 .trash-table tbody tr:hover td {
@@ -360,24 +287,66 @@ onMounted(() => {
 }
 
 .trash-empty-hint {
-  padding: 0 16px 20px;
-  text-align: center;
+  margin-top: 4px;
   color: var(--text2);
   font-size: 12px;
 }
 
-/* ─── Responsive ─── */
-@media (max-width: 768px) {
-  .trash-page {
-    padding: 16px;
+/* ─── Responsive ───
+   On a phone each entry is one block: path, then date · size, then the reason,
+   then Restore. Nothing needs a sideways swipe to be reachable. */
+@media (max-width: 720px) {
+  .trash-table-wrap {
+    overflow: visible;
   }
 
-  .trash-title {
-    font-size: 18px;
+  .trash-table,
+  .trash-table tbody {
+    display: block;
   }
 
-  .trash-header-actions {
-    width: 100%;
+  .trash-table thead {
+    display: none;
+  }
+
+  .trash-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .trash-row:last-child {
+    border-bottom: none;
+  }
+
+  .trash-row td {
+    display: block;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .trash-path {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .trash-reason {
+    grid-column: 1 / -1;
+  }
+
+  .trash-actions {
+    grid-column: 1 / -1;
+    text-align: left;
+    margin-top: 4px;
+  }
+
+  .trash-restore-btn,
+  .trash-purge-btn,
+  .trash-refresh-btn {
+    min-height: 44px;
   }
 }
 </style>

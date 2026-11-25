@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, type Component } from 'vue'
 import { RouterView, RouterLink, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -23,6 +23,25 @@ import { sfwEnabled, toggleSfwEnabled } from '../shared/sfw'
 
 const route = useRoute()
 const { t, locale } = useI18n()
+
+/* ── Phone layout: the header nav is a horizontal strip ──────────────────────
+   At 390px six 44px items do not fit beside the brand and the four chrome
+   buttons, so the strip SCROLLS inside the header instead of widening the page
+   (the page-wide overflow it used to cause measured 561px). A scrolled strip
+   hides the current section, so the active item is brought into view on every
+   route change. `behavior: 'auto'` — this is a reveal, not an animation, and
+   `block: 'nearest'` keeps the page itself from jumping. */
+const headerNavRef = ref<HTMLElement | null>(null)
+
+function revealActiveNavItem(): void {
+  const strip = headerNavRef.value
+  const active = strip?.querySelector<HTMLElement>('.admin-nav-item--active')
+  if (!active) return
+  active.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'auto' })
+}
+
+watch(() => route.path, () => nextTick(revealActiveNavItem), { flush: 'post' })
+onMounted(() => nextTick(revealActiveNavItem))
 
 interface NavItem {
   path: string
@@ -109,7 +128,7 @@ function toggleLocale() {
         <BrandWordmark />
       </div>
 
-      <nav class="admin-nav">
+      <nav class="admin-nav" ref="headerNavRef">
         <RouterLink
           v-for="item in navItems"
           :key="item.path"
@@ -249,11 +268,17 @@ function toggleLocale() {
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--surface2);
+  /* The header is the app's nav on a phone: it must never widen the page.
+     Without `min-width: 0` the nav's intrinsic width set the document width
+     (561px inside a 390px viewport, measured in Firefox). */
+  min-width: 0;
+  overflow: hidden;
 }
 
 .admin-header .admin-brand {
   padding: 0 10px;
   border-bottom: none;
+  flex-shrink: 0;
 }
 
 .admin-header .admin-nav-item {
@@ -265,6 +290,8 @@ function toggleLocale() {
   align-items: center;
   gap: 6px;
   margin-left: auto; /* spacer: кнопки справа */
+  padding-left: 8px;
+  flex-shrink: 0;
 }
 
 /* ─── Sidebar (режим >=2:1) ─── */
@@ -326,6 +353,14 @@ function toggleLocale() {
   align-items: center;
   gap: 2px;
   padding: 0 4px;
+  /* Scroll the strip, never the page. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.admin-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .admin-nav-item {
@@ -338,6 +373,7 @@ function toggleLocale() {
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -453,5 +489,34 @@ function toggleLocale() {
 /* Коллапс хеддера: узкие экраны → иконки + title */
 @media (max-width: 900px) {
   .admin-header .admin-nav-label { display: none; }
+}
+
+/* Телефон: бренд-подпись уходит, кнопки получают палец-размер 44×44. */
+@media (max-width: 560px) {
+  .admin-header {
+    padding: 0 8px;
+    gap: 2px;
+  }
+
+  .admin-header .admin-brand {
+    padding: 0 6px;
+  }
+
+  .admin-header :deep(.brand-wordmark) {
+    display: none;
+  }
+
+  .admin-nav-item {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px;
+  }
+
+  .admin-theme-btn,
+  .admin-lang-btn {
+    height: 44px;
+    min-width: 44px;
+  }
 }
 </style>

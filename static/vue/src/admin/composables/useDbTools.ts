@@ -1,4 +1,4 @@
-import { ref, type Component } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import type { NotifyOptions, NotifyType } from '../../shared/notify'
 import {
   PhArrowsClockwise,
@@ -12,7 +12,6 @@ import {
   PhTag,
   PhTrash,
   PhTrashSimple,
-  PhX,
 } from '@phosphor-icons/vue'
 
 export interface DbTool {
@@ -23,6 +22,10 @@ export interface DbTool {
   confirmKey?: string
   kind: 'post' | 'sse' | 'rehash' | 'findDup' | 'saveFetched' | 'samples'
   endpoint?: string
+  /** Which labelled row this tool belongs in. Fifteen equally-weighted buttons in
+   *  one grid read as a wall; grouped by what they act on, the screen says what
+   *  the panel can do without a sentence explaining it. */
+  group: 'thumbs' | 'cache' | 'tags' | 'duplicates' | 'data'
 }
 
 /**
@@ -42,22 +45,41 @@ export function useDbTools(deps: {
   const { t, notify, errorText, readError, onStartRegen, onStartRehash, onOpenDuplicates, onOpenSamples } = deps
 
   const tools: DbTool[] = [
-    { id: 'clear_thumb_cache', labelKey: 'admin.database.clearThumbCache', icon: PhImage, danger: true, confirmKey: 'admin.database.confirmClearThumbCache', kind: 'post', endpoint: '/api/clear_thumb_cache' },
-    { id: 'regenerate_thumbnails', labelKey: 'admin.database.regenerateThumbnails', icon: PhArrowsClockwise, danger: true, confirmKey: 'admin.database.confirmRegenerateThumbnails', kind: 'sse' },
-    { id: 'generate_missing_thumbnails', labelKey: 'admin.database.generateMissingThumbnails', icon: PhImage, kind: 'post', endpoint: '/api/generate_missing_thumbnails' },
-    { id: 'clear_browser_cache', labelKey: 'admin.database.clearBrowserCache', icon: PhGlobe, danger: true, confirmKey: 'admin.database.confirmClearBrowserCache', kind: 'post', endpoint: '/api/clear_browser_cache' },
-    { id: 'clear_tag_cache', labelKey: 'admin.database.clearTagCache', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTagCache', kind: 'post', endpoint: '/api/clear_tag_cache' },
-    { id: 'clear_database', labelKey: 'admin.database.clearDatabase', icon: PhDatabase, danger: true, confirmKey: 'admin.database.confirmClearDatabase', kind: 'post', endpoint: '/api/clear_database' },
-    { id: 'clear_all', labelKey: 'admin.database.clearAll', icon: PhTrash, danger: true, confirmKey: 'admin.database.confirmClearAll', kind: 'post', endpoint: '/api/clear_all' },
-    { id: 'clear_tags', labelKey: 'admin.database.clearTags', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTags', kind: 'post', endpoint: '/api/clear_tags' },
-    { id: 'delete_all', labelKey: 'admin.database.deleteAll', icon: PhTrashSimple, danger: true, confirmKey: 'admin.database.confirmDeleteAll', kind: 'post', endpoint: '/api/delete_all' },
-    { id: 'deduplicate', labelKey: 'admin.database.deduplicate', icon: PhCopy, danger: true, confirmKey: 'admin.database.confirmDeduplicate', kind: 'post', endpoint: '/api/deduplicate' },
-    { id: 'rehash', labelKey: 'admin.database.rehash', icon: PhFingerprint, kind: 'rehash' },
-    { id: 'find_duplicates', labelKey: 'admin.database.findDuplicates', icon: PhMagnifyingGlass, kind: 'findDup' },
-    { id: 'find_samples', labelKey: 'admin.database.findSamples', icon: PhSelection, kind: 'samples' },
-    { id: 'remove_duplicates', labelKey: 'admin.database.removeDuplicates', icon: PhX, danger: true, kind: 'findDup' },
-    { id: 'save_fetched_tags', labelKey: 'admin.database.saveFetchedTags', icon: PhTag, kind: 'saveFetched' },
+    // ── Миниатюры ──
+    { id: 'generate_missing_thumbnails', labelKey: 'admin.database.generateMissingThumbnails', icon: PhImage, kind: 'post', endpoint: '/api/generate_missing_thumbnails', group: 'thumbs' },
+    { id: 'regenerate_thumbnails', labelKey: 'admin.database.regenerateThumbnails', icon: PhArrowsClockwise, danger: true, confirmKey: 'admin.database.confirmRegenerateThumbnails', kind: 'sse', group: 'thumbs' },
+    { id: 'clear_thumb_cache', labelKey: 'admin.database.clearThumbCache', icon: PhImage, danger: true, confirmKey: 'admin.database.confirmClearThumbCache', kind: 'post', endpoint: '/api/clear_thumb_cache', group: 'thumbs' },
+    // ── Кэш ──
+    { id: 'save_fetched_tags', labelKey: 'admin.database.saveFetchedTags', icon: PhTag, kind: 'saveFetched', group: 'cache' },
+    { id: 'clear_browser_cache', labelKey: 'admin.database.clearBrowserCache', icon: PhGlobe, danger: true, confirmKey: 'admin.database.confirmClearBrowserCache', kind: 'post', endpoint: '/api/clear_browser_cache', group: 'cache' },
+    { id: 'clear_tag_cache', labelKey: 'admin.database.clearTagCache', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTagCache', kind: 'post', endpoint: '/api/clear_tag_cache', group: 'cache' },
+    // ── Теги ──
+    { id: 'clear_tags', labelKey: 'admin.database.clearTags', icon: PhTag, danger: true, confirmKey: 'admin.database.confirmClearTags', kind: 'post', endpoint: '/api/clear_tags', group: 'tags' },
+    // ── Дубликаты и превью ──
+    // One button, not two: `remove_duplicates` opened this same modal (identical
+    // `kind: 'findDup'` handler), so it was a second label for one action. Removal
+    // happens inside the modal, per file, with a keeper chosen first.
+    { id: 'find_duplicates', labelKey: 'admin.database.findDuplicates', icon: PhMagnifyingGlass, kind: 'findDup', group: 'duplicates' },
+    { id: 'deduplicate', labelKey: 'admin.database.deduplicate', icon: PhCopy, danger: true, confirmKey: 'admin.database.confirmDeduplicate', kind: 'post', endpoint: '/api/deduplicate', group: 'duplicates' },
+    { id: 'find_samples', labelKey: 'admin.database.findSamples', icon: PhSelection, kind: 'samples', group: 'duplicates' },
+    // ── Данные ──
+    { id: 'rehash', labelKey: 'admin.database.rehash', icon: PhFingerprint, kind: 'rehash', group: 'data' },
+    { id: 'clear_database', labelKey: 'admin.database.clearDatabase', icon: PhDatabase, danger: true, confirmKey: 'admin.database.confirmClearDatabase', kind: 'post', endpoint: '/api/clear_database', group: 'data' },
+    { id: 'clear_all', labelKey: 'admin.database.clearAll', icon: PhTrash, danger: true, confirmKey: 'admin.database.confirmClearAll', kind: 'post', endpoint: '/api/clear_all', group: 'data' },
+    { id: 'delete_all', labelKey: 'admin.database.deleteAll', icon: PhTrashSimple, danger: true, confirmKey: 'admin.database.confirmDeleteAll', kind: 'post', endpoint: '/api/delete_all', group: 'data' },
   ]
+
+  /** Fixed order: the panel reads top-down from "safe, reversible" to "erases
+   *  rows", which is the order a reader needs, not the order of the array. */
+  const TOOL_GROUPS = ['thumbs', 'cache', 'tags', 'duplicates', 'data'] as const
+
+  const toolGroups = computed(() =>
+    TOOL_GROUPS.map((group) => ({
+      group,
+      labelKey: `admin.database.toolGroup.${group}`,
+      tools: tools.filter((tool) => tool.group === group),
+    })).filter((entry) => entry.tools.length > 0),
+  )
 
   const confirmTarget = ref<DbTool | null>(null)
 
@@ -169,7 +191,7 @@ export function useDbTools(deps: {
   }
 
   return {
-    tools, confirmTarget, onToolClick, confirmAction, executeTool, runPost,
+    tools, toolGroups, confirmTarget, onToolClick, confirmAction, executeTool, runPost,
     exportDb, importFile, onImportFile, importDb,
   }
 }

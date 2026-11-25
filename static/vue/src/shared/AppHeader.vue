@@ -355,6 +355,33 @@ onUnmounted(() => {
   height: 18px;
 }
 
+/* ── ТЕЛЕФОН: шапка обязана влезать в 360px ────────────────────────────────
+   Measured at 360×640 (Playwright, Firefox): `header.app-header` reported
+   `scrollWidth` 372 against a 360 viewport — a 12px horizontal overflow on EVERY
+   page, reproduced on `/comics` too, so it is the shell, not the wall. The
+   wordmark alone is 112 of those pixels and the brand plate is decorative next to
+   the mark; hiding it below 480 frees far more than the 12px needed without
+   touching the nav or the action buttons. Gaps and padding come from the same
+   4/8/12 ladder as the rest of the header. */
+/* `.app-header` WITHOUT the `--chrome` qualifier: the gallery's header carries
+   the plain class (`headerClass: "app-header"` measured at 360×640), so a rule
+   scoped to `--chrome` fixed nothing there and the 12px overflow survived the
+   first attempt. */
+@media (max-width: 480px) {
+  .app-header {
+    gap: 8px;
+    padding: 0 10px;
+  }
+
+  .app-header .app-brand {
+    gap: 0;
+  }
+
+  .app-header :deep(.brand-wordmark) {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .app-brand-fx--spin,
   .app-brand-fx--fall {

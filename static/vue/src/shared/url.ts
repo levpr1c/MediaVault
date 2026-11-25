@@ -24,3 +24,22 @@ export function safeExternalUrl(raw: string): string {
     return ''
   }
 }
+
+/**
+ * `?page=N` → a positive integer, or `null` when the value is absent or unusable.
+ *
+ * Both paginated lists that make their page addressable read the query with this
+ * function, so "`page=0`", "`page=abc`", "`page=-3`" and "`page=12.7`" cannot mean
+ * a different thing on one screen than on the other. Floors toward the start of
+ * the list, and only ever reports a page that exists as a concept (1+).
+ *
+ * vue-router hands repeated params over as arrays; the first value wins, which is
+ * the same "first one is the address" rule the browser's own URL parsing follows.
+ */
+export function parsePageQuery(raw: unknown): number | null {
+  const first = Array.isArray(raw) ? raw[0] : raw
+  if (first === undefined || first === null || first === '') return null
+  const value = Number(first)
+  if (!Number.isFinite(value) || value < 1) return null
+  return Math.floor(value)
+}

@@ -69,6 +69,7 @@ import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { t } from './gallery-i18n'
 import { scrollParentOf } from './scroll-container'
+import { useGalleryPageUrl } from './use-gallery-page-url'
 
 const props = defineProps<{
   /** Which seam this instance fills. Also the `data-slot` it publishes. */
@@ -77,6 +78,15 @@ const props = defineProps<{
 
 const store = useGalleryStore()
 const busy = galleryTransitionBusy
+
+/*
+ * The page is addressable (`?page=N`) and this is the only place in the wall
+ * that CHANGES it, so it is also the only place that has to record the change:
+ * `commitPage` moves the store and PUSHES a history entry, which is what makes
+ * Back step from page 7 to page 6 instead of leaving the gallery. Filter resets
+ * and clamps go the other way (REPLACE) inside the hook — see its header.
+ */
+const pageUrl = useGalleryPageUrl()
 
 /**
  * `GalleryView.vue:51` / `:64` published `data-slot="pagination-above"` and
@@ -147,7 +157,7 @@ function scrollGridIntoView(): void {
 }
 
 function goTo(page: number): void {
-  store.setPage(page)
+  pageUrl.commitPage(page)
   scrollGridIntoView()
 }
 

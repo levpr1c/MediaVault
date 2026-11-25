@@ -82,9 +82,14 @@ watch(() => route.query.mode, syncTabFromRoute)
 function setTab(tab: 'files' | 'comics'): void {
   activeTab.value = tab
   const query = { ...route.query }
+  // `page` belongs to the files list, so it does not ride along into the comics
+  // tab. Back returns to the entry that still carries it.
+  delete query.page
   if (tab === 'comics') query.mode = 'comics'
   else delete query.mode
-  void router.replace({ query })
+  // PUSH, not replace: the tab is a place the reader can go back from. The
+  // route watcher above keeps `activeTab` in step with Back/Forward.
+  void router.push({ query })
 }
 
 // ── Tags state ───────────────────────────────────────────────────────────────

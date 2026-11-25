@@ -1,5 +1,8 @@
 import { ref, computed, watch, onBeforeUnmount, type Ref, type ComputedRef } from 'vue'
 
+import { useRouterMaybe } from '@/shared/routerContext'
+import { parsePageQuery } from '@/shared/url'
+
 /**
  * useFileFilters — the Files tab's server-backed list (filters, sort, paging).
  *
@@ -102,6 +105,51 @@ export function useFileFilters(): UseFileFiltersReturn {
   const loadError = ref('')
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
+
+  // ── The page is addressable: `?page=N` ────────────────────────────────────
+  //
+  // The list is server-paginated, so page 7 is a different result set and the
+  // reader can legitimately want to come back to it. Without an address, Back
+  // from page 7 left `/content-mgmt/tags` for whatever route preceded it — the
+  // owner's report. `goToPage` now PUSHES the new page; every other correction
+  // (a filter landing the list on page 1, a page size change) REPLACES, because
+  // the reader did not ask to navigate and a pushed reset would make Back look
+  // like it did nothing.
+  //
+  // `useRouterMaybe()` answers `null` when the composable is used outside a
+  // mounted app (its own unit suite does exactly that), in which case paging
+  // behaves exactly as before — no address, no history entry.
+  const router = useRouterMaybe()
+
+  function syncPageUrl(mode: 'push' | 'replace'): void {
+    if (router === null) return
+    const current = router.currentRoute.value.query.page
+    const target = page.value > 1 ? String(page.value) : undefined
+    if ((current ?? undefined) === target) return
+    const query = { ...router.currentRoute.value.query }
+    if (target !== undefined) query.page = target
+    else delete query.page
+    void router[mode]({ query })
+  }
+
+  if (router !== null) {
+    // The route may already be resolved when this runs (a deep link, or a test
+    // that pushes first); then the first fetch already knows its page.
+    const initial = parsePageQuery(router.currentRoute.value.query.page)
+    if (initial !== null) page.value = initial
+    // Back / Forward → the list. This also catches the INITIAL route resolution
+    // (START_LOCATION → the real one) when the app mounts before it settles,
+    // which is why the read above is only an optimisation and not the contract.
+    watch(
+      () => router.currentRoute.value.query.page,
+      (raw) => {
+        const target = parsePageQuery(raw) ?? 1
+        if (target === page.value) return
+        page.value = target
+        void fetchGallery()
+      },
+    )
+  }
 
   const thumbWidth = computed<number>(() => THUMB_WIDTHS[thumbSize.value])
 
@@ -212,6 +260,7 @@ export function useFileFilters(): UseFileFiltersReturn {
   function goToPage(n: number): void {
     page.value = Math.min(Math.max(1, n), totalPages.value)
     void fetchGallery()
+    syncPageUrl('push')
   }
 
   function changeSort(): void {
@@ -224,6 +273,7 @@ export function useFileFilters(): UseFileFiltersReturn {
     pageSize.value = PAGE_SIZE_OPTIONS[(idx + 1) % PAGE_SIZE_OPTIONS.length]
     page.value = 1
     void fetchGallery()
+    syncPageUrl('replace')
   }
 
   function changeThumbSize(): void {
@@ -234,10 +284,12 @@ export function useFileFilters(): UseFileFiltersReturn {
   watch([noTagsOnly, sortBy], () => {
     page.value = 1
     void fetchGallery()
+    syncPageUrl('replace')
   })
 
   watch(fileSearch, () => {
     page.value = 1
+    syncPageUrl('replace')
     clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => { void fetchGallery() }, 300)
   })

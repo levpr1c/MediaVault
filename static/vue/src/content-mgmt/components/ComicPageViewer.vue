@@ -20,6 +20,7 @@ import { PhX } from '@phosphor-icons/vue'
 import ComicViewer from '../../shared/viewer/ComicViewer.vue'
 import ModalShell from '../../shared/modal/ModalShell.vue'
 import { useModalMotion } from '../../shared/modal/useModalMotion'
+import { useOverlayHistory } from '../../shared/modal/useOverlayHistory'
 import { isSfwMasked, revealFile, sfwCopy } from '../../shared/sfw'
 import SfwPlate from '../../shared/sfw/SfwPlate.vue'
 import { chipStyle } from './tagfetch/categoryColors'
@@ -156,6 +157,16 @@ function pageChipPaint(tag: string): Record<string, string> {
 }
 
 // ── Escape key + body overflow ───────────────────────────────────────────────
+
+/*
+ * Back closes the viewer. The overlay is the topmost thing on screen, so the
+ * browser's Back has to consume IT before it can consume the page — otherwise
+ * pressing Back over the viewer left `/content-mgmt/comics` (or `/tags`) and
+ * unmounted the route under the dialog. Both call sites (the tag manager's
+ * comics tab and the comics editor) pass an explicit `show`, so the push
+ * happens on the transition into `true`, not on mount.
+ */
+useOverlayHistory(() => props.show, () => emit('close'))
 
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return

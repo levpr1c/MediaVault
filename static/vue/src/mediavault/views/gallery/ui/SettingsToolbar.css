@@ -831,3 +831,74 @@
 .gv-measure__trigger .gv-axis {
   margin-right: 5px;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE SHEET SHAPE (≤599.98px) — the phone's filter panel
+   ═══════════════════════════════════════════════════════════════════════════
+   `SettingsToolbar.vue`'s `variant="sheet"` renders the SAME groups as the
+   desktop strip, mounted only inside the phone's `<dialog>`
+   (`MobileChrome.vue`). The row's whole geometry has to be given back here,
+   because the desktop rule is a different contract rather than a starting
+   point: it is ONE line, it scrolls, and its height is load-bearing for the
+   chrome silhouette. None of that survives into a sheet.
+
+   Every pill gets `min-height: 44px` — the touch floor the guide
+   `form-factor-adaptation` states ("at least 44×44 on touch screens") and the
+   reason the desktop 33px control is not reused as-is. `flex-wrap: wrap` is the
+   other half: a sheet has a fixed width and there is no scroller, so a group
+   that runs out of room wraps onto a second line instead of overflowing.
+   `form-factor-adaptation` says the same about toolbars ("let nav bars and
+   toolbars that are already rows wrap").
+
+   The axis caption takes a full line (`flex-basis: 100%`) so each group reads
+   as a labelled block — the sheet's own mockup puts `Тип` / `Источник` above
+   their pills, and that is a different reading from a caption that leads a row. */
+.gv-toolbar--sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  /* The strip's own declarations, each overridden for a reason: `flex: 1 1 auto`
+     and `width: 100%` belong to a child of the chrome panel; `padding: 3px 10px`
+     is the silhouette's inner inset; `overflow-x: auto` made the row a scroller;
+     `justify-content: safe center` centred a row that no longer exists. */
+  flex: none;
+  padding: 0;
+  overflow: visible;
+  justify-content: initial;
+  background: transparent;
+  border: 0;
+  pointer-events: auto;
+}
+
+.gv-toolbar--sheet .gv-divider {
+  display: none;
+}
+
+.gv-toolbar--sheet .gv-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: none;
+}
+
+.gv-toolbar--sheet .gv-axis {
+  flex: 0 0 100%;
+  padding: 0;
+  margin: 0 0 2px;
+}
+
+.gv-toolbar--sheet .gv-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font-size: 14px;
+  /* EVERY option is a pill, not only the pressed one. The desktop strip can
+     leave a resting control on transparent paint because its row is a dense
+     figure of seven labelled sets; a sheet is a list of CHOICES, and an
+     unselected option with no border reads as body text — in the screenshot it
+     did exactly that. The hairline is the strip's own 8% accent mix, and the
+     pill radius matches the frame's chips. */
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+  border-radius: 999px;
+}

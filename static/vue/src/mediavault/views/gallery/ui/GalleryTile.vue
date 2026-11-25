@@ -2409,4 +2409,31 @@ const hitStyle = computed<Record<string, string>>(() => ({
     transition: none;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   NO HOVER, NO HIDDEN STRIP (2026-11-25)
+   ═══════════════════════════════════════════════════════════════════════════
+   `simple` — the default card style, since `show_gallery_tags` ships `False` —
+   reveals `.gv-meta` on `:hover` / `:focus-within`. On a phone neither trigger is
+   reachable: there is no hover, and a tap on the tile opens the lightbox rather
+   than revealing anything. So the strip is permanently visible on any device
+   without a hovering pointer.
+
+   This is the guide's own rule rather than an invention — `natural-interactions`
+   requires that details revealed on hover "must also appear on keyboard focus and
+   be visible by default on devices without hover", and `form-factor-adaptation`
+   makes the media query the switch. `(pointer: coarse)` is OR'd in for the hybrid
+   laptop that reports `hover: hover` while its finger still cannot hover; the rule
+   only ever ADDS visibility, so it cannot take a pointer path away.
+
+   The `transition` declared above is left in place: with opacity pinned at 1 it
+   has nothing to animate, and a second rule removing it would be a second answer
+   to the same state. No `@media (prefers-reduced-motion)` block is added — this is
+   not motion. */
+@media (hover: none), (pointer: coarse) {
+  .gv-tile[data-card-style='simple'] .gv-meta {
+    opacity: 1;
+    transform: none;
+  }
+}
 </style>

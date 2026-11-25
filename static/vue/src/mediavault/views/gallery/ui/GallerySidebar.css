@@ -675,15 +675,19 @@ It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
    measurement, and it is a POSITIONING token on a `position: fixed` drawer — the
    same absent header the rest of this edit accounts for.
 
-   The 95 is the SILHOUETTE, not the toolbar row: the toolbar is 41px on its
-   own — it grew from 38 when the owner asked for the strip's text 2px larger —
-   and the other 54 is the pager's notch: 10px of shoulder drop, the pager's own
-   38 and 6px of pad under it, all three measured off the rendered path. The
-   corner radius is NOT one of the three: it curves inward inside the depth the
-   pager already occupies, so charging it height was charging for a curve twice.
-   Deriving this from the toolbar's own height was correct while the toolbar was
-   the whole chrome and stopped being correct the moment the pager became part of
-   the same figure.
+   ── 2026-11-25: THE PHONE NO LONGER HAS THAT SILHOUETTE ─────────────────────
+   Below 600px `GalleryChrome` is not mounted any more; `MobileChrome.vue` draws a
+   compact bar instead. The drawer therefore starts UNDER THE APP HEADER, at
+   `56px` (the header's own height, `AppHeader.vue`) plus the safe-area top inset,
+   and COVERS the compact bar exactly as the chosen frame's drawer covers its app
+   bar. That is deliberate rather than a missing offset: the drawer is modal (its
+   scrim is above the header), so there is nothing useful to keep visible beside
+   it, and a drawer that started below a 112px bar would lose a fifth of a 640px
+   screen. The 95/127 arithmetic above is kept as the record of what the desktop
+   figure measured, not as a number this breakpoint still derives.
+
+   `top` is a viewport coordinate on a `position: fixed` box, and `.mv-main` — the
+   scroll container — begins at the header's 56px, so no scroll position moves it.
 
    `position: relative; z-index: 950` on the CARD is not decoration: the scrim is
    a positioned sibling inside this same box at `z-index: 940`, and a card that is
@@ -709,20 +713,42 @@ It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
    column — would open a band where NEITHER contract applies. */
 @media (max-width: 599.98px) {
   .gv-sidebar {
-    --gsb-top: 127px;
+    --gsb-top: calc(56px + env(safe-area-inset-top, 0px));
     --gsb-left: 14px;
-    --gsb-bottom: 14px;
+    /* Docked to the bottom edge, so it carries the phone's bottom inset the way
+       the filter sheet does; `env()` is 0 until the page is drawn edge to edge. */
+    --gsb-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    /* The card's width, RESTATED — `--gsb-panel-width` is declared on `.gv-panel`,
+       not on this box, so a `var()` here would resolve to nothing and the width
+       declaration below would be dropped (leaving a shrink-to-fit drawer). The
+       value is the same 260px the card uses; this box needs its own copy to cap
+       the drawer against the viewport. */
+    --gsb-panel-width: 260px;
     position: fixed;
     top: var(--gsb-top);
     left: var(--gsb-left);
     bottom: var(--gsb-bottom);
-    width: var(--gsb-panel-width);
+    /* A drawer, not a 260px column. `80vw` first as the fallback for engines
+       without `dvw`; the `min()` keeps a peek of the wall on every phone and the
+       card follows the box rather than the other way round. The desktop's 260px
+       stays the cap, so the drawer never grows wider than the column it replaces. */
+    width: min(var(--gsb-panel-width), 80vw);
+    width: min(var(--gsb-panel-width), 80dvw);
     z-index: 950;
     transition: none;
   }
 
   .gv-panel {
     position: relative;
+    /* The CARD follows the drawer's width here. On desktop the two are the same
+       260px; on a phone the box is capped by the viewport, and a card still
+       declaring 260 would hang out of a 256px drawer at 320px. */
+    width: 100%;
+    /* OPAQUE on a phone. The desktop card is the 88% glass plate because it
+       floats beside a wall it is not covering; the drawer covers the wall, and a
+       bright tile at 12% through a column of 10px tag chips made the panel harder
+       to read than the page behind it. The frame's drawer is solid. */
+    background: var(--v2c-surface);
     /* `top` is zeroed with the margin for the same reason: the desktop rule's
        sticky threshold would otherwise survive into a `position: relative` box,
        which is offset BY its `top` rather than bounded by it — a card 108px lower

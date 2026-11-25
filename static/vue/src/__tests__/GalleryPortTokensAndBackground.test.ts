@@ -452,11 +452,13 @@ describe('gallery ui/: sidebar has no absent-header offset (Defect B)', () => {
   it('the drawer inset dropped by the same header offset it was built from', () => {
     // `--gsb-top` was 207px and its own comment derived it from the header:
     // `.gv-main` at 80 + 96 + 95 (the silhouette) + 16. Remove the 80 and the
-    // same arithmetic gives 16 + 95 + 16 = 127. It is a positioning token on a
-    // `position: fixed` drawer, so it carries the same absent header.
-    const drawerTop = sidebar.match(/--gsb-top:\s*([0-9.]+)px/)
+    // same arithmetic gave 127. Since 2026-11-25 the phone has NO silhouette at
+    // all — `MobileChrome.vue` draws a compact bar — so the drawer starts under
+    // the app header itself (56px, `AppHeader.vue`) and covers that bar, exactly
+    // as the chosen frame's drawer covers its app bar.
+    const drawerTop = sidebar.match(/--gsb-top:\s*([^;]+);/)
     expect(drawerTop, 'drawer --gsb-top must exist').not.toBeNull()
-    expect(Number(drawerTop![1]), '--gsb-top must be 127, the 80px header removed').toBe(127)
+    expect(drawerTop![1]!.trim()).toBe('calc(56px + env(safe-area-inset-top, 0px))')
   })
 
   it('caps the card against the scrollport, not the removed header offset', () => {

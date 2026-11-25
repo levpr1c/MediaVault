@@ -1,0 +1,312 @@
+/* MobileChrome.css — the stylesheet half of MobileChrome.vue, the phone's chrome.
+ *
+ * ── ONE BAR, THE SAME SURFACE AS THE DESKTOP SILHOUETTE ──────────────────────
+ * The 88% `--v2c-surface` fill and the 8% accent hairline are transcribed from
+ * `GalleryChrome.css` (which transcribed them from `.gv-header` / `.gv-panel`).
+ * A phone is not a second product: the panel that replaces the silhouette wears
+ * the silhouette's own material. The 16px radius is the sheet's top-corner
+ * radius halved for a bar that no longer has a top edge to show.
+ *
+ * ── THE DROP SHADOW IS `--v2c-shadow` ────────────────────────────────────────
+ * Not `--shadow` — that name resolves to nothing in this build, and
+ * `GalleryPortTokensAndBackground.test.ts` records it as a known debt. The two
+ * layers are the silhouette's own stack (`GalleryChrome.css`: `0 1px 2px` and
+ * `0 4px 8px`).
+ *
+ * ── THE SLIDE IS THE DESKTOP CHROME'S, DECLARATION FOR DECLARATION ───────────
+ * `data-hidden` / `data-motion` are written by the same hook the desktop chrome
+ * uses (`use-gallery-chrome-autohide.ts`), so "away on the way down, back on the
+ * first upward pixel" is one rule on both form factors. 200ms and the
+ * `-100% - 16px` travel are the desktop numbers, copied rather than tokenised:
+ * the gallery's view-local token block is pinned at exactly three tokens
+ * (`GalleryUiStyleTokens`), and `GalleryChrome.css` records the same choice.
+ */
+
+.gvm {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: 12px;
+  /* Two properties, two jobs — the desktop chrome's own split: `transform` is the
+     slide, `visibility` is the tab order and the accessibility tree. */
+  transition:
+    transform 200ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    visibility 0s linear 0s;
+}
+
+.gvm[data-hidden='true'] {
+  visibility: hidden;
+  transform: translateY(calc(-100% - 16px));
+  transition-delay: 0s, 200ms;
+}
+
+.gvm[data-motion='reduce'] {
+  transition: none;
+}
+
+/* ── THE BAR ──────────────────────────────────────────────────────────────────
+   44px controls and an 8px gap are the whole layout: two rows, a 44px control
+   row and a 44px chip row. `top: 0` because `.mv-main` already begins under the
+   app header; `env(safe-area-inset-top)` only has an effect when the page is
+   drawn edge to edge (`viewport-fit=cover`), which is the case a bar must
+   survive rather than a number to depend on. */
+.gvm__bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 8px 8px;
+  /* OPAQUE, unlike the desktop silhouette's 88% fill, and the difference is
+     measured rather than stylistic: the bar is 114px tall and STICKY, so after
+     the first upward pixel it lies over the wall with photographs directly under
+     its page readout and chips. At 88% those photographs printed through the
+     numbers (seen in the 390×844 pass). `backdrop-filter` is banned on gallery
+     surfaces (`mediavault/AGENTS.md`), so opacity is the only honest answer.
+     The chrome's silhouette can stay translucent because it is 41px of mostly
+     empty glass around controls; this box is a reading surface. */
+  background: var(--v2c-surface);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+}
+
+.gvm__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The guide's own rule for a crowded row (`form-factor-adaptation`): wrap rather
+   than scroll. A chip that hides behind a swipe is the desktop defect again. */
+.gvm__row--chips {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── CONTROLS — every one of them a 44px touch target ───────────────────────
+   WCAG 2.5.5, and guide `form-factor-adaptation` ("at least 44×44 on touch
+   screens"). The desktop toggle is 32×32 and stays 32 on desktop; this is the
+   phone's answer, not a global change. */
+.gvm__icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--v2c-on-surface);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+  border-radius: 12px;
+  cursor: pointer;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.gvm__icon--accent {
+  color: var(--v2c-on-primary-container);
+  background: var(--v2c-primary-container);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 24%, transparent);
+}
+
+.gvm__icon:hover {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
+}
+
+/* THE SEARCH FIELD IS A TRIGGER, NOT AN INPUT — see the component's header. It
+   is styled to read as the field the chosen frame draws, and pressing it opens
+   the drawer's one real search block. */
+.gvm__field {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  color: var(--v2c-on-surface-variant);
+  background: color-mix(in srgb, var(--v2c-surface) 70%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 10%, transparent);
+  border-radius: 12px;
+  cursor: pointer;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 13px;
+  text-align: left;
+}
+
+.gvm__field-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── CHIPS ────────────────────────────────────────────────────────────────────
+   `min-height` rather than `height` because the guide asks for
+   `min-block-size` on anything containing text (`form-factor-adaptation`), so a
+   system text-scale bump grows the chip instead of clipping the label. */
+.gvm__chip {
+  flex: none;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 10%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--v2c-on-surface-variant);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.gvm__chip[aria-pressed='true'] {
+  color: var(--v2c-on-primary-container);
+  background: var(--v2c-primary-container);
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 24%, transparent);
+  font-weight: 600;
+}
+
+.gvm__chip--count {
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2c-on-surface);
+}
+
+.gvm__chip--ghost {
+  border-style: dashed;
+}
+
+.gvm__chip:hover:not(.gvm__chip--count) {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
+}
+
+/* ── FOCUS ────────────────────────────────────────────────────────────────────
+   One 2px accent ring, the same shape the pager, the toolbar and the sidebar
+   toggle use. Never `outline: none`: the accessibility floor fails a rule whose
+   ring computes to zero width. */
+.gvm__icon:focus-visible,
+.gvm__field:focus-visible,
+.gvm__chip:focus-visible,
+.gvm__sheet-done:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
+/* ── THE SHEET ────────────────────────────────────────────────────────────────
+   A native `<dialog>`, so Escape, focus trapping and focus restoration are the
+   platform's (`navigation-drawer`: a modal dialog "handles Escape, and restores
+   focus on close"). The UA's centred, padded, bordered box is reset and the
+   dialog is pinned to the bottom edge. `max-height` in `dvh` with a `vh`
+   fallback: a `vh` sheet is taller than the visible area while a phone's address
+   bar is showing. */
+.gvm__sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  /* THE SHEET STOPS UNDER THE BAR, not at a share of the screen. The chosen
+     frame's `.sheet` is anchored to the bottom of a `.screen` whose topbar is
+     ~186px tall, so its 78% cap lands just below the bar; on a 640px phone an
+     86dvh cap instead reaches up THROUGH the bar and shows its bottom edge
+     behind the grab handle. 194px is the bar's own footprint at rest: the
+     56px app header + `.gv-main`'s 16px gutter + the bar's measured 114px +
+     an 8px gap. `dvh` with a `vh` fallback for the address-bar case. */
+  max-height: calc(100vh - 194px - env(safe-area-inset-top, 0px));
+  max-height: calc(100dvh - 194px - env(safe-area-inset-top, 0px));
+  padding: 0;
+  border: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--v2c-surface);
+  color: var(--v2c-on-surface);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -24px 60px -20px var(--v2c-shadow);
+  overscroll-behavior: contain;
+}
+
+.gvm__sheet:not([open]) {
+  display: none;
+}
+
+.gvm__sheet::backdrop {
+  background: rgb(4 5 8 / 0.62);
+}
+
+/* The opening gesture only. There is deliberately no EXIT animation: closing is
+   `dialog.close()`, which removes the box from the top layer at once, so a
+   transition on the way out would have no frame to run in. */
+.gvm__sheet[open] {
+  animation: gvm-sheet-in 300ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.gvm__sheet[data-motion='reduce'] {
+  animation: none;
+}
+
+@keyframes gvm-sheet-in {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+}
+
+.gvm__sheet-grab {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 9px 0 4px;
+}
+
+.gvm__sheet-grab i {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--v2c-on-surface-variant) 40%, transparent);
+}
+
+.gvm__sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px 12px;
+}
+
+.gvm__sheet-title {
+  margin: 0;
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.gvm__sheet-done {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 24%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--v2c-primary, #6366f1);
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.gvm__sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}

@@ -121,6 +121,30 @@ import {
 import type { Density, Fit, GridMode, SortKey } from '../core/types'
 import { t } from './gallery-i18n'
 
+/**
+ * ── TWO HOME SHAPES, ONE OWNER OF THE SETTINGS (2026-11-25) ──────────────────
+ * `strip` is the desktop row this component has always been: one line, scrolls,
+ * drawn on the chrome silhouette. `sheet` is the phone's filter sheet: the SAME
+ * groups, the SAME store actions and the SAME `per-page` group, laid out as
+ * stacked labelled pill sets instead of a row.
+ *
+ * WHY A PROP AND NOT A SECOND COMPONENT. The accessibility floor pins that the
+ * page size has exactly one owner in the source (`GalleryUiAccessibilityFloor`,
+ * "page size: exactly one control, and it is the toolbar group"): no other file
+ * may even name the setter. A mobile component that rebuilt these groups would
+ * either duplicate that owner or lose the setting on a phone. So the mobile bar
+ * mounts THIS component with `variant="sheet"` and the setting stays where it is.
+ *
+ * The sheet is only ever mounted on a phone, and the strip only ever above
+ * 599.98px, so the two never coexist in the DOM and the `gv-expand-*` ids cannot
+ * collide.
+ */
+const props = defineProps<{
+  variant?: 'strip' | 'sheet'
+}>()
+
+const sheet = props.variant === 'sheet'
+
 interface ToolbarOption {
   readonly value: string
   readonly label: string
@@ -923,6 +947,10 @@ function isInline(key: string): boolean {
 
 /** A collapsible group that still renders its disclosure at this tier. */
 function isDisclosure(group: ToolbarGroup): boolean {
+  // The sheet has no tier and no clip box: it shows every option of every group
+  // as a flat pill set, exactly as the frame's sheet does. `sheet` first, so a
+  // stored `expandedKey` can never leave a trigger standing in a sheet.
+  if (sheet) return false
   return group.collapsible === true && !isInline(group.key)
 }
 
@@ -1278,6 +1306,10 @@ watch([groups, expandedKey, inlineTier], () => void nextTick(measureInlineTier),
 watch([groups, expandedKey, inlineTier], measureStripOverflow, { flush: 'post' })
 
 onMounted(() => {
+  // The sheet is not a scroller, has no tier and no overflow cue: every option is
+  // already visible in it. Nothing below measures anything the sheet renders, so
+  // none of it is wired for this variant.
+  if (sheet) return
   document.addEventListener('pointerdown', onDocumentPointerDown)
   // The hover half of the gate. Guarded because `matchMedia` is not guaranteed in
   // every environment this component is mounted in, and because the older
@@ -1341,6 +1373,7 @@ onBeforeUnmount(() => {
   <div
     :ref="setStripEl"
     class="gv-toolbar"
+    :class="{ 'gv-toolbar--sheet': sheet }"
     data-slot="toolbar"
     role="toolbar"
     :aria-label="t('mv.gallery.toolbarLabel')"
@@ -1598,7 +1631,7 @@ onBeforeUnmount(() => {
       so the number and the fade can never disagree.
     -->
     <button
-      v-if="stripOverflow === 'end' || stripOverflow === 'both'"
+      v-if="!sheet && (stripOverflow === 'end' || stripOverflow === 'both')"
       class="gv-scroll-cue"
       type="button"
       data-scroll-cue="end"
@@ -1646,7 +1679,7 @@ onBeforeUnmount(() => {
       pressed one draws `font-weight: 600` — a pixel or two of width that the
       flat measurement must include to stay honest.
     -->
-    <div class="gv-measure" data-measure-rail aria-hidden="true">
+    <div v-if="!sheet" class="gv-measure" data-measure-rail aria-hidden="true">
       <template v-for="group in railGroups" :key="`measure-${group.key}`">
         <div class="gv-measure__group" :data-measure-flat="group.key">
           <span v-if="group.caption !== ''" class="gv-axis">{{ group.caption }}</span>

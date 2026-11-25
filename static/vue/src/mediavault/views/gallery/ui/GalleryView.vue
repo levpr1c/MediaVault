@@ -27,20 +27,29 @@ import GalleryEmptyState from './GalleryEmptyState.vue'
 import GalleryGrid from './GalleryGrid.vue'
 import GalleryPagination from './GalleryPagination.vue'
 import GallerySidebar from './GallerySidebar.vue'
+import MobileChrome from './MobileChrome.vue'
 import SettingsToolbar from './SettingsToolbar.vue'
 import { t } from './gallery-i18n'
+import { useGalleryMobileView } from './use-gallery-mobile-view'
 import { useGallerySidebarToggle } from './use-gallery-sidebar-toggle'
 
-// The sidebar's open state, from its ONE holder. This is the seam's single
-// exception to "no store access": the toggle below has to read and flip something,
-// and the something is `store.sidebarOpen` via the view-local hook — never a local
-// copy. See `use-gallery-sidebar-toggle.ts` for why the hook exists.
+// The sidebar's open state, from its ONE holder. This is the seam's exception to
+// "no store access": the toggle below has to read and flip something, and the
+// something is `store.sidebarOpen` via the view-local hook — never a local copy.
+// See `use-gallery-sidebar-toggle.ts` for why the hook exists. (The phone hook
+// below borrows the very same pair through the same hook — it adds a READER of
+// the state, never a second holder.)
 //
 // Destructured rather than namespaced (`sidebar.open`), because a ref nested in a
 // plain object is NOT unwrapped by `strictTemplates`: `:aria-expanded` needs the
 // boolean, not the `ComputedRef`. Top-level setup refs unwrap in both the template
 // and its types, so these two names are the unwrapped values everywhere below.
 const { open: sidebarOpen, toggle: toggleSidebar } = useGallerySidebarToggle()
+
+// The phone breakpoint, and the one state a phone has to correct: a drawer
+// restored open from the desktop prefs. The hook owns both facts (media query +
+// the single close), so this file stays assembly only. See its header.
+const { phone } = useGalleryMobileView()
 </script>
 
 <template>
@@ -127,6 +136,16 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 
       <div class="gv-main">
         <!--
+          PHONE CHROME — the compact bar, and the ONLY chrome below 600px.
+          The desktop silhouette is unmounted there rather than hidden: its
+          eighteen controls and its notch are the thing the phone frame replaces,
+          and leaving them in the DOM behind `display: none` would keep eighteen
+          controls in no view at all. Above 600px this component is not mounted,
+          so desktop is byte-for-byte what it was: notch, 8px drop, autohide.
+        -->
+        <MobileChrome v-if="phone" />
+
+        <!--
           SLOT chrome — `GalleryChrome.vue`. The toolbar row and the top pager are
           CONTENT over one filled silhouette, and this wrapper is what makes them one
           shape: the SVG is the figure, these two are drawn on it. Neither row is
@@ -136,7 +155,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
           The component publishes `data-slot="chrome"` on its own root; the two seams
           below keep publishing theirs.
         -->
-        <GalleryChrome>
+        <GalleryChrome v-if="!phone">
           <!--
             SLOT toolbar. SettingsToolbar.vue takes no props — the store is its
             only input — and publishes `data-slot="toolbar"`. The grid's own box is

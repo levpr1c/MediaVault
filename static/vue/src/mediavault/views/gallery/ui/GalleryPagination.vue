@@ -135,7 +135,7 @@ const slotName = computed<'pagination-above' | 'pagination-below'>(() =>
  * bar at 16px. The container comes from `scroll-container.ts`, never from a class
  * name the shell owns.
  */
-const CHROME_SELECTOR = '.gv-chrome'
+const CHROME_SELECTOR = '.gv-chrome, .gvm'
 
 /**
  * THE TOP PAGER NEVER SCROLLS. A reader can only press the above-wall pager while
@@ -148,6 +148,12 @@ const CHROME_SELECTOR = '.gv-chrome'
  * under their old scroll position. The scroll it performs is upward, so the
  * auto-hide hook sees it as the return it is and the bar comes back for the page
  * the reader just asked for.
+ *
+ * `.gvm` is the phone's compact bar (`MobileChrome.vue`) — the second half of
+ * `CHROME_SELECTOR`. Below 600px `.gv-chrome` is not mounted, and the ONLY job of
+ * this lookup is to find the scroll container above the bar; without the fallback
+ * the below-wall pager would silently stop returning to the top of a new page on
+ * a phone.
  */
 function scrollGridIntoView(): void {
   if (props.placement === 'above-wall') return

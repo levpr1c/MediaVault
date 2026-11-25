@@ -232,15 +232,16 @@ describe('sidebar geometry · the drawer still leaves the flow', () => {
     expect(cssBlock(sidebarCss, '.gv-scrim')).toMatch(/position:\s*fixed/)
   })
 
-  it('`--gsb-top` clears the chrome band, and the 80px header it was built from is gone', () => {
+  it('`--gsb-top` clears the app header, and the chrome band it used to clear is gone', () => {
     const body = drawerBody()
-    // The mockup's `--gsb-top` was 207px = `.gv-main` 80 + 96 + 15 (the silhouette)
-    // + 16. Remove the 80 and the same arithmetic gives 16 + 95 + 16 = 127. The
-    // drawer is a `position: fixed` card over a phone-sized wall where almost
-    // everything is behind it, so it has to clear the chrome all over again.
-    expect(tokenPx(body, '--gsb-top')).toBe(127)
+    // Until 2026-11-25 this was 127px = 16 + 95 (the silhouette) + 16, the
+    // mockup's 207 with the 80px header removed. The phone no longer mounts the
+    // silhouette at all — `MobileChrome.vue`'s compact bar stands in for it — so
+    // the drawer starts under the app header (`AppHeader.vue`: 56px) and covers
+    // that bar, exactly as the chosen frame's drawer covers its app bar.
+    expect(declaration(body, '--gsb-top')).toBe('calc(56px + env(safe-area-inset-top, 0px))')
     expect(declaration(body, '--gsb-left')).toBe('14px')
-    expect(declaration(body, '--gsb-bottom')).toBe('14px')
+    expect(declaration(body, '--gsb-bottom')).toBe('calc(14px + env(safe-area-inset-bottom, 0px))')
   })
 
   it('one source of truth per axis: `top`/`left`/`bottom` are the tokens, with no literal left', () => {
@@ -248,7 +249,9 @@ describe('sidebar geometry · the drawer still leaves the flow', () => {
     expect(declaration(body, 'top')).toBe('var(--gsb-top)')
     expect(declaration(body, 'left')).toBe('var(--gsb-left)')
     expect(declaration(body, 'bottom')).toBe('var(--gsb-bottom)')
-    expect(declaration(body, 'width')).toBe('var(--gsb-panel-width)')
+    // The desktop column width, capped by a viewport share so a 320px phone gets
+    // a drawer with a peek of wall rather than a 260px card out of a 264px box.
+    expect(declaration(body, 'width')).toBe('min(var(--gsb-panel-width), 80vw)')
   })
 
   it('the drawer SLIDES by its own inset, not by the desktop column arithmetic', () => {

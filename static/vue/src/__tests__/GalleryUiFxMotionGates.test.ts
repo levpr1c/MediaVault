@@ -234,6 +234,13 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
       'GalleryTile.vue': 3,
       'GalleryView.vue': 0,
       'SettingsToolbar.vue': 0,
+      // The phone's compact bar and its filter sheet (2026-11-25). Both files
+      // gate their motion with `data-motion="reduce"` from the SAME
+      // `useMediaQuery('(prefers-reduced-motion: reduce)')` read the desktop
+      // chrome uses (`use-gallery-chrome-autohide.ts`), which is why the count
+      // is zero rather than one: the gate is an attribute, not a media block.
+      'MobileChrome.css': 0,
+      'MobileChrome.vue': 0,
       'TileBackdrop.vue': 1,
     })
   })

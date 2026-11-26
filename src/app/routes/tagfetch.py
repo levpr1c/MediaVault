@@ -190,7 +190,7 @@ async def api_categories_get(request: Request, user: dict = Depends(require_auth
                 FROM tag_categories c
                 LEFT JOIN tag_category_members m ON c.name = m.category AND LOWER(m.source) IN ({placeholders})
                 ORDER BY c.name, m.tag_name
-            '''), params)).fetchall()
+            '''), params)).fetchall()  # nosec B608  # {placeholders} is :s0..:sN from enumerate(); every source is bound
         else:
             rows = (await session.execute(text('''
                 SELECT c.name, c.color, m.tag_name

@@ -120,7 +120,8 @@ def _filter_paths_by_folders(all_files, folders):
 def _content_md5_sync(filepath):
     """Content MD5 (CPU-bound файловое чтение): в отдельном потоке."""
     try:
-        h = hashlib.md5()
+        # Не криптография: тот же идентификатор файла, что и `compute_md5`.
+        h = hashlib.md5(usedforsecurity=False)
         with open(filepath, 'rb') as f:
             for chunk in iter(lambda: f.read(8192), b''):
                 h.update(chunk)

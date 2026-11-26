@@ -96,7 +96,7 @@ async def check_status(paths: list[str]) -> dict:
                 placeholders = ', '.join(f':v{i}' for i in range(len(unique_variants)))
                 params = {f'v{i}': v for i, v in enumerate(unique_variants)}
                 result_q = await session.execute(
-                    text(f'SELECT path, name, tags, type FROM files WHERE path IN ({placeholders})'),
+                    text(f'SELECT path, name, tags, type FROM files WHERE path IN ({placeholders})'),  # nosec B608  # placeholders are :v0..:vN from enumerate(); every path is bound
                     params,
                 )
                 for row in result_q.fetchall():
@@ -112,7 +112,7 @@ async def check_status(paths: list[str]) -> dict:
                 placeholders = ', '.join(f':p{i}' for i in range(len(uncached)))
                 params = {f'p{i}': p for i, p in enumerate(uncached)}
                 sr = await session.execute(
-                    text(f'SELECT path, tags_found FROM scan_results WHERE path IN ({placeholders})'),
+                    text(f'SELECT path, tags_found FROM scan_results WHERE path IN ({placeholders})'),  # nosec B608  # placeholders are :p0..:pN from enumerate(); every path is bound
                     params,
                 )
                 for row in sr.fetchall():

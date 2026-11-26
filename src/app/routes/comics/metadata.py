@@ -65,7 +65,7 @@ async def api_comics_metadata_export(request: Request, admin_user: dict = Depend
             bind = {f't{i}': t for i, t in enumerate(tags_list)}
             cat_rows = (
                 await session.execute(
-                    text(f'SELECT tag_name, category FROM tag_category_members WHERE tag_name IN ({placeholders})'),
+                    text(f'SELECT tag_name, category FROM tag_category_members WHERE tag_name IN ({placeholders})'),  # nosec B608  # placeholders are :t0..:tN from enumerate(); every tag is bound
                     bind,
                 )
             ).fetchall()

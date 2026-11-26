@@ -248,7 +248,7 @@ async def get_entry(trash_id: int) -> TrashEntry | None:
         async with get_async_session() as session:
             row = (
                 await session.execute(
-                    text(f'SELECT {_COLUMNS} FROM trash WHERE id = :id'), {'id': trash_id}
+                    text(f'SELECT {_COLUMNS} FROM trash WHERE id = :id'), {'id': trash_id}  # nosec B608  # column list is the module constant _COLUMNS (trash.py:43); the id is bound
                 )
             ).fetchone()
     except Exception as e:
@@ -265,7 +265,7 @@ async def list_entries(limit: int = _LIST_LIMIT) -> list[TrashEntry]:
             rows = (
                 await session.execute(
                     text(
-                        f'SELECT {_COLUMNS} FROM trash '
+                        f'SELECT {_COLUMNS} FROM trash '  # nosec B608  # column list is the module constant _COLUMNS (trash.py:43)
                         'WHERE restored_at IS NULL ORDER BY deleted_at DESC, id DESC LIMIT :limit'
                     ),
                     {'limit': capped},
@@ -297,7 +297,7 @@ async def restore(trash_id: int, settings: dict | None = None) -> TrashEntry | N
     async with get_async_session() as session:
         row = (
             await session.execute(
-                text(f'SELECT {_COLUMNS} FROM trash WHERE id = :id'), {'id': trash_id}
+                text(f'SELECT {_COLUMNS} FROM trash WHERE id = :id'), {'id': trash_id}  # nosec B608  # column list is the module constant _COLUMNS (trash.py:43); the id is bound
             )
         ).fetchone()
         if row is None:

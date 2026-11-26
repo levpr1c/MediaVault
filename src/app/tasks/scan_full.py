@@ -123,7 +123,7 @@ async def full_scan():
                         phash_params = {f'p{i}': p for i, p in enumerate(paths_to_delete)}
                         phash_placeholders = ', '.join(f':p{i}' for i in range(len(paths_to_delete)))
                         for row in (await session.execute(
-                            text(f'SELECT path, phash FROM files WHERE path IN ({phash_placeholders})'),
+                            text(f'SELECT path, phash FROM files WHERE path IN ({phash_placeholders})'),  # nosec B608  # placeholders are :p0..:pN from enumerate(); every path is bound
                             phash_params)).fetchall():
                             if row[1]:
                                 phash_to_old[row[1]] = row[0]

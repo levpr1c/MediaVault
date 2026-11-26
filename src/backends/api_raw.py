@@ -1,14 +1,35 @@
 """Native API backends for Rule34, Danbooru, NHentai."""
 import asyncio
-import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import httpx
+from lxml import etree as _etree
 
 from app.config import BACKEND_REQUEST_TIMEOUT, HTTP_TIMEOUT_MEDIUM, HTTP_TIMEOUT_SHORT, UA, proxy_client_kwargs
 from app.logging_setup import get_logger
 
 log = get_logger(__name__)
+
+
+def _parse_untrusted_xml(raw: bytes):
+    """Parse a booru XML body with DTDs and entity expansion refused.
+
+    The bytes are whatever `rule34.xxx` returned — untrusted. The stdlib parser
+    expands internal entities, so an `<!ENTITY>` bomb in a hostile or broken
+    response would burn CPU/memory inside the request handler. Here
+    `resolve_entities=False` means nothing is ever expanded, `no_network` +
+    `load_dtd=False` mean no external DTD is fetched, `huge_tree=False` keeps the
+    default size/depth caps, and a document carrying a DTD at all (the only
+    place `<!ENTITY>` may live) is rejected after the cheap, unexpanded parse.
+    """
+    parser = _etree.XMLParser(
+        resolve_entities=False, no_network=True, load_dtd=False, huge_tree=False
+    )
+    root = _etree.fromstring(raw, parser=parser)
+    if root.getroottree().docinfo.doctype:
+        raise ValueError('xml: DTD is not accepted')
+    return root
+
 
 API_DELAY = 1.0
 _RETRY_BACKOFF_SEC = 2.0
@@ -696,7 +717,7 @@ class ApiRawBackend:
             if not r.text.lstrip().startswith('<'):
                 # A JSON-ish body means the probe did not reach the XML endpoint.
                 return 0
-            return int(ET.fromstring(r.text).get('count', '0') or 0)
+            return int(_parse_untrusted_xml(r.content).get('count', '0') or 0)
         except Exception as e:
             log.debug('[Rule34] count probe exception', error=e)
             return 0
@@ -795,7 +816,7 @@ class ApiRawBackend:
             async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.get(url, headers={'User-Agent': UA}, timeout=HTTP_TIMEOUT_MEDIUM)
             if r.status_code == 200 and r.text.strip():
-                root = ET.fromstring(r.text)
+                root = _parse_untrusted_xml(r.content)
                 total = int(root.get('count', '0'))
                 posts = root.findall('post')
                 results = []

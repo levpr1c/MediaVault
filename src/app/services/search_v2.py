@@ -459,7 +459,7 @@ async def recent_local_files(tag: str, limit: int = WATERMARK_SAMPLE) -> list[di
     async with get_async_session() as session:
         rows = (await session.execute(
             text(
-                'SELECT path, name, mtime, source_site, post_date, post_id '
+                'SELECT path, name, mtime, source_site, post_date, post_id '  # nosec B608  # _tag_match_sql() is a static fragment; the tag travels as :tag/:tag_prefix
                 'FROM files WHERE ' + _tag_match_sql() + ' '
                 'ORDER BY CASE WHEN post_date IS NULL THEN 1 ELSE 0 END, '
                 'post_date DESC, mtime DESC, path ASC LIMIT :limit'

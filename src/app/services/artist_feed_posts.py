@@ -572,7 +572,7 @@ async def _local_matches(posts: list[dict]) -> tuple[set[tuple[str, str]], set[s
             params = {f'id{n}': value for n, value in enumerate(ids)}
             rows = (await session.execute(
                 text(
-                    'SELECT post_id, LOWER(COALESCE(source_site, "")) FROM files '
+                    'SELECT post_id, LOWER(COALESCE(source_site, "")) FROM files '  # nosec B608  # the only interpolation is {marks}, i.e. :id0..:idN placeholders; ids are bound
                     f'WHERE post_id IN ({marks})'
                 ),
                 params,
@@ -588,7 +588,7 @@ async def _local_matches(posts: list[dict]) -> tuple[set[tuple[str, str]], set[s
             params = {f'md{n}': value for n, value in enumerate(wanted)}
             rows = (await session.execute(
                 text(
-                    f'SELECT LOWER(substr(name, 1, {_LOCAL_NAME_WIDTH})) FROM files '
+                    f'SELECT LOWER(substr(name, 1, {_LOCAL_NAME_WIDTH})) FROM files '  # nosec B608  # {_LOCAL_NAME_WIDTH} is a module constant int and {marks} are :md0.. placeholders; digests are bound
                     f'WHERE LOWER(substr(name, 1, {_LOCAL_NAME_WIDTH})) IN ({marks})'
                 ),
                 params,

@@ -71,7 +71,10 @@ def resolve_bind(cli_bind: str | None, settings: dict) -> str:
     """
     if cli_bind:
         return cli_bind
-    return '0.0.0.0' if settings.get('deployment') == 'public' else '127.0.0.1'
+    # 0.0.0.0 принимается осознанно (решение владельца): это его собственная
+    # LAN-установка, а `deployment == 'public'` — флаг, который он ставит сам;
+    # дефолт остаётся 127.0.0.1.
+    return '0.0.0.0' if settings.get('deployment') == 'public' else '127.0.0.1'  # nosec B104  # accepted: owner's LAN bind flag
 
 
 if __name__ == '__main__':

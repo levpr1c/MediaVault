@@ -98,7 +98,7 @@ _SPLIT_CTE = (
 # `files.path` — PK, а повтор тега внутри одной CSV-строки встречается.
 _BOUNDARY_SQL = (
     _SPLIT_CTE
-    + " SELECT LOWER(TRIM(_tok)) AS _tag,"
+    + " SELECT LOWER(TRIM(_tok)) AS _tag,"  # nosec B608  # static SQL constant; no interpolated value or identifier
     "        COUNT(DISTINCT _path) AS local_count,"
     "        COUNT(DISTINCT CASE WHEN _post_date > 0 THEN _path END) AS dated_count,"
     "        MAX(CASE WHEN _post_date > 0 THEN _post_date END) AS boundary"
@@ -118,7 +118,7 @@ _BOUNDARY_SQL = (
 # Метки `:tag0..:tagN` подставляет вызывающий; второго токенизатора нет.
 _TAG_BOUNDARY_SQL = (
     _SPLIT_CTE
-    + " SELECT LOWER(TRIM(_tok)) AS _tag,"
+    + " SELECT LOWER(TRIM(_tok)) AS _tag,"  # nosec B608  # static SQL constant; no interpolated value or identifier
     "        COUNT(DISTINCT _path) AS local_count,"
     "        COUNT(DISTINCT CASE WHEN _post_date > 0 THEN _path END) AS dated_count,"
     "        MAX(CASE WHEN _post_date > 0 THEN _post_date END) AS boundary"
@@ -328,14 +328,14 @@ async def tag_kinds(tags: list[str]) -> dict[str, str]:
     async with get_async_session() as session:
         category_rows = (await session.execute(
             text(
-                'SELECT LOWER(tag_name), LOWER(category) FROM tag_category_members '
+                'SELECT LOWER(tag_name), LOWER(category) FROM tag_category_members '  # nosec B608  # the only interpolation is {marks}, i.e. :tag0..:tagN placeholders; tags are bound
                 f'WHERE LOWER(tag_name) IN ({marks})'
             ),
             params,
         )).fetchall()
         saved_rows = (await session.execute(
             text(
-                'SELECT tag, kind FROM artist_feeds '
+                'SELECT tag, kind FROM artist_feeds '  # nosec B608  # the only interpolation is {marks}, i.e. :tag0..:tagN placeholders; tags are bound
                 f'WHERE tag IN ({marks})'
             ),
             params,

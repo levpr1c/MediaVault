@@ -237,7 +237,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                     continue
                 seen.add(r[0])
                 files.append({'path': r[0], 'name': r[1], 'tags': r[2] or '', 'type': r[3], 'width': r[4], 'height': r[5], 'mtime': r[6], 'source_site': r[7], 'rating': r[8] or None, 'content_kind': effective_kind(r[2], r[9] or None, drawing_tags, r[7]), 'fetched': _has_non_meta_tags(r[2] or '')})
-            total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()
+            total = len(files) if per_page <= 0 else (await session.execute(text('SELECT COUNT(DISTINCT path) FROM files' + where_sql), params)).scalar_one()  # nosec B608  # where_sql is assembled from literal predicates only (media_gallery.py:124-202); every value is bound
             pages = max(1, -(-total // per_page)) if per_page > 0 else 1
             downloads_dir = settings.get('downloads_dir', 'Downloads')
             # `folder_counts['comics']` считается ПО ОСИ ИСТОЧНИКА, той же, что и
@@ -247,7 +247,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             # `comics_scope`, и бейдж о ней не говорит.
             comics_count_sql, comics_count_params = _comics_source_sql_clause('comics_count')
             combined_query = text(
-                "SELECT"
+                "SELECT"  # nosec B608  # {comics_count_sql} comes from _comics_source_sql_clause(): :comics_count0.. placeholders, values bound
                 "  SUM(CASE WHEN folder_type = 'gallery' THEN 1 ELSE 0 END) AS gallery,"
                 f'  SUM(CASE WHEN {comics_count_sql} THEN 1 ELSE 0 END) AS comics,'
                 "  SUM(CASE WHEN folder_type = 'downloads' AND (path LIKE :dl_like1 OR path LIKE :dl_like2) THEN 1 ELSE 0 END) AS downloads"
@@ -272,7 +272,7 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             # (where_sql включает и сам site-фильтр): при site=X ответ несёт
             # {'X': N}. NULL-строки в подсчёт не входят — ключ обязан быть str.
             site_rows = (await session.execute(
-                text('SELECT source_site, COUNT(*) FROM files' + where_sql + ' GROUP BY source_site'),
+                text('SELECT source_site, COUNT(*) FROM files' + where_sql + ' GROUP BY source_site'),  # nosec B608  # where_sql is assembled from literal predicates only (media_gallery.py:124-202); every value is bound
                 params,
             )).fetchall()
             site_counts = {}

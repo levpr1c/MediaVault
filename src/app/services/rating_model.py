@@ -305,8 +305,8 @@ def _download(url: str, dest: str, *, timeout: int = 120) -> str:
     log.info('rating_model: download starting (one-off, cached)', url=url, dest=dest)
     started = time.monotonic()
     try:
-        request = urllib.request.Request(url, headers={'User-Agent': _config.UA})
-        with urllib.request.urlopen(request, timeout=timeout) as resp, open(tmp, 'wb') as fh:
+        request = urllib.request.Request(_config.safe_http_url(url), headers={'User-Agent': _config.UA})
+        with urllib.request.urlopen(request, timeout=timeout) as resp, open(tmp, 'wb') as fh:  # nosec B310  # scheme already restricted to http/https by config.safe_http_url above
             while chunk := resp.read(_DOWNLOAD_CHUNK):
                 fh.write(chunk)
         os.replace(tmp, dest)

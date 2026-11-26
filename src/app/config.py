@@ -7,6 +7,7 @@
          META_TAGS, ASPECT_RATIO_RE, API_DELAY, UA,
          DEFAULT_ROLE_PRESETS,
          is_restricted_path,
+         safe_http_url,
          load_settings, save_settings,
          session_secret_path, load_session_secret, ensure_session_secret
 """
@@ -17,6 +18,7 @@ import os
 import re
 import secrets
 import sys
+import urllib.parse
 
 # ── Основная директория проекта ──
 
@@ -471,3 +473,27 @@ def _safe_media_path(requested_path: str, settings: dict | None = None, allow_re
     if result and not allow_restricted and is_restricted_path(result):
         return None
     return result
+
+
+# ── Утилиты URL ──
+
+_ALLOWED_URL_SCHEMES = ('http', 'https')
+
+
+def safe_http_url(url: str) -> str:
+    """Проверяет схему URL перед сетевым запросом и возвращает его же.
+
+    Потребители — загрузчики моделей (`sfw_classify`, `rating_model`,
+    `content_kind`): адрес собирается из констант модуля, но уходит в
+    `urllib.request.urlopen`, а тот исполняет ЛЮБУЮ схему — `file:///etc/passwd`
+    вернул бы содержимое локального файла в модель, `ftp://` ушёл бы по чужому
+    протоколу. Поэтому до открытия соединения разрешены ровно `http`/`https`, а
+    всё остальное (включая URL без схемы) — `ValueError`.
+
+    Это НЕ SSRF-гард: приватные адреса не запрещены (зеркало модели в LAN —
+    нормальный кейс), проверяется только схема.
+    """
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    if scheme not in _ALLOWED_URL_SCHEMES:
+        raise ValueError(f'unsupported url scheme: {scheme or "(none)"}')
+    return url

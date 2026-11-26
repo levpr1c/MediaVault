@@ -199,7 +199,7 @@ def _not_comics_sql_clause(prefix: str = 'comics') -> tuple[str, dict]:
     """
     source_clause, params = _comics_source_sql_clause(prefix)
     return (
-        f'(source_site IS NULL OR NOT ({source_clause}))'
+        f'(source_site IS NULL OR NOT ({source_clause}))'  # nosec B608  # source_clause is a literal fragment with :comics*. placeholders (media_helpers.py:145-155)
         f' AND path NOT IN (SELECT file_path FROM comic_pages WHERE file_path IS NOT NULL)',
         params,
     )
@@ -347,7 +347,10 @@ async def find_file_in_db(file_rel_path: str, settings: dict) -> dict | None:
 
 def compute_md5(filepath: str) -> str:
     """CPU-bound MD5 (hashlib + file read); sync — вызывается через asyncio.to_thread."""
-    h = hashlib.md5()
+    # Не криптография: MD5 здесь — идентификатор файла (r34/danbooru индексируют
+    # по нему), поэтому `usedforsecurity=False` фиксирует намерение, а не гасит
+    # предупреждение. Ни один потребитель не проверяет дайджест как секрет.
+    h = hashlib.md5(usedforsecurity=False)
     with open(filepath, 'rb') as f:
         for chunk in iter(lambda: f.read(65536), b''):
             h.update(chunk)

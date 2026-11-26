@@ -207,8 +207,8 @@ def _ensure_model() -> tuple[str, str]:
         done = 0
         total = 0
         try:
-            request = urllib.request.Request(url, headers={'User-Agent': _config.UA})
-            with urllib.request.urlopen(request, timeout=60) as resp, open(tmp, 'wb') as fh:
+            request = urllib.request.Request(_config.safe_http_url(url), headers={'User-Agent': _config.UA})
+            with urllib.request.urlopen(request, timeout=60) as resp, open(tmp, 'wb') as fh:  # nosec B310  # scheme already restricted to http/https by config.safe_http_url above
                 total = int(resp.headers.get('Content-Length') or 0)
                 log.info(
                     'sfw_classify: model download size',

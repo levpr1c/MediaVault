@@ -235,7 +235,9 @@ def _cache_read(cache_key: str, file_mtime: int, *, path: str) -> bytes | None:
     """Строка `thumbnail_cache` по ключу, если её mtime совпадает с файлом."""
     if not os.path.exists(_DB_PATH):
         return None
-    h = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+    # Ключ кэша, не секрет: MD5 здесь — короткий адрес строки `thumbnail_cache`,
+    # а не криптография → `usedforsecurity=False` фиксирует это намерение.
+    h = hashlib.md5(cache_key.encode('utf-8'), usedforsecurity=False).hexdigest()
     try:
         conn = sqlite3.connect(_DB_PATH, timeout=30)
         try:
@@ -260,7 +262,7 @@ def _cache_read(cache_key: str, file_mtime: int, *, path: str) -> bytes | None:
 
 def _cache_write(cache_key: str, file_mtime: int, data: bytes, *, path: str) -> None:
     """`INSERT OR REPLACE` строки кэша; ошибка БД не фатальна — байты уже есть."""
-    h = hashlib.md5(cache_key.encode('utf-8')).hexdigest()
+    h = hashlib.md5(cache_key.encode('utf-8'), usedforsecurity=False).hexdigest()
     try:
         conn = sqlite3.connect(_DB_PATH, timeout=30)
         conn.execute(
@@ -346,7 +348,7 @@ async def get_thumbnail_async(filepath: str) -> bytes | None:
     if not filepath or not os.path.exists(filepath):
         log.debug('_get_thumbnail_async: path missing or not exists', filepath=filepath)
         return None
-    h = hashlib.md5(filepath.encode('utf-8')).hexdigest()
+    h = hashlib.md5(filepath.encode('utf-8'), usedforsecurity=False).hexdigest()
     file_mtime = int(os.path.getmtime(filepath))
     fsize = os.path.getsize(filepath)
 

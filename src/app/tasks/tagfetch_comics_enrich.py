@@ -168,7 +168,7 @@ async def _comics_enrich_metadata_bg(media_dir):
                         set_clause = ', '.join(f'{col} = :{col}' for col, _ in update_fields)
                         params = {col: val for col, val in update_fields}
                         params['comic_id'] = comic_id
-                        await session.execute(text(f'UPDATE comics SET {set_clause} WHERE id = :comic_id'),
+                        await session.execute(text(f'UPDATE comics SET {set_clause} WHERE id = :comic_id'),  # nosec B608  # set_clause holds only the literals tags/source/source_id (:158-162); values are bound
                                               params)
                         await session.commit()
                     except Exception as e:

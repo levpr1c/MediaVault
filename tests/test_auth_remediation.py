@@ -11,8 +11,11 @@
 
 import sqlite3
 
+import pytest
+from starlette.testclient import TestClient
 from werkzeug.security import generate_password_hash
 
+import app.routes.auth as routes_auth
 from tests.conftest import _test_db_path
 
 
@@ -62,6 +65,81 @@ def test_login_throttle_resets_on_success(client):
         assert resp.status_code == 401
     resp = _login(client, 'audit_throttle_reset', 'wrongpass')
     assert resp.status_code == 429
+
+
+# ── F-5b: per-IP budget across DISTINCT usernames ────────────────────────
+#
+# `_throttle_key` = username|ip, поэтому перебор РАЗНЫХ имён с одного адреса
+# получал свежие 5 попыток на каждое имя. Ниже — второй бюджет, на IP.
+
+
+@pytest.fixture(autouse=True)
+def _clean_login_throttles():
+    """Сбросить оба in-memory бюджета до и после каждого теста файла.
+
+    Общая БД и общий 'testclient' IP: без этого 30 неудач одного теста
+    выглядели бы как чужие промахи для следующего.
+    """
+    routes_auth.login_failures.clear()
+    routes_auth.ip_login_failures.clear()
+    yield
+    routes_auth.login_failures.clear()
+    routes_auth.ip_login_failures.clear()
+
+
+def test_login_ip_budget_covers_distinct_usernames(client):
+    """30 разных имён с одного IP: 31-я попытка → 429, а не новый бюджет.
+
+    Сломанный вариант (только `username|ip`) отдаёт на 31-й попытке 401:
+    каждое имя — отдельный счётчик, и IP не видит всей картины.
+    """
+    for i in range(routes_auth.LOGIN_IP_MAX_FAILURES):
+        resp = _login(client, f'audit_stuff_{i}', 'wrongpass')
+        assert resp.status_code == 401, (i, resp.text)
+    resp = _login(client, 'audit_stuff_last', 'wrongpass')
+    assert resp.status_code == 429
+    assert resp.json()['error'] == 'too_many_attempts'
+    # 429 держится и для имени, которое до этого не пробовали.
+    assert _login(client, 'audit_stuff_never_seen', 'wrongpass').status_code == 429
+
+
+def test_login_ip_budget_blocks_even_a_correct_password(client, monkeypatch):
+    """IP-бюджет проверяется ДО проверки пароля: вход тоже под замком."""
+    monkeypatch.setattr(routes_auth, 'LOGIN_IP_MAX_FAILURES', 2)
+    for i in range(2):
+        _login(client, f'audit_ipblock_{i}', 'wrongpass')
+    _insert_user('audit_ipblock_target', 'pass123')
+    resp = _login(client, 'audit_ipblock_target', 'pass123')
+    assert resp.status_code == 429
+
+
+def test_login_ip_budget_does_not_reset_on_success(client, monkeypatch):
+    """Успех НЕ обнуляет IP-бюджет — иначе владелец одного аккаунта снимал бы его сам."""
+    monkeypatch.setattr(routes_auth, 'LOGIN_IP_MAX_FAILURES', 3)
+    _insert_user('audit_ipreset_user', 'pass123')
+    for i in range(2):
+        _login(client, f'audit_ipreset_{i}', 'wrongpass')
+    # Бюджет ещё не исчерпан: успех возможен и проходит.
+    assert _login(client, 'audit_ipreset_user', 'pass123').status_code == 200
+    client.post('/api/logout')
+    # Бюджет не пополнился: следующий промах — 3-й — закрывает IP.
+    assert _login(client, 'audit_ipreset_last', 'wrongpass').status_code == 401
+    assert _login(client, 'audit_ipreset_user', 'pass123').status_code == 429
+
+
+def test_per_account_budget_is_still_per_ip(app, client):
+    """Чужие промахи с ДРУГОГО IP не запирают законного пользователя."""
+    _insert_user('audit_nat_user', 'pass123')
+    for _ in range(5):
+        assert _login(client, 'audit_nat_user', 'wrongpass').status_code == 401
+    assert _login(client, 'audit_nat_user', 'wrongpass').status_code == 429
+
+    elsewhere = TestClient(app, client=('10.9.8.7', 43210))
+    try:
+        resp = _login(elsewhere, 'audit_nat_user', 'pass123')
+        assert resp.status_code == 200, resp.text
+    finally:
+        elsewhere.close()
 
 
 # ── F-16: change_username uniqueness ─────────────────────────────────────

@@ -23,6 +23,7 @@ import pyotp
 import pytest
 from werkzeug.security import generate_password_hash
 
+import app.routes.auth as routes_auth
 from app.services import totp_replay
 from tests.conftest import _test_db_path
 
@@ -41,6 +42,21 @@ def _insert_user(username: str, password: str, role: str = 'user') -> int:
         conn.close()
 
 
+def _clear_2fa_budget(user_id: int) -> None:
+    """Сбросить durable-бюджет второго фактора для аккаунта.
+
+    Бюджет живёт в `sessions` под id `attempts:2fa:<user_id>` (см.
+    `app/session_server.py`), поэтому он, как и `users.totp_last_step`,
+    переживает тесты общей БД — фикстура обязана его гасить явно.
+    """
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        conn.execute('DELETE FROM sessions WHERE id = ?', [f'attempts:2fa:{user_id}'])
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _set_totp(user_id: int, secret: str, enabled: bool = False, recovery: str | None = None) -> None:
     conn = sqlite3.connect(_test_db_path)
     try:
@@ -55,6 +71,19 @@ def _set_totp(user_id: int, secret: str, enabled: bool = False, recovery: str | 
         conn.commit()
     finally:
         conn.close()
+    _clear_2fa_budget(user_id)
+
+
+@pytest.fixture(autouse=True)
+def _clean_throttle_state():
+    """Общий 'testclient' IP и общая БД: без сброса бюджеты течут между тестами."""
+    for book in (routes_auth.totp_failures, routes_auth.login_failures,
+                 routes_auth.ip_login_failures):
+        book.clear()
+    yield
+    for book in (routes_auth.totp_failures, routes_auth.login_failures,
+                 routes_auth.ip_login_failures):
+        book.clear()
 
 
 def _get_user(user_id: int) -> tuple:
@@ -376,3 +405,62 @@ def test_login_throttle_resets_on_success(client):
         assert resp.status_code == 401
     resp = _login(client, '2fa_throttle_reset', 'wrongpass')
     assert resp.status_code == 429
+
+
+# ── Бюджет второго фактора — на АККАУНТ, не на сессию ────────────────────
+
+
+def test_verify_budget_survives_a_new_challenge(client, twofa_user):
+    """Перезапуск челленджа (новый логин паролем) НЕ выдаёт свежие 10 попыток.
+
+    Сломанный вариант хранит счётчик в `data` pending-сессии: `_login` создаёт
+    новую сессию, счётчик начинается с нуля, и валидный код проходит (200).
+    """
+    _login(client, '2fa_user', 'pass123')
+    for _ in range(10):
+        assert client.post('/api/auth/2fa/verify', json={'code': '000000'}).status_code == 401
+    assert client.post('/api/auth/2fa/verify', json={'code': '000000'}).status_code == 429
+
+    client.post('/api/logout')
+    assert _login(client, '2fa_user', 'pass123').json()['twofa'] is True
+    # Даже ВАЛИДНЫЙ код теперь 429 — бюджет принадлежит аккаунту.
+    resp = client.post(
+        '/api/auth/2fa/verify', json={'code': pyotp.TOTP(twofa_user['secret']).now()}
+    )
+    assert resp.status_code == 429, resp.text
+    assert resp.json()['error'] == 'too_many_attempts'
+    assert client.get('/api/auth_status').json()['authenticated'] is False
+
+
+def test_recovery_uses_the_same_account_budget(client, twofa_user):
+    """Recovery-код и TOTP делят один durable бюджет; новый челлендж его не сбрасывает."""
+    _login(client, '2fa_user', 'pass123')
+    for _ in range(10):
+        resp = client.post('/api/auth/2fa/recovery', json={'recovery_code': 'WRONGCODE123456'})
+        assert resp.status_code == 401, resp.text
+
+    client.post('/api/logout')
+    assert _login(client, '2fa_user', 'pass123').json()['twofa'] is True
+    resp = client.post('/api/auth/2fa/recovery', json={'recovery_code': twofa_user['codes'][0]})
+    assert resp.status_code == 429, resp.text
+    assert resp.json()['error'] == 'too_many_attempts'
+    # Код не сожжён: вход не состоялся.
+    assert client.get('/api/auth_status').json()['authenticated'] is False
+
+
+def test_successful_second_factor_clears_the_account_budget(client, twofa_user):
+    """Успешный второй фактор — явный сброс: следующий челлендж снова даёт 10 попыток."""
+    totp = pyotp.TOTP(twofa_user['secret'])
+    _login(client, '2fa_user', 'pass123')
+    for _ in range(9):
+        assert client.post('/api/auth/2fa/verify', json={'code': '000000'}).status_code == 401
+    assert client.post('/api/auth/2fa/verify', json={'code': totp.now()}).status_code == 200
+
+    client.post('/api/logout')
+    assert _login(client, '2fa_user', 'pass123').json()['twofa'] is True
+    # Бюджет обнулён: 10 промахов снова 401, 11-й — 429.
+    # (Без сброса 10-я попытка была бы уже 429.)
+    for i in range(10):
+        resp = client.post('/api/auth/2fa/verify', json={'code': '000000'})
+        assert resp.status_code == 401, (i, resp.text)
+    assert client.post('/api/auth/2fa/verify', json={'code': '000000'}).status_code == 429

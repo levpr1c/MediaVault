@@ -2,7 +2,8 @@
 
 Экспорт: ServerSession, ServerSessionMiddleware,
          SESSION_COOKIE, SESSION_TTL_SECONDS, row_id_for,
-         invalidate_user_sessions
+         invalidate_user_sessions,
+         read_attempt_count, record_attempt, clear_attempt_count
 
 Зачем. До этой правки состояние сессии целиком ехало в подписанной cookie
 (`starlette.middleware.sessions.SessionMiddleware`): клиент видел
@@ -37,7 +38,8 @@ import hashlib
 import hmac
 import json
 import secrets
-from datetime import datetime, timedelta, timezone
+import time
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -292,6 +294,115 @@ async def invalidate_user_sessions(user_id: int, *, keep_row_id: str | None = No
         await session.commit()
     log.info('user sessions invalidated', user_id=user_id, deleted=deleted, kept=bool(keep_row_id))
     return deleted
+
+
+# ── Счётчики попыток: durable и привязаны к АККАУНТУ, не к сессии ────────
+#
+# Зачем отдельная строка в `sessions`. Бюджет попыток второго фактора жил в
+# `data` pending-сессии, поэтому новый pending-сеанс (то есть перезапуск
+# челленджа) выдавал свежие 10 попыток: знающий пароль перебирал код
+# бесконечно. Здесь счётчик лежит в БД под детерминированным id, поэтому
+# переживает и перезапуск челленджа, и перезапуск процесса, и общий для всех
+# сессий аккаунта.
+#
+# Почему именно `sessions`, а не новая таблица: это единственное место, где
+# уже есть TTL (`expires_at`), уборка протухших строк (`_insert_row`) и
+# готовый генератор id. Схема не менялась.
+#
+# id счётчика — `attempts:<kind>:<subject>`. Он не может совпасть с
+# `row_id_for(token)` (там ровно 64 hex-символа), поэтому такая строка никогда
+# не загрузится как сессия; `user_id` в ней NULL, поэтому
+# `invalidate_user_sessions` и выборки «сессии пользователя N» её не видят.
+# Следствие: смена пароля/роли счётчик НЕ обнуляет — обнуляет только явный
+# `clear_attempt_count` (успешный второй фактор) либо истечение окна.
+
+_ATTEMPT_ROW_PREFIX = 'attempts:'
+
+#: Инкремент одним стейтментом: два параллельных промаха не могут записать
+#: одно и то же значение. Просроченная строка (или её отсутствие) начинает
+#: окно заново с 1.
+_BUMP_ATTEMPT_SQL = """
+INSERT INTO sessions (id, user_id, data, created_at, last_seen, expires_at, ip_hash, ua_hash)
+VALUES (:id, NULL, '1', :now, :now, :expires, NULL, NULL)
+ON CONFLICT(id) DO UPDATE SET
+    data = CASE
+               WHEN sessions.expires_at IS NULL OR sessions.expires_at <= :now THEN '1'
+               ELSE CAST(CAST(sessions.data AS INTEGER) + 1 AS TEXT)
+           END,
+    last_seen = :now,
+    expires_at = :expires
+"""
+
+
+def _attempt_row_id(kind: str, subject: int) -> str:
+    return f'{_ATTEMPT_ROW_PREFIX}{kind}:{int(subject)}'
+
+
+async def read_attempt_count(kind: str, subject: int, *, now: float | None = None) -> int:
+    """Сколько промахов записано для `subject` в текущем окне (0 — нет/истёк)."""
+    ts = time.time() if now is None else now
+    async with get_async_session() as session:
+        row = (
+            await session.execute(
+                text('SELECT data, expires_at FROM sessions WHERE id = :id'),
+                {'id': _attempt_row_id(kind, subject)},
+            )
+        ).fetchone()
+    if row is None:
+        return 0
+    expires = _parse_iso(row[1])
+    if expires is None or expires.timestamp() <= ts:
+        return 0
+    try:
+        return int(row[0])
+    except (TypeError, ValueError):
+        return 0
+
+
+async def record_attempt(
+    kind: str,
+    subject: int,
+    *,
+    window_seconds: int,
+    now: float | None = None,
+) -> int:
+    """Записать промах и вернуть новое значение счётчика для `subject`.
+
+    `window_seconds` — скользящее окно: каждая неудача отодвигает `expires_at`,
+    поэтому серия попыток не «выздоравливает» по календарю.
+    """
+    ts = time.time() if now is None else now
+    moment = datetime.fromtimestamp(ts, tz=UTC)
+    row_id = _attempt_row_id(kind, subject)
+    async with get_async_session() as session:
+        await session.execute(
+            text(_BUMP_ATTEMPT_SQL),
+            {
+                'id': row_id,
+                'now': _iso(moment),
+                'expires': _iso(moment + timedelta(seconds=window_seconds)),
+            },
+        )
+        row = (
+            await session.execute(
+                text('SELECT data FROM sessions WHERE id = :id'), {'id': row_id}
+            )
+        ).fetchone()
+        await session.commit()
+    try:
+        return int(row[0]) if row else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+async def clear_attempt_count(kind: str, subject: int) -> None:
+    """Явный сброс бюджета.
+
+    Вызывают только события, которые действительно начинают счёт заново:
+    успешный второй фактор и (пере)регистрация/отключение 2FA. Парольный вход
+    бюджет НЕ сбрасывает — иначе знающий пароль обнулял бы его перед подбором.
+    """
+    await _delete_row(_attempt_row_id(kind, subject))
 
 
 async def _insert_row(

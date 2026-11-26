@@ -17,14 +17,15 @@ from qrcode.image.svg import SvgPathImage
 from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .. import state as _state
 from ..auth import _has_users, _has_users_sync, require_auth
 from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
 from ..services.totp_replay import CLAIM_TOTP_STEP_SQL, matched_step
-from ..session_server import invalidate_user_sessions
-from .. import state as _state
+from ..session_server import (clear_attempt_count, invalidate_user_sessions, read_attempt_count,
+                              record_attempt)
 from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
 
 log = get_logger(__name__)
@@ -36,9 +37,25 @@ RECOVERY_CODE_COUNT = 10
 RECOVERY_CODE_LEN = 16
 VERIFY_MAX_ATTEMPTS = 10  # NIST 800-63B
 LOGIN_MAX_FAILURES = 5
+#: Бюджет на IP, независимый от имени: `_throttle_key` знает и username, и IP,
+#: поэтому перебор РАЗНЫХ имён с одного адреса получал свежие 5 попыток на
+#: каждое имя. Это давало неограниченную работу scrypt (DoS) и не ограничивало
+#: credential stuffing по чужим аккаунтам.
+#:
+#: 30 промахов / 900 с — шесть бюджетов одного аккаунта. Почему столько:
+#: за NAT/IPv6-префиксом живёт несколько законных пользователей, и каждый
+#: имеет право на свои 5 опечаток, а 30 хэшей за 15 минут — это ~0.03 хэша в
+#: секунду, то есть DoS-плечо закрыто с большим запасом. Успешный вход этот
+#: счётчик НЕ сбрасывает: иначе владелец одного валидного аккаунта обнулял бы
+#: бюджет перед каждым перебором, а это ровно тот обход, который закрывается.
+LOGIN_IP_MAX_FAILURES = 30
 TOTP_MAX_FAILURES = 20
 TOTP_FAIL_TTL = 900  # 15 минут, same as LOGIN_FAIL_TTL
+#: kind durable-счётчика второго фактора в `sessions` (см. session_server).
+TOTP_ATTEMPT_KIND = '2fa'
 totp_failures: dict[str, tuple[int, float]] = {}
+#: Промахи на IP по всем именам — см. LOGIN_IP_MAX_FAILURES.
+ip_login_failures: dict[str, tuple[int, float]] = {}
 _DUMMY_HASH = generate_password_hash('mediavault-dummy-timing-equalizer')
 
 
@@ -68,6 +85,21 @@ def _record_login_failure(username: str, ip: str) -> int:
 
 def _reset_login_failures(username: str, ip: str) -> None:
     login_failures.pop(_throttle_key(username, ip), None)
+
+
+def _prune_ip_login_failures(now: float) -> None:
+    expired = [k for k, (_, ts) in ip_login_failures.items() if now - ts > LOGIN_FAIL_TTL]
+    for k in expired:
+        ip_login_failures.pop(k, None)
+
+
+def _record_ip_login_failure(ip: str) -> int:
+    now = time.time()
+    _prune_ip_login_failures(now)
+    count, _ = ip_login_failures.get(ip, (0, now))
+    count += 1
+    ip_login_failures[ip] = (count, now)
+    return count
 
 
 def _prune_totp_failures(now: float) -> None:
@@ -210,11 +242,15 @@ async def api_login(request: Request):
     username = data.get('username', '').strip().lower()
     password = data.get('password', '')
     ip = _client_ip(request)
-    # D4: троттлинг — ≥5 неудач на username+IP → 429 + задержка 1с
+    # D4: троттлинг — ≥5 неудач на username+IP → 429 + задержка 1с; отдельно
+    # ≥30 неудач на один IP по ЛЮБЫМ именам → 429 (иначе перебор разных имён
+    # с одного адреса шёл с свежим бюджетом на каждое имя).
     now = time.time()
     _prune_login_failures(now)
+    _prune_ip_login_failures(now)
     count, _ = login_failures.get(_throttle_key(username, ip), (0, now))
-    if count >= LOGIN_MAX_FAILURES:
+    ip_count, _ = ip_login_failures.get(ip, (0, now))
+    if count >= LOGIN_MAX_FAILURES or ip_count >= LOGIN_IP_MAX_FAILURES:
         await asyncio.sleep(1)
         return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
     try:
@@ -232,7 +268,6 @@ async def api_login(request: Request):
             _reset_login_failures(username, ip)
             if row[5]:  # totp_enabled
                 request.session['pending_2fa_user_id'] = row[0]
-                request.session['pending_2fa_attempts'] = 0
                 return {'ok': True, 'twofa': True}
             await _complete_login(request, row[0], row[1], row[3])
             return {'ok': True}
@@ -241,6 +276,7 @@ async def api_login(request: Request):
     except Exception:
         pass
     _record_login_failure(username, ip)
+    _record_ip_login_failure(ip)
     return JSONResponse(status_code=401, content={'error': 'wrong_credentials'})
 
 
@@ -437,6 +473,9 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
             {'codes': _hash_recovery_codes(codes), 'id': user_id},
         )
         await session.commit()
+    # Новая регистрация 2FA начинает с чистого бюджета: иначе остаток от
+    # прежнего секрета (или от чужого подбора) блокировал бы свежие коды.
+    await clear_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     return {'ok': True, 'recovery_codes': codes}
 
 
@@ -456,10 +495,15 @@ async def api_2fa_verify(request: Request):
     if totp_count >= TOTP_MAX_FAILURES:
         await asyncio.sleep(1)
         return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
-    attempts = request.session.get('pending_2fa_attempts', 0)
+    # Бюджет попыток — durable и на АККАУНТ (служебная строка в `sessions`,
+    # kind=TOTP_ATTEMPT_KIND), а не на pending-сессию. Раньше счётчик лежал в
+    # `data` незавершённой сессии, поэтому перезапуск челленджа (новый логин
+    # паролем) выдавал свежие 10 попыток: знающий пароль перебирал код
+    # бесконечно. Сбрасывает бюджет только явный clear_attempt_count ниже —
+    # то есть успешный второй фактор, — и истечение окна.
+    attempts = await read_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     if attempts >= VERIFY_MAX_ATTEMPTS:
         request.session.pop('pending_2fa_user_id', None)
-        request.session.pop('pending_2fa_attempts', None)
         return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
     async with get_async_session() as session:
         row = (
@@ -470,7 +514,6 @@ async def api_2fa_verify(request: Request):
         ).fetchone()
         if not row or not row[4]:
             request.session.pop('pending_2fa_user_id', None)
-            request.session.pop('pending_2fa_attempts', None)
             return JSONResponse(status_code=401, content={'error': 'invalid_state'})
         # Replay guard: `valid_window=1` keeps pyotp's tolerance, but the code
         # must belong to a step this user has never spent. `matched_step`
@@ -496,12 +539,17 @@ async def api_2fa_verify(request: Request):
                 step=step,
                 ip=ip,
             )
-            request.session['pending_2fa_attempts'] = attempts + 1
-            _record_totp_failure(ip)
-            return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+    if not claimed:
+        # Запись бюджета — ПОСЛЕ выхода из блока выше: отклонённый replay
+        # оставляет в нём незакоммиченный UPDATE users, и второй writer на
+        # другой строке ждал бы его блокировку до busy_timeout.
+        await record_attempt(TOTP_ATTEMPT_KIND, user_id, window_seconds=TOTP_FAIL_TTL)
+        _record_totp_failure(ip)
+        return JSONResponse(status_code=401, content={'error': 'invalid_code'})
     _reset_totp_failures(ip)
+    # Успешный второй фактор — единственный явный сброс бюджета аккаунта.
+    await clear_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     request.session.pop('pending_2fa_user_id', None)
-    request.session.pop('pending_2fa_attempts', None)
     await _complete_login(request, row[0], row[1], row[2])
     return {'ok': True}
 
@@ -515,11 +563,11 @@ async def api_2fa_recovery(request: Request):
     user_id = request.session.get('pending_2fa_user_id')
     if user_id is None:
         return JSONResponse(status_code=401, content={'error': 'no_pending_login'})
-    attempts = request.session.get('pending_2fa_attempts', 0)
+    attempts = await read_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     if attempts >= VERIFY_MAX_ATTEMPTS:
         request.session.pop('pending_2fa_user_id', None)
-        request.session.pop('pending_2fa_attempts', None)
         return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
+    invalid = False
     async with get_async_session() as session:
         row = (
             await session.execute(
@@ -529,19 +577,22 @@ async def api_2fa_recovery(request: Request):
         ).fetchone()
         if not row:
             request.session.pop('pending_2fa_user_id', None)
-            request.session.pop('pending_2fa_attempts', None)
             return JSONResponse(status_code=401, content={'error': 'invalid_state'})
         if not _check_recovery_code(row[3], recovery_code):
-            request.session['pending_2fa_attempts'] = attempts + 1
-            return JSONResponse(status_code=401, content={'error': 'invalid_code'})
-        new_codes = _remove_recovery_code(row[3], recovery_code)
-        await session.execute(
-            text('UPDATE users SET recovery_codes = :codes WHERE id = :id'),
-            {'codes': new_codes, 'id': user_id},
-        )
-        await session.commit()
+            invalid = True
+        else:
+            new_codes = _remove_recovery_code(row[3], recovery_code)
+            await session.execute(
+                text('UPDATE users SET recovery_codes = :codes WHERE id = :id'),
+                {'codes': new_codes, 'id': user_id},
+            )
+            await session.commit()
+    if invalid:
+        await record_attempt(TOTP_ATTEMPT_KIND, user_id, window_seconds=TOTP_FAIL_TTL)
+        return JSONResponse(status_code=401, content={'error': 'invalid_code'})
+    # Recovery-код — тот же второй фактор: успех сбрасывает общий бюджет.
+    await clear_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     request.session.pop('pending_2fa_user_id', None)
-    request.session.pop('pending_2fa_attempts', None)
     await _complete_login(request, row[0], row[1], row[2])
     return {'ok': True}
 
@@ -554,11 +605,10 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
     code = data.get('code', '')
     user_id = request.session['user_id']
     ip = _client_ip(request)
-    # Бюджет попыток — на сессию, как `pending_2fa_attempts` у входа: эндпоинт
-    # уже требует аутентификации, поэтому счётчик живёт не дольше права его
-    # предъявить. Прочный per-account счётчик в `users` (общий для всех сессий
-    # пользователя) — известный follow-up отдельной находки; здесь он намеренно
-    # не заводится, чтобы не появляться вторым механизмом рядом с этим.
+    # Бюджет попыток — на СЕССИЮ: эндпоинт уже требует аутентификации, поэтому
+    # счётчик живёт не дольше права его предъявить. Прочный per-account
+    # счётчик заведён только для ВХОДА (`TOTP_ATTEMPT_KIND`); здесь он
+    # намеренно не заводится, чтобы не появляться вторым механизмом рядом.
     attempts = request.session.get('disable_2fa_attempts', 0)
     if attempts >= VERIFY_MAX_ATTEMPTS:
         return JSONResponse(status_code=429, content={'error': 'too_many_attempts'})
@@ -610,4 +660,6 @@ async def api_2fa_disable(request: Request, user: dict = Depends(require_auth)):
         )
         await session.commit()
     request.session.pop('disable_2fa_attempts', None)
+    # Отключение 2FA — смена режима аккаунта: бюджет входа больше не про что.
+    await clear_attempt_count(TOTP_ATTEMPT_KIND, user_id)
     return {'ok': True}

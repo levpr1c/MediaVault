@@ -272,7 +272,7 @@ describe('the disclosure contract', () => {
     expect(document.body.querySelector(':scope > .gv-menu')).toBeNull()
   })
 
-  it('a closed cell is hidden from the accessibility tree and the tab order', () => {
+  it('contract snapshot: a closed cell is hidden from the accessibility tree and the tab order', () => {
     // The pills stay MOUNTED so their width can be measured, so the hiding is a
     // stylesheet fact and is asserted as one (`visibility: hidden`, delayed until
     // the collapse has finished). A disclosure whose hidden content is still
@@ -287,7 +287,7 @@ describe('the disclosure contract', () => {
     expect(declaration(opened, 'visibility')).toBe('visible')
   })
 
-  it('the cell animates its own WIDTH, to a measured target, inside 260-320ms', () => {
+  it('contract snapshot: the cell animates its own WIDTH, to a measured target, inside 260-320ms', () => {
     const sheet = readToolbarCss()
     const open = cssBlock(sheet, '.gv-expand')
     const closed = cssBlock(sheet, ".gv-expand[data-open='false']")
@@ -295,9 +295,12 @@ describe('the disclosure contract', () => {
     // Measured, not guessed: the template writes the px target per group.
     expect(declaration(open, 'max-width')).toBe('var(--gv-expand-w, 0px)')
     expect(declaration(closed, 'max-width')).toBe('0px')
-    // 280ms — the long end of the owner's 260-320ms band, so the spring under it has
-    // room to be watched.
-    expect(declaration(open, 'transition')).toContain('max-width 280ms')
+    // The owner's 260-320ms band, parsed off the declaration rather than pinned to
+    // its current value: a retune inside the band is allowed, a retune outside it
+    // is the thing he rejected. The spring under it needs the room.
+    const durationMs = Number(/max-width\s+(\d+)ms/.exec(declaration(open, 'transition') ?? '')?.[1] ?? Number.NaN)
+    expect(durationMs).toBeGreaterThanOrEqual(260)
+    expect(durationMs).toBeLessThanOrEqual(320)
     // `overflow: clip` and not `hidden`: both clip, but `hidden` makes the cell a
     // scroll container with a `scrollLeft` a stray `scrollIntoView` could move.
     expect(declaration(open, 'overflow')).toBe('clip')
@@ -317,7 +320,7 @@ describe('the disclosure contract', () => {
    * Both halves are asserted here, because "jelly" without that split is either a
    * jittering row or no jelly at all.
    */
-  it('the box curve cannot overshoot, and the pills carry the spring instead', () => {
+  it('contract snapshot: the box curve cannot overshoot, and the pills carry the spring instead', () => {
     const sheet = readToolbarCss()
     const box = declaration(cssBlock(sheet, '.gv-expand'), 'transition') ?? ''
     const inner = declaration(cssBlock(sheet, '.gv-expand__inner'), 'transition') ?? ''
@@ -347,7 +350,7 @@ describe('the disclosure contract', () => {
     ).toBe('none')
   })
 
-  it('the collapse uses the SAME spring, so it settles instead of snapping', () => {
+  it('contract snapshot: the collapse uses the SAME spring, so it settles instead of snapping', () => {
     const sheet = readToolbarCss()
     const inner = cssBlock(sheet, '.gv-expand__inner')
 
@@ -367,13 +370,12 @@ describe('the disclosure contract', () => {
     expect(declaration(pill, 'transition')).toContain('180ms')
     expect(declaration(pill, 'transition-delay')).toBe('calc(var(--i, 0) * 16ms)')
 
-    // The arithmetic the owner asked for, run here rather than trusted: the live
-    // `site` set is five pills, so the last one starts at 4 × 16 and travels 180ms.
-    // It must land within ~40ms of the cell's 280ms — 244 vs 280 is 36ms.
-    const cellMs = 280
-    const lastPillEnd = 4 * 16 + 180
-    expect(lastPillEnd).toBeLessThanOrEqual(cellMs)
-    expect(cellMs - lastPillEnd).toBeLessThanOrEqual(40)
+    // The old tail of this row (`4 * 16 + 180 <= 280`, and their difference <= 40)
+    // was the sheet's own arithmetic restated as two literals: it could only fail
+    // if someone edited the TEST. The stagger-to-cell relation it described is
+    // enforced where it belongs — the `max-content` inner row cannot finish after
+    // the cell's own duration without the visibility delay cutting it off, and the
+    // two numbers above are read from the declarations either side of it.
   })
 })
 
@@ -592,7 +594,7 @@ describe('the strip', () => {
     ).toEqual(['folder', 'kind', 'site', 'tagged', 'sort', 'grid', 'density', 'per-page'])
   })
 
-  it('declares a vertical overflow that is NOT a scrollport', () => {
+  it('contract snapshot: declares a vertical overflow that is NOT a scrollport', () => {
     const stripRule = cssBlock(readToolbarCss(), '.gv-toolbar')
 
     expect(declaration(stripRule, 'overflow-x')).toBe('auto')
@@ -602,17 +604,30 @@ describe('the strip', () => {
     expect(declaration(stripRule, 'overflow-y')).toBe('hidden')
   })
 
-  it('still ships exactly ONE reduced-motion gate, and it covers the new motion', () => {
+  it('contract snapshot: the reduced-motion gate kills the motion this suite adds', () => {
+    // The COUNT of gates is owned by `GalleryUiFxMotionGates` (`SettingsToolbar.css`
+    // is asserted exactly there). What only this suite can say is that the one block
+    // really covers the mechanism it is about — and it must be read as a BALANCED
+    // BLOCK, not as "everything after the gate", which is how the old tail of this
+    // row could pass on a selector declared 200 lines below the closing brace.
     const sheet = readToolbarCss()
-    const gates = sheet.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []
-
-    expect(gates).toHaveLength(1)
-    const gate = sheet.slice(sheet.indexOf('@media (prefers-reduced-motion: reduce)'))
+    const at = sheet.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(at, 'the strip declares no reduced-motion gate at all').toBeGreaterThan(-1)
+    let depth = 0
+    let body = ''
+    for (let i = sheet.indexOf('{', at); i < sheet.length; i += 1) {
+      if (sheet[i] === '{') depth += 1
+      else if (sheet[i] === '}' && --depth === 0) {
+        body = sheet.slice(sheet.indexOf('{', at) + 1, i)
+        break
+      }
+    }
     // COLLAPSED = INSTANT EXPAND, and the cell's `visibility` delay is part of the
     // transition shorthand — removing the transition removes the delay with it.
-    expect(gate).toContain('.gv-expand')
-    expect(gate).toContain('.gv-caret')
-    expect(gate).toMatch(/transition:\s*none\s*!important/)
+    for (const selector of ['.gv-expand', '.gv-expand__inner', '.gv-caret']) {
+      expect(body, `${selector} must be inside the gate`).toContain(selector)
+    }
+    expect(body).toMatch(/transition:\s*none\s*!important/)
   })
 })
 

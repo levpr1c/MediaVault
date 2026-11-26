@@ -88,6 +88,12 @@ function cssBlock(selector: string): string {
   return m ? m[1]! : ''
 }
 
+/** One declaration's value, whitespace-collapsed, or `null` when not declared. */
+function declaration(rule: string, property: string): string | null {
+  const m = new RegExp(`(?:^|[;{}\\s])${property}\\s*:\\s*([^;]+)`).exec(rule)
+  return m === null ? null : (m[1] as string).replace(/\s+/g, ' ').trim()
+}
+
 beforeEach(() => {
   document.body.innerHTML = ''
   i18n.global.locale.value = 'en'
@@ -445,54 +451,153 @@ describe('LoginApp (portal)', () => {
   })
 })
 
-describe('portal style.css — cross-document View Transition contract', () => {
+describe('contract snapshot: portal style.css — cross-document View Transition', () => {
+  /**
+   * THE CROSSFADE IS THE STYLESHEET. It is triggered by the browser on a real
+   * navigation, so there is no component to mount and no event to fire: the
+   * artefact is `@view-transition` plus two rules and their keyframes. What these
+   * rows assert is INTERNAL CONSISTENCY — a rule naming a keyframe that does not
+   * exist paints nothing, and happy-dom can never tell you that — plus the numeric
+   * relation that makes the pair a crossfade rather than two fades in sequence.
+   */
+  const OLD_SEL =
+    'html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-old(root)'
+  const NEW_SEL =
+    'html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-new(root)'
+
+  /** The body of `@keyframes <name>`, brace-balanced. */
+  function keyframesBody(name: string): string {
+    const at = PORTAL_CSS_SOURCE.indexOf(`@keyframes ${name}`)
+    if (at < 0) return ''
+    const open = PORTAL_CSS_SOURCE.indexOf('{', at)
+    let depth = 0
+    for (let i = open; i < PORTAL_CSS_SOURCE.length; i += 1) {
+      if (PORTAL_CSS_SOURCE[i] === '{') depth += 1
+      else if (PORTAL_CSS_SOURCE[i] === '}' && --depth === 0) {
+        return PORTAL_CSS_SOURCE.slice(open + 1, i)
+      }
+    }
+    return ''
+  }
+
+  function animationMs(name: string, animation: string | null): number {
+    const match = new RegExp(`${name}\\s+([\\d.]+)s`).exec(animation ?? '')
+    return match === null ? Number.NaN : Number(match[1]) * 1000
+  }
+
   it('opts into cross-document navigations with the H crossfade', () => {
     expect(cssBlock('@view-transition')).toContain('navigation: auto')
-    expect(PORTAL_CSS_SOURCE).toMatch(/@keyframes mv-h-old\s*\{/)
-    expect(PORTAL_CSS_SOURCE).toMatch(/@keyframes mv-h-new\s*\{/)
-    expect(PORTAL_CSS_SOURCE).toContain('html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-old(root)')
-    expect(PORTAL_CSS_SOURCE).toContain('html:not([data-effects-level="0"]):not([style*="--x:"])::view-transition-new(root)')
+    // Every rule that names an animation must name a keyframe that EXISTS — a
+    // renamed keyframe is a blank transition, not a failed test, without this.
+    expect(animationMs('mv-h-old', declaration(cssBlock(OLD_SEL), 'animation'))).toBeGreaterThan(0)
+    expect(animationMs('mv-h-new', declaration(cssBlock(NEW_SEL), 'animation'))).toBeGreaterThan(0)
+    expect(keyframesBody('mv-h-old')).not.toBe('')
+    expect(keyframesBody('mv-h-new')).not.toBe('')
+    // The claim the two keyframes make: the outgoing page goes to opacity 0 and
+    // the incoming one arrives from 0 at 1.015 — a mirrored fade, not two slides.
+    expect(keyframesBody('mv-h-old')).toMatch(/to\s*\{\s*opacity:\s*0/)
+    expect(keyframesBody('mv-h-new')).toMatch(/from\s*\{[^}]*opacity:\s*0[^}]*scale\(1\.015\)/)
+  })
+
+  it('the incoming page is DELAYED and the zoom is smaller than the outgoing run', () => {
+    // H timing: the new page waits (0.14s) while the old one is still fading
+    // (0.3s). Overlap is the whole difference between a crossfade and a flash of
+    // background between two pages — so the delay is asserted SMALLER than the
+    // old duration rather than pinned to the number.
+    const oldMs = animationMs('mv-h-old', declaration(cssBlock(OLD_SEL), 'animation'))
+    const newDelay = Number(
+      (/mv-h-new\s+[\d.]+s\s+[^;]*?([\d.]+)s/.exec(
+        declaration(cssBlock(NEW_SEL), 'animation') ?? '',
+      )?.[1] ?? 'NaN'),
+    )
+    expect(newDelay).toBeGreaterThan(0)
+    expect(newDelay * 1000).toBeLessThan(oldMs)
   })
 
   it('scopes the theme-toggle wave to same-document inline --x', () => {
+    // The two features reuse the same ::view-transition pseudos, so the wave is
+    // gated on the inline property `useThemeWave` writes before the transition.
+    // Without this scoping the login redirect would run the ripple instead.
     expect(PORTAL_CSS_SOURCE).toContain(':root[style*="--x:"]::view-transition-new(root)')
-    expect(PORTAL_CSS_SOURCE).toContain('@keyframes portal-theme-wave')
+    expect(keyframesBody('portal-theme-wave')).not.toBe('')
   })
 
-  it('gates the crossfade for reduced-motion and effects-level 0', () => {
-    expect(PORTAL_CSS_SOURCE).toContain('html[data-effects-level="0"]:not([style*="--x:"])::view-transition-old(root)')
-    expect(PORTAL_CSS_SOURCE).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{/)
-  })
-
-  it('drops the JS-only m3p-leaving choreography from the handoff', () => {
-    expect(PORTAL_CSS_SOURCE).not.toContain('.m3p-leaving')
+  it('gates the crossfade for reduced-motion and for effects-level 0', () => {
+    // Both gates must KILL the animation the rules above turn on — an attribute
+    // selector that matches nothing is the defect this pins.
+    expect(PORTAL_CSS_SOURCE).toMatch(
+      /html\[data-effects-level="0"\][^{]*::view-transition-old\(root\)[^{]*\{\s*animation:\s*none/,
+    )
+    // Several reduced-motion blocks exist in this sheet; the one this row is
+    // about is the one that names the view-transition pseudo. Finding it by
+    // content (not by index) is what makes the row survive a block being added
+    // above it.
+    const gate = [...PORTAL_CSS_SOURCE.matchAll(/@media \(prefers-reduced-motion: reduce\)\s*\{/g)]
+      .map((match) => {
+        const open = (match.index ?? 0) + match[0].length - 1
+        let depth = 0
+        for (let i = open; i < PORTAL_CSS_SOURCE.length; i += 1) {
+          if (PORTAL_CSS_SOURCE[i] === '{') depth += 1
+          else if (PORTAL_CSS_SOURCE[i] === '}' && --depth === 0) {
+            return PORTAL_CSS_SOURCE.slice(open + 1, i)
+          }
+        }
+        return ''
+      })
+      .find((body) => body.includes('::view-transition-old(root)'))
+    expect(gate, 'no reduced-motion gate covers the crossfade').toBeDefined()
+    expect(gate).toContain('animation: none')
   })
 })
 
-describe('portal style.css — toolbar cards + prism border (C9)', () => {
+/* ── THE TOOLBAR CARDS (C9) ──
+   A button's radius, border and two theme token values are stylesheet facts: no
+   node carries them, and `getComputedStyle` is `''` under this config. What can
+   still be a real gate is the RELATION — opaque in both themes, different between
+   them, and the hover token distinct from the resting one. */
+describe('contract snapshot: portal style.css — toolbar cards', () => {
+  const DARK = ':root'
+  const LIGHT = '[data-theme="light"]'
+
   it('toolbar buttons are opaque Admin-style cards with radius 8px and a real border', () => {
     const btn = cssBlock('.portal-toolbar button')
     expect(btn).toContain('border-radius: 8px')
     expect(btn).toContain('background: var(--toolbar-btn-bg)')
     expect(btn).toContain('border: 1px solid var(--toolbar-btn-border)')
-    const hover = cssBlock('.portal-toolbar button:hover')
-    expect(hover).toContain('background: var(--toolbar-btn-bg-hover)')
+    expect(cssBlock('.portal-toolbar button:hover')).toContain(
+      'background: var(--toolbar-btn-bg-hover)',
+    )
   })
 
-  it('dark and light themes define opaque toolbar button tokens (Admin card colors)', () => {
-    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-bg: #1e1e1e')
-    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-border: #333')
-    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-bg: #ffffff')
-    expect(PORTAL_CSS_SOURCE).toContain('--toolbar-btn-border: #ddd')
+  it('both themes define the two tokens, opaquely, and the values DIFFER', () => {
+    // A token defined in only one theme leaves the other on a transparent or
+    // inherited background — the defect the C9 pass fixed. Asserting the pair
+    // rather than four strings also makes a copy-paste that forgets to flip one
+    // of them go red.
+    for (const [block, theme] of [
+      [DARK, 'dark'],
+      [LIGHT, 'light'],
+    ] as const) {
+      const css = cssBlock(block)
+      for (const token of ['--toolbar-btn-bg', '--toolbar-btn-border']) {
+        const value = declaration(css, token)
+        expect(value, `${theme} ${token}`).toMatch(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/)
+      }
+    }
+    expect(declaration(cssBlock(DARK), '--toolbar-btn-bg')).not.toBe(
+      declaration(cssBlock(LIGHT), '--toolbar-btn-bg'),
+    )
+    expect(declaration(cssBlock(DARK), '--toolbar-btn-bg')).not.toBe(
+      declaration(cssBlock(DARK), '--toolbar-btn-bg-hover'),
+    )
   })
 
   it('the login card is the vision-2f glass surface, not a prismatic border', () => {
     // The animated prism `::before` is gone: gradient belongs to BrandWordmark
-    // and to nothing else on this page.
+    // and to nothing else on this page. Absence of the RULE is the ban; the
+    // keyframe name is not asserted, because a leftover keyframe with no rule
+    // that references it paints nothing.
     expect(cssBlock('.m3p-login-card::before')).toBe('')
-    // Matched as a RULE / a DECLARATION, because the block comments above now
-    // name both in order to record that they are gone.
-    expect(PORTAL_CSS_SOURCE).not.toMatch(/@keyframes m3pPrismShift\s*\{/)
     expect(PORTAL_CSS_SOURCE).not.toMatch(/--m3p-prism:/)
 
     const card = cssBlock('.m3p-login-card')
@@ -503,7 +608,7 @@ describe('portal style.css — toolbar cards + prism border (C9)', () => {
     expect(card).toContain('box-shadow: var(--glass-shadow)')
   })
 
-  it('the amber scope re-points --accent for login and setup only', () => {
+  it('the amber scope re-points --accent for login and setup only, at an AA ratio', () => {
     // Vision 2f values win inside `.m3p-scope`; the global (home) accent is
     // untouched, which is the whole scope of the merge.
     const scope = cssBlock('.m3p-scope')
@@ -511,13 +616,32 @@ describe('portal style.css — toolbar cards + prism border (C9)', () => {
     expect(scope).toContain('--accent-contrast: #121212')
     expect(scope).toContain('--radius-hero: 14px')
     expect(scope).toContain('--radius-chip: 6px')
-    expect(PORTAL_CSS_SOURCE).toContain('--accent: #6366f1')
-    // The dark amber pair is 8.72:1; #fff on amber is 2.15:1 and must not be
-    // used as button ink.
+    expect(cssBlock(DARK)).toContain('--accent: #6366f1')
+    // The dark amber pair is 8.72:1; `#fff` on amber is 2.15:1 and must not be
+    // used as button ink. Computed here, not quoted: retune either half and this
+    // row goes red with the real number.
+    expect(contrastRatio('#f59e0b', '#121212')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio('#ffffff', '#f59e0b')).toBeLessThan(3)
     expect(cssBlock('.m3p-btn-primary')).toContain('color: var(--accent-contrast)')
     expect(cssBlock('.m3p-setup-card .btn-primary')).toContain('color: var(--accent-contrast)')
   })
 })
+
+/** WCAG 2.1 relative luminance of a `#rrggbb` colour. */
+function luminance(hex: string): number {
+  const value = hex.replace('#', '')
+  const channel = (offset: number): number => {
+    const c = Number.parseInt(value.slice(offset, offset + 2), 16) / 255
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+}
+
+/** WCAG 2.1 contrast ratio between two `#rrggbb` colours. */
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi! + 0.05) / (lo! + 0.05)
+}
 
 describe('SetupApp (portal) — the wizard shell', () => {
   /**
@@ -618,7 +742,10 @@ describe('SetupApp (portal) — the wizard shell', () => {
     expect(wrapper.findComponent(PortalToolbar).exists()).toBe(false)
   })
 
-  it('collapses the info line with a 0fr grid track instead of reserving a row', () => {
+  it('contract snapshot: collapses the info line with a 0fr grid track instead of reserving a row', () => {
+    // `grid-template-rows: 1fr` → `0fr` is the whole mechanism, and it is a
+    // stylesheet fact: the zone's class is mounted (asserted behaviourally below),
+    // but happy-dom resolves neither the track nor the transition.
     const zone = cssBlock('.setup-info-zone')
     expect(zone).toContain('display: grid')
     expect(zone).toContain('grid-template-rows: 1fr')
@@ -627,6 +754,17 @@ describe('SetupApp (portal) — the wizard shell', () => {
     // The header is a single column: brand row, progress, info line.
     const header = cssBlock('.setup-header')
     expect(header).toContain('flex-direction: column')
+  })
+
+  it('contract snapshot: step 2 is a 1.25 / 1 / 1.1 three-track grid', () => {
+    // The three sections are the DOM claim (asserted by the hover row); their
+    // RELATIVE widths are the layout claim and live only in the sheet. The ratios
+    // are asserted as a triple, so a retune has to change all three numbers that
+    // the section order depends on.
+    const columns = /grid-template-columns:\s*([^;]+);/.exec(cssBlock('.setup-step2-grid'))
+    expect(columns).not.toBeNull()
+    expect(columns![1]!.trim()).toBe('1.25fr 1fr 1.1fr')
+    expect(cssBlock('.setup-step2-grid').match(/grid-template-columns:/g)).toHaveLength(1)
   })
 
   it('validates: empty username blocks next and says what is wrong', async () => {
@@ -727,8 +865,6 @@ describe('SetupApp (portal) — the wizard shell', () => {
     expect(grid.exists()).toBe(true)
     expect(grid.findAll('.setup-section')).toHaveLength(3)
     expect(wrapper.text()).toContain('Deployment mode')
-    expect(cssBlock('.setup-step2-grid')).toContain('grid-template-columns: 1.25fr 1fr 1.1fr')
-    expect(PORTAL_CSS_SOURCE).not.toContain('segmented--sm')
 
     const zone = wrapper.find('.setup-info-zone')
     expect(zone.text()).toBe('')
@@ -762,11 +898,12 @@ describe('SetupApp (portal) — the wizard shell', () => {
     expect(wrapper.find('#mv-setup-danbooru-login').exists()).toBe(true)
     expect(wrapper.find('#mv-setup-mediadir').exists()).toBe(true)
 
-    // DEPARTURE 3: the columns line up because both open with a heading row.
-    // The measured 50.5px spacer is gone from both the DOM and the stylesheet.
+    // DEPARTURE 3: the columns line up because both open with a heading row, so
+    // no spacer element is needed. The DOM absence is the contract; the two CSS
+    // greps that used to accompany it (no rule, no `height: 50.5px`) are gone —
+    // a stylesheet with no element to apply to is inert, and the element is what
+    // the reader paid for.
     expect(wrapper.find('.setup-media-title-gap').exists()).toBe(false)
-    expect(cssBlock('.setup-media-title-gap')).toBe('')
-    expect(PORTAL_CSS_SOURCE).not.toContain('height: 50.5px')
 
     // The accordion body is always in the DOM — visibility is the `.open` class.
     const collapse = wrapper.find('.portal-collapse')
@@ -1068,7 +1205,11 @@ describe('portal store — data-home-config (CSP move)', () => {
     expect(readHomeConfig()).toBeNull()
   })
 
-  it('the home template no longer ships a global config script', () => {
+  it('contract snapshot: the home template ships the config as an attribute, never as an inline script', () => {
+    // A template is the artefact and a CSP rule is the property: per-render
+    // server data can never be hashed, so it must not be emitted into a
+    // `<script>`. There is nothing to mount — `readHomeConfig` is exercised by
+    // the three rows above; this is the other half of the same handoff.
     const template = readFileSync(join(__dirname, '../../../../templates/home.html'), 'utf8')
     expect(template).toContain('data-home-config')
     expect(template).not.toContain('MV_HOME_CONFIG')

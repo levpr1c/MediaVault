@@ -86,27 +86,121 @@ the mounted rows that were already there.
 - `expect(360 / 200).toBeGreaterThan(1.5)` and `expect(3 / 360).toBeLessThan(6 / 200)` — pure
   literal arithmetic.
 
-## What remains (next slice), ranked by source-read count
+## Slice 2 (2026-11-26) — the next five by size
 
-Still reading source files and asserting strings; not touched in this pass:
+`GalleryTileCaptionBlurSurface`, `portal`, `GalleryTagLabelDecoding`, `MediaVaultCorners`,
+`GallerySortMenu`. **151 tests in 4.8s** (was 154 in 5.6s for the same five: duplicates and
+vacuous rows were deleted, not replaced by weaker ones). Full suite after the slice:
+**186 files / 2360 passed / 2 expected-fail (2362 collected)**, `npx vue-tsc --noEmit` 0,
+`bun run build` 0.
 
-| reads | suite |
-|---|---|
-| 21 | `GalleryTileCaptionBlurSurface` |
-| 18 | `portal` |
-| 18 | `GalleryTagLabelDecoding` |
-| 17 | `MediaVaultCorners` |
-| 16 | `GallerySortMenu` |
-| 15 | `GalleryCoreRebuildFlight` |
-| 14 | `GalleryUiAccessibilityFloor` |
-| 13 | `LightboxPanel` |
-| 13 | `GalleryTilePriorityTags` |
-| 13 | `GalleryTileChipSidebarGeometry` |
-| 12 | `Lightbox` |
-| 11 | `GalleryUiChromeAutohide` |
-| 11 | `GalleryComicsFolder` |
-| 10 | `GalleryUiSidebarToggle` |
-| 10 | `GalleryUiPaginationIsland` |
+- **6 rows became mounted behaviour**, replacing **~16 source-string assertions**. The
+  biggest is `MediaVaultCorners`: its reachability census used to regex every `<template>`
+  in `ui/*.vue`; it now MOUNTS `GalleryTile`, `GallerySidebar` and `SettingsToolbar` and
+  asks which classes actually reached the DOM. That catches a class the template writes
+  but the component never mounts — the one failure mode the grep could not see, and the
+  exact defect the file was written for (a `.gv3-*` namespace with zero reachability).
+- **The mounted conversions in detail:**
+  - `GalleryTileCaptionBlurSurface` — the four-mode "is the wash a NODE" claim (no
+    `.gv-blur`, no inline `background-image`/`filter` under `.gv-media`), and the
+    one-image claim as an **equality**: `--gv-backdrop-image` on the media box
+    `===` the `<img src>` `===` `--gv-backdrop-image` on `.gv-backdrop`, for 3 modes ×
+    3 orientations. That also turned the two `BACKDROP_POSITION` maps into a rendered
+    equality instead of two greps of two files.
+  - `GalleryTagLabelDecoding` — the XSS row now renders `&lt;img …&gt;` and asserts no
+    element exists in the strip; the sidebar row now mounts the sidebar, clicks the chip
+    and asserts `store.selectedTags` received the **raw** key while the reader sees the
+    decoded label.
+- **Stylesheet-contract suites by subject**, now titled so: the whole of
+  `GalleryTileCaptionBlurSurface` §2–§5 (pseudo-element stacking, the mask band, the
+  filter equality), the `portal` CSS describes, `MediaVaultCorners` (all of it except the
+  reachability row), and the collapse/jelly/overflow rows of `GallerySortMenu`. Each keeps
+  the maths that fails on a retune: the mask's `40/56` × `22/34` caps, `inset: 0 -30px`,
+  the token↔fallback equality, the `260–320ms` band parsed off the declaration, and a
+  **computed** WCAG ratio for the amber ink (8.72:1, must stay ≥ 4.5).
+- **`GallerySortMenu` needed no remounting** — it was already behaviour-first. Its one real
+  defect was a row that read "everything after the gate": `slice(indexOf('@media …'))` ran
+  to EOF, so `.gv-expand` was found 200 lines BELOW the closing brace. It is now a
+  brace-balanced read of that block, and it would pass on nothing before.
 
-Beyond those, 65 more suites contain at least one source read; the full census is any
-`grep -lE 'readUi|cssBlock|readFileSync' src/__tests__/*.test.ts`.
+## Mutation proof, slice 2
+
+Each converted suite was mutated by hand, the failing test recorded, then the mutation
+reverted. A conversion that cannot be made to fail is not a conversion.
+
+| suite | mutation (reverted) | test that went red |
+|---|---|---|
+| `GalleryTileCaptionBlurSurface` | `TileBackdrop.vue`: `BACKGROUND_POSITION.portrait` `right center` → `left center` | `… publishes the SAME url and the SAME position for every orientation` |
+| `GalleryTileCaptionBlurSurface` | `GalleryTile.vue`: dropped `'--gv-backdrop-image'` from `backdropSource` | `the media box publishes a URL, and it is the URL the preview <img> requests` (+ the orientation row) |
+| `GalleryTagLabelDecoding` | `GalleryTile.vue`: chip prints `chip.tag` instead of `chip.label` | `an escaped tag paints its DECODED label…`, the XSS row, and both density rows |
+| `GalleryTagLabelDecoding` | `GallerySidebar.vue`: `onChipClick(chip.tag)` → `chip.label` | `the sidebar chip filters on the RAW key and paints the decoded label` |
+| `MediaVaultCorners` | `corners.css`: `.gv-panel` → `.gv-panelx` | `каждый класс corners.css либо отрендерен маунтом, либо задекларирован мёртвым` (+ the token/fallback row) |
+| `MediaVaultCorners` | `corners.css`: `.gv-btn` fallback `8px` → `6px` | `contract snapshot: fallback каждой поверхности РАВЕН своему токену в :root` |
+| `MediaVaultCorners` | `corners.css`: `.gv-panelx` added to the `@supports` list | `… ровно те пять поверхностей получают squircle` (+ the reachability row) |
+| `GallerySortMenu` | `SettingsToolbar.vue`: `focus({ preventScroll: true })` → `focus()` | `every focus() this control performs passes preventScroll` |
+| `GallerySortMenu` | `SettingsToolbar.css`: box curve `cubic-bezier(0.22, 1, …)` → `(0.22, 1.4, …)` | `contract snapshot: the box curve cannot overshoot…` |
+| `portal` | `portal/style.css`: `--accent-contrast: #121212` → `#f59e0b` | `the amber scope re-points --accent … at an AA ratio` |
+| `portal` | `portal/setup/wizard.ts`: `SUCCESS_REDIRECT_MS` `600` → `6000` | `posts the full body to /setup, then shows the success panel and redirects` |
+
+`git diff` on `static/vue/src/mediavault`, `static/vue/src/portal` and `static/vue/src/shared`
+is empty after the run: no production change survives.
+
+## Deleted in slice 2, and why
+
+- `GalleryTileCaptionBlurSurface`: the per-file **transition and reduced-motion gate counts**
+  (`4/1` and `3/1`) — `GalleryUiFxMotionGates` asserts the exact map for both files. The
+  surviving claim is the one this suite owns: the new layer declares no
+  `transition`/`animation` at all.
+- `GalleryTileCaptionBlurSurface`: the **whole chip-geometry row** (`4px` / `2px 6px` /
+  `12px` / `400`, and the strip's `line-height`) — a third copy of an equality that
+  `GalleryTileChipSidebarGeometry` owns against the sidebar's own sheet. The label-length
+  argument it carried is prose, not an assertion.
+- `GalleryTileCaptionBlurSurface`: the **scrim-stops** row — `GalleryTileCaptionLegibility`
+  owns the scrim and every contrast number computed from it.
+- `GalleryTileCaptionBlurSurface`, `MediaVaultCorners`: `innerWidth` and
+  `prefers-color-scheme` bans. Measured after this slice: **16 suites** still assert no
+  `window.innerWidth` (recounted with `grep -l`; the KB's "12" is stale) and 4 assert no
+  `prefers-color-scheme`, so nothing is lost. `MediaVaultCorners` still bans `9999px`,
+  `clip-path: polygon` and `--chamfer` because those are *its* subject.
+- `GalleryTagLabelDecoding`: the chip-geometry copy (same reason as above); the four
+  sidebar-template greps (`:data-tag`, `@click`, the handler body, `{{ chip.label }}`)
+  replaced by the mounted click; the `v-html` greps replaced by the rendered payload.
+- `MediaVaultCorners`: the template census itself, the `gv3` name ban (the mounted census
+  now catches a dead namespace as an undeclared dead selector) and the
+  "the gallery really renders classes" self-check — the mounts ARE that check.
+- `portal`: `not.toContain('segmented--sm')` (a deleted class name that no longer gates
+  anything), `cssBlock('.setup-media-title-gap')).toBe('')` and `not.toContain('height:
+  50.5px')` (a stylesheet with no element to apply to is inert; the DOM absence stays),
+  and `not.toMatch(/@keyframes m3pPrismShift/)` (a leftover keyframe with no rule
+  referencing it paints nothing — the `::before` rule's absence is the contract). The
+  `.m3p-leaving` CSS grep went too: the mounted login rows already assert the class is
+  never applied and that the redirect is immediate.
+- `GallerySortMenu`: `expect(4 * 16 + 180).toBeLessThanOrEqual(280)` and its companion
+  difference — arithmetic on literals restated from the sheet; the duration band and the
+  two declarations either side of it are asserted instead.
+
+## What remains (next slice), ranked by COMPONENT-source reads
+
+"Reads" below means `readUi(...)` plus a `readFileSync` of a `.ts`/`.vue` — i.e. a suite
+that still reads a **component or hook** and asserts its text. Counted 2026-11-26. A suite
+that reads only `.css` (or a `<style>` block) is a stylesheet-contract suite by subject and
+is no longer on this list: `SfwMode` and `GalleryUiSurfaceGeometry` still show 4 `readUi`
+calls each, but every one of them is `stage`/`cssBlock` on a style block.
+
+| reads | suite | what is still text-asserted |
+|---|---|---|
+| 6 | `GalleryUiSidebarToggle` | `use-gallery-sidebar-toggle.ts` + `GalleryView.vue` |
+| 5 | `GalleryUiChromeAutohide` | `use-gallery-chrome-autohide.ts` + `GalleryChrome.vue` |
+| 5 | `GalleryUiHeaderClearance` | `AppHeader.vue` + `MediaVaultApp.vue` |
+| 4 | `GalleryUiPaginationIsland` | `GalleryPagination.vue` |
+| 4 | `GalleryUiControlPanelTypography` | `BrandWordmark.vue` |
+| 4 | `GalleryUiAccessibilityFloor` | `GalleryView.vue` |
+| 3 | `GalleryUiSidebarSuggestionAppliesFilter` | sidebar hook + view |
+| 3 | `GalleryUiSidebarGeometry` | `GallerySidebar.vue` |
+| 3 | `GalleryUiCaptionMeasure` | `use-gallery-caption-measure.ts` |
+| 3 | `GalleryCoreRebuildFlight` | `GalleryGrid.vue` |
+| 3 | `GalleryTileChipSidebarGeometry` | `GalleryTile.vue` (geometry equality, worth keeping) |
+| 2 | `GalleryUiTileCardStyleModes`, `GalleryUiSidebarSearchCombobox`, `SfwContentMgmt` | templates |
+
+Beyond those, `grep -lE 'readUi|cssBlock|readFileSync' src/__tests__/*.test.ts` is still the
+full census — but most of the remainder is CSS and is allowed to stay.

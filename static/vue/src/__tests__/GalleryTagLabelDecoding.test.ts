@@ -38,13 +38,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
-import { cssBlock, declaration, readUi, stripComments, stripSfcComments } from './galleryCss'
+import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
 import GalleryTile from '../mediavault/views/gallery/ui/GalleryTile.vue'
+import GallerySidebar from '../mediavault/views/gallery/ui/GallerySidebar.vue'
+import { useGalleryStore } from '../mediavault/stores/useGallery'
 import {
   decodeTagEntities,
   ensureCategoryMap,
@@ -63,15 +63,8 @@ import {
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 import type { Density, GalleryFile } from '../mediavault/views/gallery/core/types'
 
-const TILE = readUi('GalleryTile.vue')
-const TILE_CSS = stripComments(TILE)
-const TILE_CODE = stripSfcComments(TILE).replace(/<!--[\s\S]*?-->/g, '')
-const SIDEBAR = readUi('GallerySidebar.vue')
+const TILE_CSS = stripComments(readUi('GalleryTile.vue'))
 const SIDEBAR_CSS = stripComments(readUi('GallerySidebar.css'))
-/** `corners.css` — the GLOBAL `.gv-chip`, i.e. `static/css/base.css:241` verbatim. */
-const CORNERS_CHIP_CSS = stripComments(
-  readFileSync(join(import.meta.dirname, '..', 'mediavault', 'corners.css'), 'utf8'),
-)
 
 /* ── the live values this suite exists for ─────────────────────────────────── */
 
@@ -227,14 +220,24 @@ describe('tag labels · the decoder', () => {
     }
   })
 
-  it('the decoder is SAFE: plain text out, and no HTML sink anywhere near it', () => {
+  it('the decoder is SAFE: an escaped HTML payload paints as TEXT, not as an element', () => {
     // `v-html` would make a decoded label an injection surface, and the tag
-    // column is scraped. Text interpolation is the whole guarantee.
-    expect(decodeTagEntities('&lt;img src=x onerror=alert(1)&gt;')).toBe('<img src=x onerror=alert(1)>')
-    expect(TILE_CODE).not.toContain('v-html')
-    expect(stripSfcComments(SIDEBAR)).not.toContain('v-html')
-    // And the tile renders through interpolation, not through a directive.
-    expect(TILE_CODE).toMatch(/\{\{ chip\.label \}\}/)
+    // column is scraped. Text interpolation is the whole guarantee, and the
+    // only way to prove it is to render one and look at the DOM: the decoded
+    // payload must arrive as a text node, and no `<img>` may exist inside the
+    // strip. A source grep for `v-html` passes if the sink is spelled
+    // `innerHTML` instead; this row cannot.
+    const PAYLOAD = '&lt;img src=x onerror=alert(1)&gt;'
+    expect(decodeTagEntities(PAYLOAD)).toBe('<img src=x onerror=alert(1)>')
+
+    const wrapper = mountTile(row('xss.jpg', `${PAYLOAD},1girls`))
+    expect(wrapper.get('.gv-chips').findAll('img')).toHaveLength(0)
+    expect(paintedText(wrapper)).toContain('<img src=x onerror=alert(1)>')
+    // The decoded text is the chip's text content, i.e. it went through
+    // interpolation and not through any HTML-capable directive.
+    for (const chip of wrapper.get('.gv-chips').findAll('.gv-chip')) {
+      expect(chip.element.children).toHaveLength(0)
+    }
   })
 })
 
@@ -268,17 +271,29 @@ describe('tag labels · the DB key a filter runs on is never decoded', () => {
     expect(chip!.colour).toBe('#5555ff')
   })
 
-  it('the sidebar chip filters on `chip.tag` and renders `chip.label`', () => {
-    const template = SIDEBAR.slice(SIDEBAR.indexOf('<template'), SIDEBAR.lastIndexOf('</template>'))
-    expect(template).toMatch(/:data-tag="chip\.tag"/)
-    // The click still hands the RAW key to the store — it goes through
-    // `onChipClick` since 2026-11-09 (the click also marks the tag for the shared
-    // search selection), and that handler passes `tag` straight to `store.toggleTag`.
-    expect(template).toMatch(/@click="onChipClick\(chip\.tag\)"/)
-    expect(SIDEBAR).toMatch(/function onChipClick\(tag: string\)[\s\S]{0,200}store\.toggleTag\(tag\)/)
-    expect(template).toMatch(/\{\{ chip\.label \}\}/)
-    // The tile keys its `v-for` on the identity for the same reason.
-    expect(TILE_CODE).toMatch(/:key="chip\.tag"/)
+  it('the sidebar chip filters on the RAW key and paints the decoded label', async () => {
+    // Mounted: the two halves of `tagDisplayName` have to be exercised on the
+    // surface that consumes them. A grep of the template proves the binding was
+    // WRITTEN; this proves the click sends the raw DB key (the string a filter
+    // runs on) while the reader sees the decoded, prettified label.
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useGalleryStore()
+    store.$patch({ items: [ENTITY_ROW] as never })
+    const wrapper = mount(GallerySidebar, { global: { plugins: [pinia] } })
+
+    const chip = wrapper
+      .findAll('[data-testid="sidebar-chip"]')
+      .find((c) => c.attributes('data-tag') === LANA)
+    expect(chip, 'the escaped key must be the chip identity').toBeDefined()
+    expect(chip!.text()).toContain("lana's mother")
+
+    await chip!.trigger('click')
+    expect(store.selectedTags).toEqual([LANA])
+
+    // …and the tile keys its `v-for` on the identity for the same reason: a
+    // second escaped key paints a second chip rather than collapsing into one.
+    expect(paintedText(mountTile(FOUR_ROW))).toHaveLength(4)
   })
 })
 
@@ -335,7 +350,11 @@ const SHEETS = [
   { name: 'sidebar', css: SIDEBAR_CSS },
 ] as const
 
-describe('tag labels · the sheets cannot ellipsize a tag', () => {
+describe('contract snapshot: the sheets cannot ellipsize a tag', () => {
+  // A stylesheet is the artefact here: `text-overflow` / `overflow` / `-webkit-line-clamp`
+  // have no DOM behaviour and `getComputedStyle` is `''` under this config, so
+  // "the declaration is absent" is the only assertion available — and it is the
+  // right one, because a wrapping chip is what the reader gets.
   for (const sheet of SHEETS) {
     it(`${sheet.name} .gv-chip has no truncation mechanism at all`, () => {
       const chip = cssBlock(sheet.css, '.gv-chip')
@@ -363,75 +382,13 @@ describe('tag labels · the sheets cannot ellipsize a tag', () => {
     })
   }
 
-  it('the tile chip is the SIDEBAR chip — same geometry, so a tag cannot be lost to width', () => {
-    // STALE-PIN REWRITE, 2026-10-14, the OWNER'S REVERSAL. This row has now been
-    // rewritten twice and both premises are recorded, because they are the reason
-    // the current values are the ones that matter:
-    //
-    //   v1 pinned legacy's tile-level cap `font-size: 10px` / `margin: 0 2px 0 0`
-    //      (`mediavault.css:133-135` and `:131`). The owner sent the gallery back
-    //      to the vision2f pill (`.v2c-chip`, `HomeVision2f.vue:636-648`).
-    //   v2 pinned that pill: `4px 12px` / `11px` / `600` / `0.04em` / `20px` /
-    //      `0 10px 0 0`. The owner then REJECTED it: «теги делай не pills, а как в
-    //      сайдбаре» and «всё равно место не хватает».
-    //   v3 — this one — pins the SIDEBAR's chip, which is `corners.css:60-71`'s
-    //      verbatim reproduction of `static/css/base.css:241`'s `.tag-chip`:
-    //      `2px 6px` / `12px` / `500` / `4px`, at the sidebar's rendered 6px pitch
-    //      (`GallerySidebar.css:409-412`: `gap: 4px` plus `margin: 1px` a side),
-    //      which is why the right margin is `5px` and not `1px` — this strip is a
-    //      block of inline-blocks, so the flex `gap` has no row to live on.
-    //
-    // This row is the ONE that matters for THIS suite, and that is why it moved with
-    // the owner rather than being left alone: the whole file exists because
-    // `kono_subarashii_sekai_ni_shukufuku_wo!` (~150px of text) has to survive a
-    // 148px content box at density `s`. The pill spent 24px of horizontal padding
-    // and a 10px pitch on a 160px tile; the sidebar's chip spends 12px and 6px,
-    // which is the ~22px per chip that lets a SECOND long chip fit on the line
-    // instead of wrapping — or, at worst, wraps with a caption the measurement
-    // already accounts for.
-    //
-    // `GalleryTileChipSidebarGeometry.test.ts` owns the geometry and asserts it
-    // against the sidebar's own sheet; this row keeps the values visible here,
-    // where the label-length argument lives.
-    const chip = cssBlock(TILE_CSS, '.gv-chip')
-    expect(declaration(chip, 'font-size')).toBe('12px')
-    expect(declaration(chip, 'font-weight')).toBe('400')
-    expect(declaration(chip, 'padding')).toBe('2px 6px')
-    expect(declaration(chip, 'border-radius')).toBe('4px')
-    expect(declaration(chip, 'margin')).toBe('1px 5px 1px 1px')
-    // …and against the reference's OWN declarations, so the two chips cannot
-    // drift. Padding and type come from `corners.css` (the global `.gv-chip`) and
-    // the radius from the sidebar's own sheet, which restates it; asking the wrong
-    // sheet for either returns `null` and would compare `null` to `null`.
-    expect(declaration(chip, 'padding')).toBe(
-      declaration(cssBlock(CORNERS_CHIP_CSS, '.gv-chip'), 'padding'),
-    )
-    expect(declaration(chip, 'font-size')).toBe(
-      declaration(cssBlock(CORNERS_CHIP_CSS, '.gv-chip'), 'font-size'),
-    )
-    expect(declaration(chip, 'border-radius')).toBe(
-      declaration(cssBlock(SIDEBAR_CSS, '.gv-chip'), 'border-radius'),
-    )
-    expect(declaration(chip, 'font-weight')).toBe(
-      declaration(cssBlock(SIDEBAR_CSS, '.gv-chip'), 'font-weight'),
-    )
-    // The height contract, asserted against the sheets rather than as a number
-    // someone remembered to update in two places. It is TWO relations now, because
-    // the strip's row pitch and the chip's own box became separate declarations on
-    // 2026-10-27 (owner: the tags overlapped):
-    //   · `.gv-chips`'s `line-height` IS the row pitch — `GALLERY_CHIP_ROW_HEIGHT`;
-    //   · the chip's margin box, `12 + 2 + 2 + 1 + 1 = 18`, must FIT inside one
-    //     row, because a chip taller than its row is the overlap itself.
-    const pad = 2 * Number.parseFloat(declaration(chip, 'padding')!.split(' ')[0]!)
-    const margin = Number.parseFloat(declaration(chip, 'margin')!)
-    const chipBox = Number.parseFloat(declaration(chip, 'line-height')!) + pad + margin * 2
-    expect(chipBox).toBe(18)
-    expect(chipBox).toBeLessThanOrEqual(GALLERY_CHIP_ROW_HEIGHT)
-    expect(Number.parseFloat(declaration(cssBlock(TILE_CSS, '.gv-chips'), 'line-height')!)).toBe(
-      GALLERY_CHIP_ROW_HEIGHT,
-    )
-    expect(declaration(chip, 'display')).toBe('inline-block')
-  })
+  /* The chip's own geometry (`12px` / `400` / `2px 6px` / `4px`, the `5px` right
+   * margin that makes the rendered pitch 6px, and `chipBox === rowHeight`) lives in
+   * `GalleryTileChipSidebarGeometry.test.ts`, which asserts it against the SIDEBAR's
+   * own sheet — the reference. It was duplicated here to keep the label-length
+   * argument visible; a second copy of an equality is a second thing to drift, and
+   * the argument is prose, not an assertion. What is unique to THIS suite is the row
+   * below: the density ladder may change the TYPE and nothing else. */
 
   it('density `s` still shrinks the TYPE, never the content', () => {
     const base = Number.parseFloat(declaration(cssBlock(TILE_CSS, '.gv-chip'), 'font-size') ?? '')
@@ -440,6 +397,19 @@ describe('tag labels · the sheets cannot ellipsize a tag', () => {
     )
     expect(narrow).toBeGreaterThan(0)
     expect(narrow).toBeLessThan(base)
+  })
+
+  it('no density-scoped rule reintroduces a one-line budget of its own', () => {
+    // The base `.gv-chip` is asserted above; this is the other place a budget can
+    // hide. A density override that re-added `nowrap` or `overflow: hidden` would
+    // satisfy the base row and still cut the label at the densities the owner
+    // measured — so the absence is asserted at each of them.
+    for (const density of ['s', 'm', 'l'] as const) {
+      const chip = cssBlock(TILE_CSS, `.gv-tile[data-density='${density}'] .gv-chip`)
+      expect(declaration(chip, 'text-overflow'), density).toBeNull()
+      expect(declaration(chip, 'white-space'), density).not.toBe('nowrap')
+      expect(declaration(chip, 'overflow'), density).toBeNull()
+    }
   })
 })
 
@@ -462,11 +432,6 @@ describe('tag labels · 160px and 220px paint every tag whole', () => {
       expect(text).toContain("frieren_beyond_journey's_end")
       expect(text).toContain(KONO)
       expect(text).toContain(SONO)
-      // No density-scoped rule reintroduces a one-line budget of its own.
-      const chip = cssBlock(TILE_CSS, `.gv-tile[data-density='${density}'] .gv-chip`)
-      expect(declaration(chip, 'text-overflow')).toBeNull()
-      expect(declaration(chip, 'white-space')).not.toBe('nowrap')
-      expect(declaration(chip, 'overflow')).toBeNull()
     })
   }
 })
@@ -499,7 +464,7 @@ describe('tag labels · a wrapped chip is a TALLER chip, and the wall reserves i
     expect(paintedCaptionHeight(three)).toBeGreaterThan(paintedCaptionHeight(two))
   })
 
-  it('wrapping did not cost the tile its keyboard reveal or its a11y floor', () => {
+  it('contract snapshot: wrapping did not cost the tile its keyboard reveal or its a11y floor', () => {
     // The reveal hangs off `.gv-tile` itself and the chips are content in the
     // accessibility tree; the wrap changed geometry only.
     //
@@ -509,6 +474,11 @@ describe('tag labels · a wrapped chip is a TALLER chip, and the wall reserves i
     // keyboard user standing on any control of this tile" — the picture button or
     // a chip — which is exactly what `:focus-within` asks and what the picture
     // button being a real control makes reachable.
+    //
+    // Both claims are stylesheet claims and cannot be mounted: happy-dom has no
+    // cascade, so a `:focus-within` reveal and an inherited `visibility` are
+    // invisible to it. The chips staying in the tree is what the rule below
+    // guarantees, and it is the reason the reveal needs no second copy.
     expect(TILE_CSS).toMatch(/\.gv-tile\[data-card-style='simple'\]:focus-within \.gv-meta/)
     expect(cssBlock(TILE_CSS, '.gv-chips')).not.toMatch(/display:\s*none|visibility:\s*hidden/)
   })

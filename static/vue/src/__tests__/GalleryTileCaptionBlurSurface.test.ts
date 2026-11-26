@@ -59,22 +59,32 @@ import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
  * five). A blurred `<span>` in there would be a fourth layer in the
  * hover crossfade's contract, so the copy is generated instead:
  * `GalleryCoreHoverPreview` cannot see it, `use-hover-preview` cannot
- * disturb it, and it costs no node in the accessibility tree.
+ * disturb it, and it costs no node in the accessibility tree. §1b pins
+ * THAT — mounted: no element under `.gv-media` carries the wash.
  *
  * ── WHAT happy-dom CANNOT DO ──────────────────────────────────────
  * It has no layout engine, no cascade and no paint. Nothing here can
  * prove a pixel of blur is visible; what it CAN prove is that the
  * layer exists, that its stacking is the one above, that it reads the
- * existing image source rather than a second one, that `below` does
- * not generate it, and that the caption geometry and the two
- * project-level counts did not move. The visual confirmation needs a
+ * existing image source rather than a second one (mounted: the URL on
+ * `.gv-media` is the same string `.gv-backdrop` publishes and the
+ * `<img>` requests), that `below` does not generate it, and that the
+ * caption geometry did not move. The visual confirmation needs a
  * browser, and this suite is the floor under it, not a substitute.
+ *
+ * ── PROSE vs THE THREE TIERS (2026-11-25) ─────────────────────────
+ * Everything below is one of two things, and each `describe` says
+ * which: MOUNTED rows assert what the tile renders (the URL pair, the
+ * absence of a wash node, the caption's measured height); `contract
+ * snapshot:` rows assert the stylesheet, because the artefact IS the
+ * stylesheet — a pseudo-element's stacking numbers have no DOM and
+ * `getComputedStyle` is `''` under this config. Rows that were neither
+ * (gate counters, `innerWidth` bans, and a second copy of the chip
+ * geometry owned by `GalleryTileChipSidebarGeometry`) are gone.
  * ═══════════════════════════════════════════════════════════════ */
 
-const TILE = readUi('GalleryTile.vue')
-const TILE_CSS = stripSfcComments(TILE)
-const BACKDROP = readUi('TileBackdrop.vue')
-const BACKDROP_CSS = stripSfcComments(BACKDROP)
+const TILE_CSS = stripSfcComments(readUi('GalleryTile.vue'))
+const BACKDROP_CSS = stripSfcComments(readUi('TileBackdrop.vue'))
 const STYLES = readFileSync(join(import.meta.dirname, '..', 'mediavault', 'style.css'), 'utf8')
 
 /** `pxOf` — a CSS length as a number, or NaN so a moved declaration fails numerically. */
@@ -118,17 +128,30 @@ const ROW: GalleryFile = {
 }
 const PLACEMENT: Placement = { index: 0, x: 0, y: 0, width: 275, height: 153, column: 0 }
 
-function mountTile(cardStyle: 'card' | 'simple' | 'below') {
+function mountTile(cardStyle: 'card' | 'simple' | 'below', item: GalleryFile = ROW) {
   return mount(GalleryTile, {
     attachTo: document.body,
-    props: { item: ROW, placement: PLACEMENT, fit: 'cover', priority: false, categories: {}, cardStyle },
+    props: { item, placement: PLACEMENT, fit: 'cover', priority: false, categories: {}, cardStyle },
   })
 }
 
+/** A `url("…")` out of an inline custom property, or `''`. */
+function publishedUrl(el: { attributes: (name: string) => string | undefined }): string {
+  const style = el.attributes('style') ?? ''
+  return /--gv-backdrop-image:\s*url\("([^"]+)"\)/.exec(style)?.[1] ?? ''
+}
+
+/** The same, for `--gv-bg-pos`. */
+function publishedPosition(el: { attributes: (name: string) => string | undefined }): string {
+  return /--gv-bg-pos:\s*([^;]+)/.exec(el.attributes('style') ?? '')?.[1]?.trim() ?? ''
+}
+
+const MODES = ['card', 'simple', 'below'] as const
+
 /* ── 1 · THE LAYER EXISTS, AND IT IS A PSEUDO ─────────────────────── */
 
-describe('the tag strip sits on a blurred copy that is actually painted', () => {
-  it('a blurred layer is generated inside the media box', () => {
+describe('the blurred copy is one image, and it is not a fourth layer', () => {
+  it('contract snapshot: a blurred layer is generated inside the media box', () => {
     // RED until `.gv-media::before` exists. Every other row in this file is
     // downstream of this one: a sheet with no blurred layer cannot be above
     // the photograph in any ordering.
@@ -136,20 +159,35 @@ describe('the tag strip sits on a blurred copy that is actually painted', () => 
     expect(declaration(blurRule(), 'content')).toBe("''")
   })
 
-  it('it is a PSEUDO-ELEMENT, so the hover contract sees no new layer', () => {
-    // The exact element list the hover crossfade pins, asserted here too so the
-    // choice of a pseudo over a node is stated at the place it is load-bearing
-    // rather than only implied by another suite.
-    expect(TILE).toContain('<span class="gv-media"')
-    expect(TILE).not.toMatch(/class="gv-blur"/)
-    // The backdrop component is still mounted, and still a child of the TILE —
-    // it is the decode-window ground, not the visible wash.
-    expect(TILE).toContain('<TileBackdrop :item="item" :source="source" :media-height="mediaBoxHeight" />')
+  it('it is a PSEUDO-ELEMENT: nothing under `.gv-media` carries a wash of its own', () => {
+    // Mounted, not grepped. The property is "the copy adds no node": a
+    // `<span class="gv-blur">` here would be the fourth layer in
+    // `GalleryCoreHoverPreview`'s crossfade contract, and an inline
+    // `background-image`/`filter` on any child would make the wash a node
+    // whatever its class is called. Both are checked in all three modes.
+    for (const mode of MODES) {
+      const media = mountTile(mode).get('.gv-media')
+      expect(media.find('.gv-blur').exists(), mode).toBe(false)
+      for (const child of media.element.querySelectorAll<HTMLElement>('*')) {
+        const style = child.getAttribute('style') ?? ''
+        expect(style, `${mode} · ${child.tagName}.${child.className}`).not.toMatch(
+          /background-image|(?:^|;)\s*filter\s*:/,
+        )
+      }
+    }
+  })
+
+  it('the backdrop component is still mounted as a child of the tile — the decode ground', () => {
+    for (const mode of MODES) {
+      const wrapper = mountTile(mode)
+      expect(wrapper.find('.gv-backdrop').exists(), mode).toBe(true)
+      expect(wrapper.get('.gv-backdrop').element.parentElement, mode).toBe(wrapper.get('.gv-tile').element)
+    }
   })
 
   /* ── 2 · THE STACKING, AS FOUR NUMBERS ──────────────────────────── */
 
-  it('THE ORDER, bottom to top: photo → blurred copy → scrim + chips → badge', () => {
+  it('contract snapshot: the order, bottom to top — photo → blurred copy → scrim + chips → badge', () => {
     // CSS 2.1 Appendix E inside `.gv-media`'s stacking context. These four
     // declarations ARE the fix; the owner's complaint was that no blur was
     // painted, and this is the arithmetic that makes one painted.
@@ -162,7 +200,7 @@ describe('the tag strip sits on a blurred copy that is actually painted', () => 
     expect(declaration(cssBlock(TILE_CSS, '.gv-badge'), 'z-index')).toBe('2')
   })
 
-  it('the copy is the FIRST box of `.gv-media`, so the later hover layers still paint above it', () => {
+  it('contract snapshot: the copy is the FIRST box of `.gv-media`, so the hover layers paint above it', () => {
     // `::before` is generated as the first child box whatever the markup says,
     // which is what puts it below `.gv-original` / `.gv-video` inside step 6.
     // Both are asserted as NOT negatively stacked, because a future
@@ -176,7 +214,7 @@ describe('the tag strip sits on a blurred copy that is actually painted', () => 
     expect(TILE_CSS).not.toMatch(/\.gv-(img|original|video)[^{]*\{[^}]*z-index\s*:\s*([2-9]|\d\d)/)
   })
 
-  it('`.gv-backdrop` keeps `z-index: 0` under the media box — its decode-window role is untouched', () => {
+  it('contract snapshot: `.gv-backdrop` keeps `z-index: 0` under the media box', () => {
     // The rejected attempt's temptation was to lift THIS layer above the photo.
     // It is still fully occluded and that is still correct: it is the ground the
     // preview paints over while decoding, and the `/api/thumbnail` 404 fallback.
@@ -192,41 +230,61 @@ describe('the tag strip sits on a blurred copy that is actually painted', () => 
 /* ── 3 · ONE IMAGE SOURCE, NOT TWO ──────────────────────────────── */
 
 describe('the blurred copy is the SAME image as the preview, not a second source', () => {
-  it('the media box publishes the two properties the copy reads', () => {
-    // Custom properties inherit DOWN the tree and not sideways, and the
-    // backdrop element is a SIBLING of `.gv-media` — so a copy inside the media
-    // box cannot read what the backdrop published. The media box therefore
-    // publishes the SAME two names itself, from the SAME `source` computed.
-    const style = mountTile('card').get('.gv-media').attributes('style') ?? ''
-    expect(style).toContain('--gv-backdrop-image')
-    expect(style).toMatch(/--gv-bg-pos/)
-    expect(TILE).toMatch(/'--gv-backdrop-image'/)
-    expect(TILE).toMatch(/'--gv-bg-pos'/)
-    // Same URL, quoted the same way — so it is one resource in the HTTP cache,
-    // not a second fetch, and the percent-encoded `data:` URIs a seed produces
-    // survive as unparsed tokens.
-    expect(TILE).toMatch(/url\("\$\{source\.value\}"\)/)
-  })
-
-  it('and `.gv-backdrop` still publishes its own — nothing was moved off it', () => {
-    for (const mode of ['card', 'simple', 'below'] as const) {
-      const style = mountTile(mode).get('.gv-backdrop').attributes('style') ?? ''
-      expect(style, mode).toContain('--gv-backdrop-image')
+  it('the media box publishes a URL, and it is the URL the preview `<img>` requests', () => {
+    // The property is "one resource in the HTTP cache, one decode". Asserting
+    // the two strings are EQUAL is the only way to say that: a second `source`
+    // computed, or a different size class, would produce two different URLs and
+    // a second fetch. `backdropSource` publishes nothing for an empty source,
+    // so this is also red if the guard is dropped and the property becomes
+    // `url("")` — which browsers resolve against the document URL.
+    for (const mode of MODES) {
+      const wrapper = mountTile(mode)
+      const url = publishedUrl(wrapper.get('.gv-media'))
+      expect(url, mode).toMatch(/^\/api\/thumbnail\?path=/)
+      expect(url, `${mode} · the copy must reuse the preview's own bytes`).toBe(
+        wrapper.get('.gv-img').attributes('src'),
+      )
     }
-    expect(BACKDROP).toMatch(/'--gv-backdrop-image': `url\("\$\{props\.source\}"\)`/)
   })
 
-  it('the copy reads the custom properties — no literal `url(` of its own', () => {
+  it('and `.gv-backdrop` publishes the SAME url and the SAME position for every orientation', () => {
+    // Two maps in two files (`BACKDROP_POSITION` in the tile, `BACKGROUND_POSITION`
+    // in the backdrop). Custom properties inherit DOWN and not sideways, so the
+    // media box has to publish its own copy of the pair; this row is what stops
+    // the duplication drifting into two different background positions. It used
+    // to be a source grep of both files — it now compares the rendered strings.
+    const shapes = [
+      { width: 1000, height: 1500, position: 'right center' },
+      { width: 1600, height: 900, position: 'center bottom' },
+      { width: 900, height: 900, position: 'center' },
+    ] as const
+    for (const shape of shapes) {
+      const row = { ...ROW, width: shape.width, height: shape.height }
+      for (const mode of MODES) {
+        const wrapper = mountTile(mode, row)
+        const media = wrapper.get('.gv-media')
+        const backdrop = wrapper.get('.gv-backdrop')
+        expect(publishedUrl(media), `${shape.width}x${shape.height} · ${mode}`).toBe(
+          publishedUrl(backdrop),
+        )
+        expect(publishedPosition(media), `${shape.width}x${shape.height} · ${mode}`).toBe(
+          publishedPosition(backdrop),
+        )
+        expect(publishedPosition(media)).toBe(shape.position)
+      }
+    }
+  })
+
+  it('contract snapshot: the copy reads the custom properties — no literal `url(` of its own', () => {
     expect(declaration(blurRule(), 'background-image')).toBe('var(--gv-backdrop-image)')
     expect(declaration(blurRule(), 'background-size')).toBe('cover')
     expect(declaration(blurRule(), 'background-position')).toBe('var(--gv-bg-pos, center bottom)')
     expect(declaration(blurRule(), 'background-repeat')).toBe('no-repeat')
   })
 
-  it('it carries the SAME filter and opacity as the reference layer', () => {
-    // `mediavault.css:109-117`: `blur(16px)` at `opacity: .85`. The brightness and
-    // saturate pair is vision2f's `HomeVision2f.vue:541-543`. Two declarations in
-    // two files now, so they are pinned EQUAL — the point of a reference layer
+  it('contract snapshot: it carries the SAME filter and opacity as the reference layer', () => {
+    // `mediavault.css:109-117`: `blur(16px)` at `opacity: .85`. Two declarations
+    // in two files now, so they are pinned EQUAL — the point of a reference layer
     // is that the two copies cannot drift into looking like two systems.
     expect(declaration(blurRule(), 'filter')).toBe(
       declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter'),
@@ -239,10 +297,10 @@ describe('the blurred copy is the SAME image as the preview, not a second source
 
 /* ── 4 · THE BAND, AND WHY IT IS THE MASK'S JOB NOW ─────────────── */
 
-describe('the copy is bounded to the caption band, and the photograph is not faded', () => {
+describe('contract snapshot: the copy is bounded to the caption band, and the photograph is not faded', () => {
   const band = declaration(blurRule(), 'mask-image') ?? ''
 
-  it('THE BAND IS ON THE COPY — that is the whole difference from the rejected pass', () => {
+  it('the band is ON THE COPY — that is the whole difference from the rejected pass', () => {
     // The rejected attempt faded the PHOTOGRAPH out over the band to reveal the
     // layer underneath it. A layer underneath an opaque thing is invisible —
     // which is exactly what the owner measured. The mask now belongs to the
@@ -291,18 +349,19 @@ describe('the copy is bounded to the caption band, and the photograph is not fad
     // bleed would slide the band up by 30px and off the strip. Left and right DO
     // need the bleed — `blur(16px)` needs real pixels right up to the clip edge
     // or the wash reads as a vignette (`mediavault.css:110`).
-    const inset = declaration(blurRule(), 'inset') ?? ''
-    expect(inset.split(' ')).toHaveLength(2)
-    expect(inset).toBe('0 -30px')
+    // `9999px` and the `max-width` cap are the two shapes this project has
+    // rejected; both are asserted absent.
+    expect(declaration(blurRule(), 'inset')).toBe('0 -30px')
     expect(declaration(blurRule(), 'pointer-events')).toBe('none')
     expect(TILE_CSS).not.toMatch(/9999px/)
     expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'overflow'), 'the clip').toBe('hidden')
+    expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'max-width')).toBeNull()
   })
 })
 
 /* ── 5 · `below` GAINS NOTHING ───────────────────────────────────── */
 
-describe('`below` does not gain a blur — there is no photograph under that row', () => {
+describe('contract snapshot: `below` does not gain a blur — there is no photograph under that row', () => {
   it('the copy is generated for `card` and `simple` ONLY', () => {
     const selector = blurSelector()
     expect(selector).toContain(".gv-tile[data-card-style='card']")
@@ -325,8 +384,8 @@ describe('`below` does not gain a blur — there is no photograph under that row
 
 /* ── 6 · NOTHING ELSE MOVED ──────────────────────────────────────── */
 
-describe('the chip geometry, the counts and the bans are untouched', () => {
-  it('the strip still sizes itself by its content, and the reservation still holds', () => {
+describe('what the wash must not cost — the strip, the chip box and the bans', () => {
+  it('contract snapshot: the strip still sizes itself by its content, and the reservation holds', () => {
     const meta = cssBlock(TILE_CSS, '.gv-meta')
     const chips = cssBlock(TILE_CSS, '.gv-chips')
     expect(px(declaration(meta, 'padding'))).toBeGreaterThan(0)
@@ -339,74 +398,29 @@ describe('the chip geometry, the counts and the bans are untouched', () => {
     expect(declaration(chips, 'max-height')).toBeNull()
   })
 
-  it('the chip itself is still the sidebar chip — 4px / 2px 6px / 12px / 500', () => {
-    // Verified live in a browser: 352 chips, 0 dropped, 0 clipped, 0 tile overlap
-    // at densities `s`, `m`, `l`. A blur must not re-cut any of these.
-    // The COMPARISON against the sidebar's own sheet is not repeated here on
-    // purpose — `GalleryTileChipSidebarGeometry.test.ts` reads both files and
-    // owns the equality, so a second copy of it would be a second thing to drift.
-    const chip = cssBlock(TILE_CSS, '.gv-chip')
-    expect(declaration(chip, 'border-radius')).toBe('4px')
-    expect(declaration(chip, 'padding')).toBe('2px 6px')
-    expect(declaration(chip, 'font-size')).toBe('12px')
-    expect(declaration(chip, 'font-weight')).toBe('400')
-    expect(declaration(chip, 'margin')).toBe('1px 5px 1px 1px')
-    expect(declaration(chip, 'line-height')).toBe('12px')
-    expect(declaration(chip, 'max-width')).toBe('100%')
-    expect(declaration(chip, 'white-space')).toBe('normal')
-    expect(declaration(chip, 'overflow-wrap')).toBe('anywhere')
-    // Still wraps rather than truncating a tag: `overflow: hidden` and the
-    // ellipsis would both be a drop, and a drop is what the owner refused.
-    expect(declaration(chip, 'overflow')).toBeNull()
-    expect(declaration(chip, 'text-overflow')).toBeNull()
-  })
-
-  it('the scrim is still the thing that carries the contrast', () => {
-    // The blur changed what is UNDER the scrim, never the scrim itself. If a
-    // future pass retunes these stops, every number in
-    // `GalleryTileCaptionLegibility` §1 has to be re-measured.
-    const background = declaration(cssBlock(TILE_CSS, '.gv-meta'), 'background') ?? ''
-    expect(background).toContain('linear-gradient')
-    expect(background).toContain('to top')
-    expect(background).toContain('rgba(0, 0, 0, 0.72) 0%')
-  })
-
-  it('no `backdrop-filter`, no `backdrop-blur`, in either file', () => {
+  it('contract snapshot: no `backdrop-filter`, no `backdrop-blur`, in either file', () => {
     // `filter` blurs this layer's OWN pixels. `backdrop-filter` re-samples
-    // everything painted behind it — the animated blob wall — once per tile,
-    // and it is banned outright on gallery surfaces.
+    // everything painted behind it — the gallery ground — once per tile, and it
+    // is banned outright on gallery surfaces.
     expect(TILE_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
     expect(BACKDROP_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
   })
 
-  it('ZERO new animations and ZERO new reduced-motion gates', () => {
-    const motions = (src: string): number =>
-      [...src.matchAll(/(?:^|[;{\s])transition\s*:([^;]*)/g)].filter((m) => !/^\s*none\b/.test(m[1] ?? ''))
-        .length
-    expect(motions(TILE_CSS)).toBe(4)
-    expect(motions(BACKDROP_CSS)).toBe(1)
-    const gates = (src: string): number =>
-      (src.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length
-    expect(gates(TILE_CSS)).toBe(3)
-    expect(gates(BACKDROP_CSS)).toBe(1)
-    // The copy is a static wash: it has no state to animate from.
+  it('contract snapshot: the copy is a static wash — no state to animate from', () => {
+    // The per-file transition and reduced-motion GATE COUNTS that used to live
+    // here are owned by `GalleryUiFxMotionGates` (it asserts the exact map for
+    // `GalleryTile.vue` and `TileBackdrop.vue`). What remains is the claim this
+    // suite is allowed to make: the new layer added no motion of its own.
     expect(declaration(blurRule(), 'transition')).toBeNull()
     expect(declaration(blurRule(), 'animation')).toBeNull()
   })
 
-  it('no viewport width sniffing, no `prefers-color-scheme`, no `max-width` on the tile', () => {
-    expect(TILE_CSS).not.toMatch(/innerWidth/)
-    expect(TILE_CSS).not.toMatch(/prefers-color-scheme/)
-    expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'max-width')).toBeNull()
-  })
-
-  it('the token layer is untouched — this work invents no token', () => {
-    const before = (css: string) => (css.match(/--gv-[a-z-]+\s*:/g) ?? []).length
-    expect(before(STYLES)).toBe(0)
-    // `--gv-backdrop-image` and `--gv-bg-pos` are RUNTIME-written, already on
-    // `GalleryPortTokensAndBackground`'s allowlist; the copy reads them and
-    // declares neither.
-    expect(TILE_CSS).not.toMatch(/^\s*--gv-backdrop-image\s*:/m)
-    expect(TILE_CSS).not.toMatch(/^\s*--gv-bg-pos\s*:/m)
+  it('contract snapshot: the token layer is untouched — this work invents no token', () => {
+    // `--gv-backdrop-image` and `--gv-bg-pos` are RUNTIME-written. A declaration
+    // in the global layer would override every tile's inline value with an empty
+    // one and the wash would paint no image at all, so the absence is the
+    // contract.
+    expect([...STYLES.matchAll(/--gv-[a-z-]+\s*:/g)]).toHaveLength(0)
+    expect(declaration(blurRule(), '--gv-backdrop-image')).toBeNull()
   })
 })

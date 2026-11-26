@@ -297,6 +297,54 @@ const folderValueLabel = computed<string>(() => {
   return picked.map((key) => folderLabels.value[key as FolderFilter] ?? key).join(', ')
 })
 
+// ── THE GAP `All` HIDES (2026-11-26) ─────────────────────────────────────────
+// `All` is «everything that is NOT comics» (owner, 2026-11-04), so the resting
+// wall is 1329 of the library's 3017 rows and the pager's «45 pages» describes
+// only that slice. The store publishes the difference as `coverage.hidden`
+// (`useGallery.ts:508`), and until now nothing in the chrome said it: a reader
+// could finish the last page and never learn that 1688 files sit behind one
+// chip. This marker is that sentence, in its shortest honest form.
+//
+// WHY `+N` AND NOT `All · 1329 из 3017`. The two-number sentence costs ~90px of
+// a 1088px strip at 1440x900 — a third of a trigger — and it repeats a total no
+// other control on the row prints. `+1688` costs 53px and states exactly the
+// number the `Comics` pill already carries in its own badge (`folderLabel`), so
+// opening the folder set confirms the marker instead of introducing a second
+// figure. The accessible name is the catalogue's word plus that number
+// (`Комиксы +1688`), so nothing here is a numeral without a subject.
+//
+// THE GUARD IS WHAT MAKES IT HONEST. `coverage.hidden` is deliberately general
+// (it is whatever the ACTIVE filters exclude, not «comics»), and the sidebar's
+// tag chips are CLIENT-side, so a tag filter would inflate it with non-comics
+// rows that pressing `Comics` would not reveal. The marker therefore renders
+// only while the hidden set is EXACTLY the population the endpoint advertises —
+// `hidden === folderCounts.comics` — and no filter that could widen it is on.
+// The number is still the store's; this equality is a validity check, never a
+// second count.
+const hiddenByAll = computed<number>(() => {
+  const { hidden } = store.coverage
+  const comics = store.folderCounts['comics'] ?? 0
+  if (hidden <= 0 || comics <= 0 || hidden !== comics) return 0
+  if (store.folder !== 'all' || store.site !== 'all' || store.kind !== 'all' || store.taggedOnly) return 0
+  return hidden
+})
+
+/** The marker's accessible name — the visible `+N` is a substring, so 2.5.3 holds. */
+const hiddenByAllLabel = computed<string>(() => `${t('mv.gallery.folderComics')} +${hiddenByAll.value}`)
+
+/**
+ * The SAME press the `Comics` pill performs (`store.toggleFolder('comics')` from
+ * `all`), spelled as `setFolder` because that is the one call whose result does
+ * not depend on the current CSV: the marker is a shortcut to the comics SET, not
+ * a toggle. The trigger takes focus back because the marker is about to leave
+ * the row (`hiddenByAll` drops to 0) and focus would otherwise fall to `<body>`.
+ */
+function showComics(): void {
+  if (hiddenByAll.value === 0) return
+  store.setFolder('comics')
+  void nextTick(() => triggerNode('folder')?.focus({ preventScroll: true }))
+}
+
 // ── THE ORDER (owner, 2026-11-14) ────────────────────────────────────────────
 // «Densité, Per page, Sort, Grid я бы в самый конец убрал… поставил Folder по
 // центру, Kind как сейчас, и вот этот выдвигающий сайт».
@@ -1606,6 +1654,35 @@ onBeforeUnmount(() => {
         >{{ option.label }}</button>
       </template>
       </div>
+
+      <!--
+        ── THE `All` GAP, ON THE FOLDER SEGMENT'S RIGHT ───────────────────────
+        A SIBLING of `.gv-group`, deliberately, and that is not cosmetic: the
+        group's own membership is pinned by suites (`GalleryUiToolbarInline`
+        counts `group('folder').querySelectorAll('button')` at exactly four; the
+        first button of a set carries the axis in its name), so a fifth control
+        inside it would be a different control set. Outside it, with no
+        `data-group` and no `role="group"`, this is chrome that belongs to the
+        folder SEGMENT without pretending to be a folder VALUE.
+
+        Placed between the group and the next divider, so it reads as
+        `FOLDER All · +1688 │ TYPE All …` at the collapsed tier, and as the tail
+        of the four folder pills when a wide tier unfolds them.
+
+        HIDDEN WHILE THE SET IS OPEN: the `Comics (1688)` pill is showing the
+        same figure two buttons away, and a second copy beside it would be the
+        row saying one thing twice. The ~61px it gives back also buys the pills
+        room to unfold.
+      -->
+      <button
+        v-if="!sheet && group.key === 'folder' && hiddenByAll > 0 && expandedKey !== 'folder'"
+        class="gv-gap"
+        type="button"
+        data-gap="comics"
+        :aria-label="hiddenByAllLabel"
+        :title="hiddenByAllLabel"
+        @click="showComics"
+      ><span aria-hidden="true">+{{ hiddenByAll }}</span></button>
     </template>
 
     <!--
@@ -1703,3 +1780,50 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="./SettingsToolbar.css"></style>
+
+<style scoped>
+/* ── THE `All` GAP MARKER (2026-11-26) — see `hiddenByAll` in the SFC ─────────
+   NO MOTION, deliberately. A colour transition here would need its own
+   reduced-motion block, and this file already carries exactly one
+   (`SettingsToolbar.css`, "reduced motion"); a second gate for a 24px badge is
+   the tail wagging the dog. The hover swaps ink in one frame instead.
+
+   24px tall and ~53px wide: WCAG 2.5.8's pointer floor, and measured at
+   1440x900 it spends slack the EN strip already had — `scrollWidth` stays at
+   1088 against a 1088 box, `data-overflow` stays `none`. In RU, where longer
+   labels already overflow the same strip by 288px, it adds 62px of scroll
+   without clipping one extra control (4 clipped before and after). The INK is
+   `--v2c-on-surface` and never `--v2c-primary`: at 11px the accent is 4.19:1 on
+   the dark ground, and this project does not set small text in it. The accent
+   stays on the plate and the outline, where it carries no reading — the same
+   split the selected pill uses. */
+.gv-gap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  color: var(--v2c-on-surface);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.gv-gap:hover {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 48%, transparent);
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 16%, transparent);
+}
+
+.gv-gap:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+</style>

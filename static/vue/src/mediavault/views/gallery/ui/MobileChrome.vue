@@ -96,6 +96,48 @@ const moreGroupCount = computed<number>(() => {
   return store.gridMode === 'fixed' ? always + 1 : always
 })
 
+/**
+ * ── THE GAP `All` HIDES, ON THE PHONE (2026-11-26) ──────────────────────────
+ * The same number and the same guard as the desktop marker
+ * (`SettingsToolbar.vue`, `hiddenByAll` — read the long argument there): `All`
+ * means «not comics», so `coverage.hidden` is the 1688 rows the phone's chrome
+ * would otherwise never mention. The phone has NO folder chip on the bar (the
+ * folder axis lives in the sheet), so the marker rides the CONTROL row
+ * immediately before the filter button — the control that opens that axis.
+ *
+ * WHY NOT THE CHIP ROW, where the `All` chip lives: measured at 390x844, that
+ * row carries 307.6px of chips in a 340px box. A `+1688` chip is 65px, so the
+ * row's wrap contract would put it on a second 44px line and grow the bar
+ * 114 → 164px. The control row has the search field's flexible width to spend
+ * instead: the field goes 236 → 163px, the bar stays 114, and the shortcut sits
+ * next to the button that owns the folder axis. Tapping it performs the
+ * `Comics` pill's own press; it navigates nowhere else.
+ *
+ * The number is the store's. The guard is not repeated in prose: the hidden set
+ * must be EXACTLY the endpoint's comics population, or the shortcut could
+ * promise rows the `Comics` chip would not show.
+ */
+const hiddenByAll = computed<number>(() => {
+  const { hidden } = store.coverage
+  const comics = store.folderCounts['comics'] ?? 0
+  if (hidden <= 0 || comics <= 0 || hidden !== comics) return 0
+  if (store.folder !== 'all' || store.site !== 'all' || store.kind !== 'all' || store.taggedOnly) return 0
+  return hidden
+})
+
+/** The chip's accessible name — the visible `+N` is inside it (WCAG 2.5.3). */
+const hiddenByAllLabel = computed<string>(() => `${t('mv.gallery.folderComics')} +${hiddenByAll.value}`)
+
+/**
+ * The `Comics` pill's press, in one call: `setFolder`, not `toggleFolder`,
+ * because the marker is a shortcut to the SET and must not depend on whatever
+ * CSV the sheet happens to hold.
+ */
+function showComics(): void {
+  if (hiddenByAll.value === 0) return
+  store.setFolder('comics')
+}
+
 const sheetOpen = ref(false)
 const sheetEl = useTemplateRef<HTMLDialogElement>('sheet')
 
@@ -185,6 +227,21 @@ useModalSurface({
           <span class="gvm__field-text">{{ t('mv.gallery.searchPlaceholder') }}</span>
         </button>
 
+        <!-- THE GAP `All` HIDES — see `hiddenByAll` above. It rides the CONTROL
+             row, immediately before the filter button: that button is where the
+             folder axis opens on a phone, so the number stands next to the
+             control that changes it. A chip row gets wrapped by its own contract
+             (six chips do not fit 340px), and a lone chip on a second line is
+             50px of chrome this row does not spend. -->
+        <button
+          v-if="hiddenByAll > 0"
+          class="gvm__chip gvm__chip--gap"
+          type="button"
+          data-testid="mobile-coverage"
+          :aria-label="hiddenByAllLabel"
+          @click="showComics"
+        ><span aria-hidden="true">+{{ hiddenByAll }}</span></button>
+
         <button
           class="gvm__icon gvm__icon--accent"
           type="button"
@@ -256,3 +313,23 @@ useModalSurface({
 </template>
 
 <style scoped src="./MobileChrome.css"></style>
+
+<style scoped>
+/* ── THE `All` GAP CHIP (2026-11-26) — see `hiddenByAll` in the SFC ──────────
+   The badge treatment is the desktop marker's (`SettingsToolbar.vue`): an 8%
+   accent plate with a 30% outline and `--v2c-on-surface` ink, never the accent
+   as text. Solid, where the chip row's `+7` below is dashed — one opens the
+   sheet, the other leaves the current population, and the two must not read as
+   one kind of control.
+   NOTHING ABOUT SIZE IS OVERRIDDEN: `.gvm__chip`'s 44px floor and its reduced-
+   motion gate (`.gvm[data-motion='reduce']`) are inherited as they are. */
+.gvm__chip--gap {
+  padding: 0 10px;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  color: var(--v2c-on-surface);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+</style>

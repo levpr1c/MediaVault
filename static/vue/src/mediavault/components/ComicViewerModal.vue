@@ -111,11 +111,15 @@ function openAsPage(): void {
   emit('close')
 }
 
-/* ─── Esc: гвард против зум-оверлея ComicViewer ─── */
+/* ─── Esc: гвард против зум-оверлея и справки ComicViewer'а ─── */
 function onKeydown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return
   if (props.comic === null) return
-  if (document.querySelector('.cv-zoom-overlay')) return // зум закрывает Esc первым
+  // The reader's own surfaces are stacked above this modal and close first: the
+  // zoom overlay (its Esc) and the keyboard-shortcuts sheet. This handler is
+  // registered BEFORE the reader's, so it must not answer an Escape that one of
+  // them is about to consume — otherwise Esc closes the sheet AND the modal.
+  if (document.querySelector('.cv-zoom-overlay') || document.querySelector('.cv-help')) return
   emit('close')
 }
 

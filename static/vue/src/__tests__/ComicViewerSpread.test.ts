@@ -197,7 +197,7 @@ describe('ComicViewer.vue — режим spread', () => {
     wrapper.unmount()
   })
 
-  it('spread: зум открывает конкретную страницу разворота (вторая картинка)', async () => {
+  it('spread: зум берёт РАЗВОРОТ ЦЕЛИКОМ — обе страницы в одном объекте', async () => {
     const wrapper = mountViewer()
     await nextTick()
 
@@ -206,12 +206,28 @@ describe('ComicViewer.vue — режим spread', () => {
     await wrapper.find('.cv-nav-next').trigger('click')
     await nextTick()
 
+    // Клик по ЛЮБОЙ половине разворота открывает разворот, а не половину: панорама
+    // и масштаб живут на одной рамке (`.cv-zoom-img`), поэтому линза двигает оба
+    // листа вместе. Прежнее поведение — «зум одной страницы разворота» — это ровно
+    // то, что чинилось: увеличенная страница теряла свою пару.
     const second = wrapper.findAll('.cv-spread-img')[1]!
     await second.trigger('click')
     await nextTick()
 
     expect(wrapper.find('.cv-zoom-overlay').exists()).toBe(true)
-    expect(wrapper.find('.cv-zoom-img').attributes('src')).toBe('/api/media?path=%2Ftest%2F03.png')
+    const unit = wrapper.find('.cv-zoom-spread')
+    expect(unit.exists()).toBe(true)
+    // тот самый класс, на котором уже висят drag/scale и который меряет колесо
+    expect(unit.classes()).toContain('cv-zoom-img')
+    expect(unit.attributes('style')).toContain('scale(1)')
+
+    const zoomed = unit.findAll('.cv-zoom-page')
+    expect(zoomed.map((p) => p.attributes('src'))).toEqual([
+      '/api/media?path=%2Ftest%2F02.png',
+      '/api/media?path=%2Ftest%2F03.png',
+    ])
+    // и одиночной картинки в оверлее рядом с парой нет
+    expect(wrapper.find('img.cv-zoom-img').exists()).toBe(false)
 
     await wrapper.find('.cv-zoom-close').trigger('click')
     await nextTick()

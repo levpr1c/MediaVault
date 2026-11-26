@@ -2,7 +2,11 @@
 name = "mediavault"
 version = "1.4.7.2"
 description = "Local web tool for collecting, tagging and viewing media files"
-requires-python = ">=3.11"
+# 3.11.5 — НЕ диапазон ради вкуса: soupsieve 4.x (единственная ветка, где закрыты
+# все 4 CVE-2026-12619x) объявляет requires-python >=3.11.5. На 3.11.0–3.11.4 uv
+# резолвил вилку из двух версий — 2.10 там, 4.1.3 здесь — и на «старом» крае
+# оставались жить 3 незакрытых advisories. Подняли планку, а не оставили вилку.
+requires-python = ">=3.11.5"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [

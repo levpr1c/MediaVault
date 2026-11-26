@@ -419,11 +419,30 @@ function squash(value: string): string {
   return value.replace(/\s+/g, '')
 }
 
+/**
+ * DECLARED paint of an element — the object `:style` bound to it, read off the
+ * vnode. This is the same move the CSS-artefact suites make when they read a
+ * declaration from the stylesheet instead of from paint: the assertion is about
+ * what the component DECLARED, never about what a renderer did with it.
+ *
+ * WHY IT MOVED OFF THE CSSOM (happy-dom 21.0.4). `-webkit-text-stroke` is a
+ * vendor shorthand. happy-dom 20 kept it under `style.WebkitTextStroke` (and
+ * never serialized it into `cssText` — see LightboxPanel.test.ts); happy-dom 21
+ * drops vendor-prefixed properties AND their longhands at parse time, so
+ * `cssText`, `getPropertyValue('-webkit-text-stroke')`,
+ * `getPropertyValue('-webkit-text-stroke-width'/'-color')` and even the `style`
+ * ATTRIBUTE all come back empty. The declaration itself is unchanged — the
+ * object `chipPaint()` returns still carries `WebkitTextStroke` — so the vnode
+ * props are the only place left that holds what the component declared.
+ */
+function declaredStyle(el: Element): Record<string, string> {
+  const vnode = (el as unknown as { __vnode?: { props?: { style?: unknown } } }).__vnode
+  const style = vnode?.props?.style
+  return style && typeof style === 'object' ? (style as Record<string, string>) : {}
+}
+
 function strokeOf(el: Element): string {
-  // happy-dom хранит vendor-prefixed WebkitTextStroke под ключом WebkitTextStroke,
-  // но не сериализует его в cssText (см. LightboxPanel.test.ts)
-  const s = (el as HTMLElement).style as unknown as Record<string, string>
-  return s['WebkitTextStroke'] ?? ''
+  return declaredStyle(el)['WebkitTextStroke'] ?? ''
 }
 
 describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {

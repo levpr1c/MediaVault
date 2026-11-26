@@ -60,18 +60,28 @@
  * tile that the pill could not put there.
  *
  * ── WHAT THIS SUITE PROVES AND WHAT IT CANNOT ────────────────────────────────
- * It proves the DECLARATIONS and — the point of reading the sidebar's sheet
- * instead of a literal — that the two chips cannot drift apart again. It proves
- * nothing about paint: happy-dom has no layout engine, so "more tags fit" is a
- * claim that needs one Chromium session at a named viewport.
+ * It is a CONTRACT SNAPSHOT suite (`README-gates.md` tier 2): chrome geometry has
+ * no mountable behaviour, and `getComputedStyle` is `''` under this vitest config,
+ * so every declaration row says `contract snapshot:` in its title. What it proves
+ * is the DECLARATIONS and — the point of reading the sidebar's sheet instead of a
+ * literal — that the two chips cannot drift apart again. The one thing that CAN
+ * be mounted is the paint split (`below` paints inline, the other two modes leave
+ * it to this sheet), and that row is behavioural. It proves nothing about layout:
+ * happy-dom has no engine, so "more tags fit" needs one Chromium session at a
+ * named viewport.
  */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
+import GalleryTile from '../mediavault/views/gallery/ui/GalleryTile.vue'
+import { tagChipWash } from '../shared/tagChipStyle'
+import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
+import type { GalleryFile } from '../mediavault/views/gallery/core/types'
 import {
   GALLERY_BELOW_CAPTION_HEIGHT,
   GALLERY_CAPTION_GUTTER,
@@ -116,7 +126,7 @@ function marginSides(value: string | null): { top: number; right: number; bottom
  * 1 · THE REFERENCE IS REAL — a guard against proving nothing
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · the sidebar reference is the one this suite reads', () => {
+describe('contract snapshot: the sidebar reference is the one this suite reads', () => {
   it('corners.css still reproduces base.css:241 verbatim', () => {
     // If this ever goes red, every `toBe(reference)` below is comparing against
     // nothing — so it is asserted first, and `MediaVaultCorners.test.ts:216-225`
@@ -142,7 +152,7 @@ describe('tile chip · the sidebar reference is the one this suite reads', () =>
  * 2 · THE CHIP IS THE SIDEBAR'S CHIP — value by value
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · geometry is the sidebar chip’s, not a pill’s', () => {
+describe('contract snapshot: geometry is the sidebar chip’s, not a pill’s', () => {
   it('type: 12px / 500, read from corners.css:65-66', () => {
     expect(declaration(CHIP, 'font-size')).toBe(declaration(REFERENCE_CHIP, 'font-size'))
     expect(declaration(CHIP, 'font-weight')).toBe(declaration(REFERENCE_CHIP, 'font-weight'))
@@ -201,7 +211,7 @@ describe('tile chip · geometry is the sidebar chip’s, not a pill’s', () => 
  * 3 · THE PITCH — the one value that has to be DERIVED
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · the inter-chip pitch is the sidebar’s rendered 6px', () => {
+describe('contract snapshot: the inter-chip pitch is the sidebar’s rendered 6px', () => {
   it('chip-right + chip-left equals the sidebar’s gap + its two 1px margins', () => {
     const gap = Number.parseFloat(declaration(SIDEBAR_CHIPS_ROW, 'gap') ?? '')
     const refMargin = marginSides(declaration(REFERENCE_CHIP, 'margin'))
@@ -228,7 +238,7 @@ describe('tile chip · the inter-chip pitch is the sidebar’s rendered 6px', ()
  * 4 · THE ROW ARITHMETIC — the reservation follows the chip
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · the reserved row is the painted row', () => {
+describe('contract snapshot: the reserved row is the painted row', () => {
   it('the chip box is line-height + padding + margin, and it IS the row height', () => {
     const pad = paddingSides(declaration(CHIP, 'padding'))
     const margin = marginSides(declaration(CHIP, 'margin'))
@@ -271,10 +281,62 @@ describe('tile chip · the reserved row is the painted row', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════
- * 5 · NOTHING ELSE MOVED — every surviving pin of the pill suite
+ * 5 · THE PAINT — the one half that CAN be mounted
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · the sidebar port cost nothing else', () => {
+const PLACEMENT: Placement = { index: 0, x: 0, y: 0, width: 277, height: 199, column: 0 }
+const ITEM: GalleryFile = {
+  path: 'gallery/paint.jpg',
+  name: 'paint.jpg',
+  tags: 'shexyo',
+  type: 'image',
+  width: 1000,
+  height: 1500,
+  mtime: 1_700_000_000,
+  source_site: null,
+  fetched: true,
+}
+const HEX = '#ff5555'
+
+function mountChip(cardStyle: 'card' | 'simple' | 'below') {
+  return mount(GalleryTile, {
+    props: {
+      item: ITEM,
+      placement: PLACEMENT,
+      fit: 'cover',
+      priority: false,
+      categories: { shexyo: HEX },
+      cardStyle,
+    },
+  })
+}
+
+describe('tile chip · `below` paints the shared wash INLINE; the other modes leave it to the sheet', () => {
+  it('below hands the chip the same helper the sidebar uses, at rest and selected', () => {
+    // The two `if (props.cardStyle !== 'below') return {}` / `tagChipWash(...)`
+    // source greps this replaces could not tell a shipped split from a string
+    // that merely existed in the file. This mounts the tile and reads the style
+    // the chip actually carried.
+    const rest = tagChipWash(HEX, false, 0.12, 'dark')
+    const inline = mountChip('below').get('.gv-chip').attributes('style') ?? ''
+    // The browser serialises `rgba(217, 123, 123, 0.066)` with spaces; the helper
+    // returns the compact form. Compare on one normalisation, never on the bytes.
+    const flat = (value: string): string => value.replace(/,\s+/g, ',')
+    expect(flat(inline)).toContain(rest.color)
+    expect(flat(inline)).toContain(rest.background)
+  })
+
+  it('card and simple publish ONLY the family token — no inline paint at all', () => {
+    for (const mode of ['card', 'simple'] as const) {
+      const inline = mountChip(mode).get('.gv-chip').attributes('style') ?? ''
+      expect(inline, `${mode} paints the chip inline`).toContain('--gv-meta-colour')
+      expect(inline, `${mode} carries an inline ink`).not.toMatch(/(^|;)\s*color\s*:/)
+      expect(inline, `${mode} carries an inline wash`).not.toMatch(/(^|;)\s*background\s*:/)
+    }
+  })
+})
+
+describe('contract snapshot: the sidebar port cost nothing else', () => {
   it('the per-family tint and its contrast transform are byte-identical', () => {
     // The colour is what carries the tag family (`--cat-artist` … via
     // `--gv-meta-colour`) and what carries the 4.1186:1 floor. The pill adopted
@@ -288,26 +350,6 @@ describe('tile chip · the sidebar port cost nothing else', () => {
       'color-mix(in srgb, currentColor 12%, rgba(6, 8, 12, 0.88))',
     )
     expect(declaration(CHIP, '-webkit-text-stroke')).toBe('0')
-  })
-
-  it('`below` takes the SIDEBAR\'s paint inline; the other modes keep this sheet\'s', () => {
-    // 2026-11-14. The owner asked for the grid chip to be «точь-в-точь» the
-    // sidebar chip. In `below` it now is — `chipPaint()` returns the same
-    // `tagChipWash(hex, selected, 0.12, uiTheme)` the panel uses, so the CSS light
-    // half that used to mirror the formula was deleted rather than left dead.
-    //
-    // `card` and `simple` are NOT that ground: the chip composites over a 72%
-    // scrim on a PHOTOGRAPH. Measured with the helper's ink there: 2.59:1 at one
-    // chip row, 1.01:1 at four, against 7.3+ today. So those two keep the
-    // 50%-toward-white formula in this sheet, and the split is the guard: a
-    // blanket inline paint would be the regression this row exists to prevent.
-    expect(TILE_CSS).not.toMatch(/\[data-theme=['"]light['"]\]\s+\.gv-tile\[data-card-style=['"]below['"]\]\s+\.gv-chip/)
-    expect(declaration(CHIP, 'color')).toBe(
-      'color-mix(in srgb, var(--gv-meta-colour, white) 50%, white)',
-    )
-    const source = readUi('GalleryTile.vue')
-    expect(source).toMatch(/if \(props\.cardStyle !== 'below'\) return \{\}/)
-    expect(source).toMatch(/tagChipWash\(hex, isTagSelected\(slot\.tag\), 0\.12, uiTheme\.value\)/)
   })
 
   it('the non-truncation contract is intact, stated rather than omitted', () => {
@@ -330,16 +372,6 @@ describe('tile chip · the sidebar port cost nothing else', () => {
     // with a hover state; this chip has neither, so it ports neither.
     expect(TILE_CSS).not.toMatch(/animation[^;]*gv-chip/)
     expect(declaration(CHIP, 'transition')).toBeNull()
-    expect((TILE_CSS.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length).toBe(3)
-  })
-
-  it('the banned literals stay banned', () => {
-    // `9999px` is a standing owner ban over every gallery sheet and the pill had
-    // already been forced to spell its stadium `20px`; the sidebar's chip is `4px`,
-    // so neither the ban nor the workaround is needed any more. Stated so a later
-    // "make it a pill again" pass cannot walk the literal back in.
-    expect(TILE_CSS).not.toContain('9999px')
-    expect(TILE_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
   })
 })
 
@@ -347,7 +379,7 @@ describe('tile chip · the sidebar port cost nothing else', () => {
  * 6 · DENSITY `s` — 9px type, unchanged box
  * ═══════════════════════════════════════════════════════════════════ */
 
-describe('tile chip · density `s` still shrinks the TYPE, never the box', () => {
+describe('contract snapshot: density `s` still shrinks the TYPE, never the box', () => {
   it('the 9px step survives and is smaller than the 12px base', () => {
     const narrow = cssBlock(TILE_CSS, ".gv-tile[data-density='s'] .gv-chip")
     expect(declaration(narrow, 'font-size')).toBe('9px')

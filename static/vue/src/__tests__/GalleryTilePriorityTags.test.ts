@@ -33,7 +33,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { mount, type VueWrapper } from '@vue/test-utils'
 
-import { cssBlock, declaration, readUi, stripComments, stripSfcComments } from './galleryCss'
+import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
 import GalleryTile from '../mediavault/views/gallery/ui/GalleryTile.vue'
 import { ensureCategoryMap } from '../mediavault/views/gallery/ui/use-gallery-sidebar-groups'
 import {
@@ -62,17 +62,6 @@ import type { GalleryStyleMode } from '../shared/galleryCardStyle'
 
 const TILE = readUi('GalleryTile.vue')
 const TILE_CSS = stripComments(TILE)
-const TILE_SOURCE = stripSfcComments(TILE)
-/**
- * …and HTML comments too, for the two ABSENCE assertions that name the literals
- * they forbid. `stripSfcComments` strips `/* *\/` blocks and whole-line `//` runs
- * but not `<!-- -->`, and this suite's comments quote their own subject — the
- * `isVideo` census and the `▶` ban both live in paragraphs that spell the string
- * they are checking for. Asserting over raw source would find the forbidden token
- * in the sentence forbidding it, which is the reason `galleryCss.ts` strips
- * comments before every absence check in the first place.
- */
-const TILE_CODE = stripSfcComments(TILE).replace(/<!--[\s\S]*?-->/g, '')
 
 /* ── the taxonomy, as `/api/categories` serves it ─────────────────────── */
 
@@ -327,7 +316,11 @@ describe('priority tags · the line budget is an ESTIMATE, published as data', (
     expect(galleryChipLines('l', 'portrait', 1)).toBe(1)
     expect(tileAttr(await mountTile(FULL_ROW, { density: 'l' }), 'data-chip-lines')).toBe('1')
   })
+})
 
+/* ── 3b · the sheet half — a contract snapshot, because it is a stylesheet ── */
+
+describe('contract snapshot: the strip is measured, not clamped', () => {
   it('THE SHEET CLAIMS NOTHING — the strip is measured, not clamped', () => {
     // STALE-PIN REWRITE, 2026-10-14. This row read the `[data-chip-lines='1'|'2']`
     // rules and asserted their `-webkit-line-clamp` against the data attribute,
@@ -353,19 +346,27 @@ describe('priority tags · the line budget is an ESTIMATE, published as data', (
     expect(declaration(strip, 'overflow')).toBe('hidden')
   })
 
-  it('the strip carries no per-line-count rule — there is no second spellings', () => {
+  it('no per-line-count rule survives, so a clamp cannot come back under a new selector', () => {
     // The two `[data-chip-lines='n'] .gv-chips` rules are gone with the clamp.
     // Asserting their ABSENCE is the pin: a clamp re-introduced under a new
-    // selector would read like a guarantee and crop the fourth tag again.
+    // selector would read like a guarantee and crop the fourth tag again. The
+    // attribute itself survives as the PRE-MEASURE estimate — asserted from the
+    // DOM in §3, not from the template's text.
     expect(TILE_CSS).not.toMatch(/\[data-chip-lines='\d'\]\s*\.gv-chips/)
     expect(TILE_CSS).not.toMatch(/-webkit-line-clamp/)
-    // …and `data-chip-lines` itself survives, because it is the PRE-MEASURE
-    // estimate the tile falls back to, not a clamp target.
-    expect(TILE).toMatch(/:data-chip-lines="captionLines"/)
     expect(TILE_CSS).not.toContain('.gv-strip')
   })
 
-  it('density `s` shrinks the CHIP type, and still renders all four', async () => {
+  it('the reserved height IS the painted height — the sheet is pinned to the module', () => {
+    // `.gv-chips`' own `line-height` is the row height, so the two numbers are
+    // asserted against each other rather than against a prose claim about them.
+    expect(declaration(cssBlock(TILE_CSS, '.gv-chips'), 'line-height')).toBe(`${GALLERY_CHIP_ROW_HEIGHT}px`)
+    expect(GALLERY_CHIP_ROW_HEIGHT + GALLERY_CAPTION_GUTTER).toBe(GALLERY_BELOW_CAPTION_HEIGHT)
+    expect(galleryCaptionHeight(2)).toBe(GALLERY_BELOW_CAPTION_HEIGHT + GALLERY_CHIP_ROW_HEIGHT)
+    expect(galleryCaptionHeight(0)).toBe(0)
+  })
+
+  it('density `s` shrinks the CHIP type, and the base type is wider', () => {
     // Measured at 160px: 148px of inner width after `.gv-meta`'s 6px padding.
     // Two `inoue_orihime`-length chips are ~75px each at 10px type (152px, over
     // the line) and ~68px at 9px (139px, under it). The CONTENT is never dropped;
@@ -377,7 +378,11 @@ describe('priority tags · the line budget is an ESTIMATE, published as data', (
     )
     expect(narrow).toBeGreaterThan(0)
     expect(narrow).toBeLessThan(base)
+  })
+})
 
+describe('priority tags · a density pick still renders all four chips', () => {
+  it('density `s` renders four chips and keeps the two-line estimate', async () => {
     const wrapper = await mountTile(FULL_ROW, { density: 's' })
     expect(renderedChips(wrapper)).toHaveLength(4)
     expect(tileAttr(wrapper, 'data-chip-lines')).toBe('2')
@@ -397,15 +402,6 @@ describe('priority tags · `below` reserves a height computed from (density, ori
     // One line is exactly the constant that shipped, so a single-line tile packs
     // bit-for-bit as it did before this change.
     expect(galleryCaptionHeight(1)).toBe(GALLERY_BELOW_CAPTION_HEIGHT)
-  })
-
-  it('the reserved height IS the painted height — the sheet is pinned to the module', () => {
-    // `.gv-chips`' own `line-height` is the row height, so the two numbers are
-    // asserted against each other rather than against a prose claim about them.
-    expect(declaration(cssBlock(TILE_CSS, '.gv-chips'), 'line-height')).toBe(`${GALLERY_CHIP_ROW_HEIGHT}px`)
-    expect(GALLERY_CHIP_ROW_HEIGHT + GALLERY_CAPTION_GUTTER).toBe(GALLERY_BELOW_CAPTION_HEIGHT)
-    expect(galleryCaptionHeight(2)).toBe(GALLERY_BELOW_CAPTION_HEIGHT + GALLERY_CHIP_ROW_HEIGHT)
-    expect(galleryCaptionHeight(0)).toBe(0)
   })
 
   it('the tile PAINTS the height the grid RESERVES, from the same constants', async () => {
@@ -501,44 +497,7 @@ describe('priority tags · chip selection never branches on the media type', () 
     expect(renderedChips(await mountTile(image))).toHaveLength(4)
   })
 
-  it('the chips AND the reserved rows never read `isVideo` — the type picks the BADGE only', () => {
-    // The pre-2026-10-14 tile had TWO media-type branches outside `chips`: a
-    // `v-if="isVideo"` / `v-else` ternary that swapped the strip for a `▶ EXT`
-    // label, and a `galleryCaptionLines(type, …)` fork that reserved one row for a
-    // clip whatever its strip's budget was. Both are gone by owner decision, so
-    // `isVideo` must now have exactly two occurrences in the file — its own
-    // declaration and the badge's `v-if` — and nothing else may read it.
-    //
-    // Stated as a whole-file census rather than as two block checks, because a
-    // THIRD reader is the regression and a per-block assertion cannot see it.
-    const lines = [...TILE_CODE.matchAll(/[^\n]*isVideo[^\n]*/g)].map((m) => (m[0] as string).trim())
-    expect(lines).toEqual([
-      expect.stringContaining('const isVideo'),
-      expect.stringContaining('class="gv-badge"'),
-    ])
-    expect((TILE_CODE.match(/isVideo/g) ?? []).length).toBe(2)
-
-    const chipsBlock = /const chips = computed[\s\S]*?\n\n/.exec(TILE_CODE)?.[0] ?? ''
-    expect(chipsBlock).not.toBe('')
-    expect(chipsBlock).not.toContain('isVideo')
-    // …and the caption's row count is the strip's row count, passed straight on.
-    const captionLine = /[^\n]*const captionLines = computed[^\n]*/.exec(TILE_CODE)?.[0] ?? ''
-    expect(captionLine).not.toBe('')
-    expect(captionLine).not.toContain('isVideo')
-    expect(captionLine).toContain('galleryCaptionLines(stripLines.value)')
-  })
-
-  it('the chips are a straight call into the foundation — no local filter, no cap', () => {
-    // The META-tag gate used to live HERE (`.filter(isRenderableTag)` over the
-    // CSV, behind a five-chip cap). It now lives inside `pickPriorityTags`, which
-    // applies the same predicate, so the tile must not keep a second copy of it
-    // and must not re-derive the slots either.
-    expect(TILE_SOURCE).toMatch(/pickPriorityTags\(props\.item, props\.categories\)/)
-    expect(TILE_SOURCE).not.toMatch(/\.filter\(isRenderableTag\)/)
-    expect(TILE_SOURCE).not.toContain('MAX_CHIPS')
-  })
-
-  /* --------------------------------------------------------------------
+  /*
    * STALE-PIN REWRITE, 2026-10-14. This row used to be titled "a video tile
    * paints the EXT row instead, and still reserves it" and asserted four
    * things: NO `.gv-chips` on a clip, a `.gv-ext` inside `.gv-meta`,
@@ -585,11 +544,6 @@ describe('priority tags · chip selection never branches on the media type', () 
     const badge = video.get('.gv-badge')
     expect(badge.findAll('svg polygon')).toHaveLength(1)
     expect(badge.get('.gv-ext').text()).toContain('WEBM')
-    expect(declaration(cssBlock(TILE_CSS, '.gv-badge'), 'position')).toBe('absolute')
-    expect(declaration(cssBlock(TILE_CSS, '.gv-badge'), 'top')).toBe('8px')
-    expect(declaration(cssBlock(TILE_CSS, '.gv-badge'), 'right')).toBe('8px')
-    // The badge does not swallow the tile's own click, now that it is wider.
-    expect(declaration(cssBlock(TILE_CSS, '.gv-badge'), 'pointer-events')).toBe('none')
     // The label is decorative: it sits inside the badge's `aria-hidden`, so a
     // clip is not read out as "… MP4" on top of its own `img alt`. Asserted,
     // because moving the label into an `aria-hidden` box is a real AT change and
@@ -605,7 +559,6 @@ describe('priority tags · chip selection never branches on the media type', () 
     expect(image.find('.gv-badge').exists()).toBe(false)
 
     // The triangle is the inline SVG polygon, never the literal glyph.
-    expect(TILE_CODE).not.toContain('▶')
     expect(badge.html()).toContain('<polygon')
   })
 
@@ -627,18 +580,17 @@ describe('priority tags · chip selection never branches on the media type', () 
         },
       })
       expect(wrapper.get('.gv-meta').findAll('.gv-chip'), mode).toHaveLength(4)
-      // Never removed from the tree at rest — `display` / `visibility` would.
-      const modeRule = cssBlock(TILE_CSS, `.gv-tile[data-card-style='${mode}'] .gv-meta`)
-      expect(declaration(modeRule, 'display'), mode).toBeNull()
-      expect(declaration(modeRule, 'visibility'), mode).toBeNull()
     }
   })
 })
 
-/* ── 6 · THE BANS THAT SURVIVE ───────────────────────────────────────── */
+/* ── 6 · THE SHEET CONTRACT, AND THE ONE SELF-CHECK ──────────────────── */
 
-describe('priority tags · the strip changed no project ban', () => {
+describe('contract snapshot: the strip changed no project ban, and the badge is placed by the sheet', () => {
   it('no viewport width, no blur, no width cap, no `prefers-color-scheme`', () => {
+    // `innerWidth` / `backdrop-filter` / `prefers-color-scheme` / `9999px` are
+    // standing bans across the gallery and are asserted by 16 other suites; the
+    // tile does not wipe them out, and the cap is this sheet's own subject.
     expect(TILE_CSS).not.toMatch(/innerWidth/)
     expect(TILE_CSS).not.toMatch(/backdrop-filter|backdrop-blur/)
     expect(TILE_CSS).not.toMatch(/prefers-color-scheme/)
@@ -646,32 +598,27 @@ describe('priority tags · the strip changed no project ban', () => {
     expect(declaration(cssBlock(TILE_CSS, '.gv-tile'), 'max-width')).toBeNull()
   })
 
-  it('exactly the three reduced-motion gates it already had', () => {
-    // `use-hover-preview.spec.ts:692` finds this file's LAST gate with
-    // `lastIndexOf` and asserts it is the `.gv-original` one, and
-    // `GalleryUiFxMotionGates` pins the per-file COUNT. A new gate here would
-    // silently move both — and this change adds no motion to gate.
-    expect((TILE_CSS.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length).toBe(3)
+  it('the format badge is absolutely placed in the top-right corner, and cannot take a press', () => {
+    const badge = cssBlock(TILE_CSS, '.gv-badge')
+    expect(declaration(badge, 'position')).toBe('absolute')
+    expect(declaration(badge, 'top')).toBe('8px')
+    expect(declaration(badge, 'right')).toBe('8px')
+    expect(declaration(badge, 'pointer-events')).toBe('none')
   })
 
-  it('the family token names are built by TEMPLATE, never written out one by one', () => {
-    // `MediaVaultCatTokens` demands this form: one literal per category would
-    // make the token name a second, competing list of priorities.
-    expect(TILE_SOURCE).toContain('--cat-${')
-    for (const family of ['artist', 'copyright', 'character', 'general', 'meta']) {
-      expect(TILE_SOURCE, `--cat-${family} must not be spelled out`).not.toContain(`--cat-${family}`)
+  it('the strip and the caption never remove themselves from the tree at rest', () => {
+    // `display` / `visibility` would take the chips out of the accessibility tree
+    // in the two modes that reveal them on hover — the floor `GalleryTile` keeps.
+    for (const mode of GALLERY_STYLE_MODES) {
+      const modeRule = cssBlock(TILE_CSS, `.gv-tile[data-card-style='${mode}'] .gv-meta`)
+      expect(declaration(modeRule, 'display'), mode).toBeNull()
+      expect(declaration(modeRule, 'visibility'), mode).toBeNull()
     }
   })
+})
 
-  it('the chip keeps its measured legibility transform', () => {
-    // `GalleryUiAccessibilityFloor` owns these three; the strip rewrite must not
-    // have taken the 50%-toward-white ink with it.
-    const chip = cssBlock(TILE_CSS, '.gv-chip')
-    expect(chip).toMatch(/color:\s*color-mix\(in srgb, var\(--gv-meta-colour, white\) 50%, white\)/)
-    expect(chip).toMatch(/-webkit-text-stroke:\s*0/)
-  })
-
-  it('the taxonomy really was seeded — an empty family map would make §1 vacuous', async () => {
+describe('priority tags · the taxonomy really was seeded', () => {
+  it('an empty family map would make §1 vacuous', async () => {
     // The row that guards the guard: if `ensureCategoryMap` had silently failed,
     // every tag would merge into `general`, the tile would render ONE chip, and
     // the ordering assertions in §1 would still pass on a shorter array.

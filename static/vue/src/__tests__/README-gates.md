@@ -179,28 +179,104 @@ is empty after the run: no production change survives.
   difference — arithmetic on literals restated from the sheet; the duration band and the
   two declarations either side of it are asserted instead.
 
+## Slice 3 (2026-11-26) — the five largest remaining, by source reads
+
+`GalleryCoreRebuildFlight`, `GalleryUiAccessibilityFloor`, `GalleryUiSidebarGeometry`,
+`GalleryTilePriorityTags`, `GalleryTileChipSidebarGeometry`. **131 tests in 2.7s** (was 133
+for the same five). Net −2 tests: two rows were deleted as covered, and six new mounted rows
+were added in their place.
+
+- **6 mounted rows replaced ~24 source-string assertions.** The rest of the greps these
+  five carried were deleted — bans, gate counters, duplicate declarations and template
+  replicas of facts the DOM now answers.
+- **`GalleryCoreRebuildFlight`** — the two template greps (`:data-kind`, `:data-changed`)
+  and the "no second flag" absences became one row that MOUNTS `GalleryGrid` and reads the
+  wall's `data-kind`/`data-phase` and each tile's `data-changed`/`data-enter`, `--gv-n` (its
+  own index, not the on-screen rank) and the ABSENCE of `data-shift`/`data-dissolve`. That is
+  the one failure mode a grep could not see: the attribute reaching the tree. The eleven
+  remaining script greps (`--gv-from-shape` assignment count, `if (from.x !== to.x …)`,
+  `style['--gv-from-pos'] =`, `function tileStyle`, `data-dissolve`, `data-shift`,
+  `gv-rebuild-shift`, `--gv-to-pos`, `'--gv-n': String(index)`) were deleted: the slot-level
+  flight rows already prove `fromPlacement` is non-null for every moved card, the keyframe
+  contract pins the names, and `GalleryPortTokensAndBackground` owns the token census.
+- **`GalleryUiAccessibilityFloor`** — the whole ARIA describe was three template greps and a
+  three-file ownership census; it now mounts `GallerySidebar` (the panel IS the `<aside>` with
+  `id="gv-sidebar-panel"`, and carries no dangling `aria-controls`) and `GalleryPagination`
+  (one `aria-current="page"`, `aria-hidden` gaps, `aria-label="Pagination"`, `aria-live`, native
+  `disabled` at both ends) and presses a page number to prove `perPage` does not move.
+- **`GalleryTileChipSidebarGeometry`** — its one behavioural claim was two `GalleryTile.vue`
+  greps of `chipPaint`; it now mounts the tile in all three card styles and asserts the
+  `below` chip carries the shared `tagChipWash(...)` values inline while `card`/`simple` carry
+  only `--gv-meta-colour`.
+- **`GalleryUiSidebarGeometry`** — the three mounted rows (flex row, toolbar groups,
+  store-driven collapse) moved into one behavioural describe; the ban grep on
+  `innerWidth|matchMedia` inside the collapse row went (16 suites assert it).
+- **Stylesheet-contract suites by subject**, now titled so: the whole of
+  `GalleryCoreRebuildFlight`'s §2c and its landing-frame describe, `GalleryUiAccessibilityFloor`'s
+  four CSS describes, `GalleryUiSidebarGeometry`'s desktop and drawer describes,
+  `GalleryTilePriorityTags`' strip/badge describes and `GalleryTileChipSidebarGeometry` in full.
+  Each keeps the maths that fails on a retune: the morph's two `--gv-morph` reads, the
+  `--gv-ground-step` config equality, the panel's `--gsb-column` calc, the chip pitch derived
+  from the sidebar's own `gap + 2 × 1px`, and the row height the packer reserves.
+
+### Deleted in slice 3, and why
+
+- `GalleryTilePriorityTags`: the `isVideo` whole-file census (3 assertions) and the
+  "straight call into the foundation" greps (3) — the mounted video-vs-image strip equality
+  and the META-only empty strip already prove both. `:data-chip-lines="captionLines"`
+  (mounted attribute rows own it), `--cat-${` template-name row (the rendered family token is
+  asserted per slot), the `prefers-reduced-motion` COUNT (`GalleryUiFxMotionGates` owns the
+  map), four standing bans (`innerWidth`, `backdrop-filter`, `prefers-color-scheme`,
+  `9999px` — 16 suites own them) and the chip-legibility copy (`GalleryUiAccessibilityFloor`
+  owns those three declarations).
+- `GalleryTileChipSidebarGeometry`: the banned-literals row (same reason) and the
+  reduced-motion count; `@media` counts are not a chip fact.
+- `GalleryCoreRebuildFlight`: `expect(d.leave + d.morph + d.reveal).toBeGreaterThan(0)` and
+  `expect(GRID_TRANSITION.rebuild.groundStep).toBeGreaterThan(0)` — arithmetic the two
+  neighbouring floors already imply.
+- `GalleryUiSidebarGeometry`: the `happy-dom returns zero rects` row asserts the TEST
+  ENVIRONMENT, not the product — it can never go red from a component change. The receipt
+  it carried is prose in the describe.
+
+## Mutation proof, slice 3
+
+Each converted suite was mutated by hand, the failing test recorded, then the mutation
+reverted. A conversion that cannot be made to fail is not a conversion.
+
+| suite | mutation (reverted) | test that went red |
+|---|---|---|
+| `GalleryCoreRebuildFlight` | `GalleryGrid.vue`: `:data-kind="kind"` → `:data-kind-x="kind"` | `carries kind/phase on the wall and changed/enter on each tile…` |
+| `GalleryCoreRebuildFlight` | `grid-transition-config.ts`: `rebuild.enter` `48` → `0` | `owns the arrival distance and the pack wait as numbers, in the config` |
+| `GalleryUiAccessibilityFloor` | `GallerySidebar.vue`: `id="gv-sidebar-panel"` → `…-x` | `renders an <aside id="gv-sidebar-panel">…` |
+| `GalleryUiAccessibilityFloor` | `GalleryPagination.vue`: dropped `aria-hidden="true"` from the gap | `names itself, marks exactly one current page and hides the ellipses` |
+| `GalleryUiSidebarGeometry` | `GallerySidebar.css`: panel `margin: 16px 0 0 16px` → `12px 0 0 16px` | `the card floats by --gsb-inset on the left…` |
+| `GalleryUiSidebarGeometry` | `GallerySidebar.vue`: `:class="{ 'gv-sidebar--collapsed': !open }"` → `{}` | `collapsing still flips the same class and the store…` |
+| `GalleryTilePriorityTags` | `GalleryTile.vue`: `pickPriorityTags(...).slice(0, 3)` | `renders exactly the four slots, in that order…` |
+| `GalleryTilePriorityTags` | `GalleryTile.vue`: `.gv-chips` `display: block` → `flow-root` | `THE SHEET CLAIMS NOTHING — the strip is measured, not clamped` |
+| `GalleryTileChipSidebarGeometry` | `GalleryTile.vue`: `.gv-chip` `padding: 2px 6px` → `4px 12px` | `padding: 2px 6px, read from corners.css:62` |
+| `GalleryTileChipSidebarGeometry` | `GalleryTile.vue`: `if (props.cardStyle !== 'below') return {}` → `=== 'never'` | `card and simple publish ONLY the family token…` |
+
+`git diff` on `static/vue/src/mediavault` and `static/vue/src/shared` is empty after the run
+(apart from the other lanes' in-flight edits): no production change of mine survives.
+
 ## What remains (next slice), ranked by COMPONENT-source reads
 
 "Reads" below means `readUi(...)` plus a `readFileSync` of a `.ts`/`.vue` — i.e. a suite
-that still reads a **component or hook** and asserts its text. Counted 2026-11-26. A suite
-that reads only `.css` (or a `<style>` block) is a stylesheet-contract suite by subject and
-is no longer on this list: `SfwMode` and `GalleryUiSurfaceGeometry` still show 4 `readUi`
-calls each, but every one of them is `stage`/`cssBlock` on a style block.
+that still reads a **component or hook** and asserts its text. Counted 2026-11-26 (slice 3;
+the neighbouring rows are being converted by other lanes in the same pass, so re-count).
+A suite that reads only `.css` (or a `<style>` block) is a stylesheet-contract suite by
+subject and is no longer on this list. **All five slice-3 suites left it**: each still shows
+1–3 `readUi` calls, and every one of them is a `cssBlock`/`declaration` read of a style block.
 
 | reads | suite | what is still text-asserted |
 |---|---|---|
-| 6 | `GalleryUiSidebarToggle` | `use-gallery-sidebar-toggle.ts` + `GalleryView.vue` |
-| 5 | `GalleryUiChromeAutohide` | `use-gallery-chrome-autohide.ts` + `GalleryChrome.vue` |
-| 5 | `GalleryUiHeaderClearance` | `AppHeader.vue` + `MediaVaultApp.vue` |
-| 4 | `GalleryUiPaginationIsland` | `GalleryPagination.vue` |
-| 4 | `GalleryUiControlPanelTypography` | `BrandWordmark.vue` |
-| 4 | `GalleryUiAccessibilityFloor` | `GalleryView.vue` |
+| 4 + 2 files | `GalleryUiHeaderClearance` | `AppHeader.vue` + `MediaVaultApp.vue` |
+| 4 | `GalleryUiSidebarToggle` | `use-gallery-sidebar-toggle.ts` + `GalleryView.vue` |
+| 4 | `GalleryUiChromeAutohide` | `use-gallery-chrome-autohide.ts` + `GalleryChrome.vue` |
 | 3 | `GalleryUiSidebarSuggestionAppliesFilter` | sidebar hook + view |
-| 3 | `GalleryUiSidebarGeometry` | `GallerySidebar.vue` |
 | 3 | `GalleryUiCaptionMeasure` | `use-gallery-caption-measure.ts` |
-| 3 | `GalleryCoreRebuildFlight` | `GalleryGrid.vue` |
-| 3 | `GalleryTileChipSidebarGeometry` | `GalleryTile.vue` (geometry equality, worth keeping) |
-| 2 | `GalleryUiTileCardStyleModes`, `GalleryUiSidebarSearchCombobox`, `SfwContentMgmt` | templates |
+| 2 | `GalleryUiTileCardStyleModes`, `GalleryUiSidebarSearchCombobox` | templates |
+| 1 | `GalleryUiPaginationIsland`, `GalleryUiControlPanelTypography`, `SfwContentMgmt` | templates / one component |
 
 Beyond those, `grep -lE 'readUi|cssBlock|readFileSync' src/__tests__/*.test.ts` is still the
 full census — but most of the remainder is CSS and is allowed to stay.

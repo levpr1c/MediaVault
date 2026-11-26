@@ -6,12 +6,19 @@
  * shortcut design, no report.
  *
  * ── WHAT IS ASSERTED HERE AND WHAT IS NOT ────────────────────────────────────
- * happy-dom resolves no `:focus-visible` and computes no styles, so every
- * assertion here is a STYLESHEET or MARKUP fact: that a ring exists for a control,
- * and that the attributes a reader depends on are present in the template. The
- * runtime half — that tabbing reaches each control with a non-zero
- * `outline-width`, that the collapsed chips leave the tab order — belongs to a real
- * engine and is not faked here.
+ * Two tiers, and the titles say which (`README-gates.md`):
+ *
+ *  * `contract snapshot:` — a focus ring, the collapsed panel's delayed
+ *    `visibility`, the floating card's geometry: chrome with no mountable
+ *    behaviour, in a config where `getComputedStyle` is `''`. Every row keeps a
+ *    numeric floor, an equality against a live sibling or an absence.
+ *  * mounted — the ARIA contract. It used to be greps of `GallerySidebar.vue` and
+ *    `GalleryPagination.vue`; it now mounts both and reads the tree, because the
+ *    attribute a reader depends on is the one that reaches the DOM.
+ *
+ * happy-dom resolves no `:focus-visible` and computes no styles, so the runtime
+ * half — that tabbing reaches each control with a non-zero `outline-width` —
+ * belongs to a real engine and is not faked here.
  *
  * ── THE THREE MECHANISMS THIS FILE EXISTS TO PROTECT ─────────────────────────
  *  1. A focus ring on EVERY interactive control. A ring drawn as `box-shadow`
@@ -48,9 +55,14 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { cssBlock, declaration, readUi, readUiDir, stripComments, stripSfcComments } from './galleryCss'
+import GalleryPagination from '../mediavault/views/gallery/ui/GalleryPagination.vue'
+import GallerySidebar from '../mediavault/views/gallery/ui/GallerySidebar.vue'
+import { useGalleryStore } from '../mediavault/stores/useGallery'
+import { cssBlock, declaration, readUi, readUiDir, stripComments } from './galleryCss'
 
 /** The live token layer for this build. */
 function readUiStyleCss(): string {
@@ -59,17 +71,6 @@ function readUiStyleCss(): string {
 
 /** Every sheet and SFC the ported gallery ships. */
 const SHEETS: Readonly<Record<string, string>> = Object.fromEntries(readUiDir())
-
-/**
- * Prose stripped — HTML comments, block comments and WHOLE-LINE `//` runs.
- *
- * `//` is matched whole-line and leading-whitespace-only, never as a bare `//…`, so
- * a `//` inside a URL in a string is not eaten. A leftover comment is the
- * conservative direction: it can only make an absence assertion stricter.
- */
-function stripProse(text: string): string {
-  return stripSfcComments(text).replace(/<!--[\s\S]*?-->/g, '')
-}
 
 /**
  * `selector → body` for every `:focus-visible` rule. A comma-separated selector
@@ -133,7 +134,7 @@ const CONTROLS: readonly Control[] = [
   { name: 'empty-state action', selector: '.gv-btn', file: 'GalleryEmptyState.css' },
 ]
 
-describe('accessibility floor · a focus ring on every interactive control', () => {
+describe('contract snapshot: a focus ring on every interactive control', () => {
   function ringOf(control: Control): string | undefined {
     const wanted = control.selector.replace(/^\./, '')
     for (const [, [file, body]] of Object.entries(ALL_FOCUS_RULES)) {
@@ -214,7 +215,7 @@ describe('accessibility floor · a focus ring on every interactive control', () 
   tint of that same hex over a near-opaque plate. These rows exist so a future
   "make it match legacy exactly" pass cannot quietly delete the transform.
 */
-describe('accessibility floor · the tile chip keeps its measured legibility transform', () => {
+describe('contract snapshot: the tile chip keeps its measured legibility transform', () => {
   function chipRule(): string {
     const found = /\.gv-chip\s*\{([^}]*)\}/.exec(stripComments(SHEETS['GalleryTile.vue'] ?? ''))
     if (found === null) throw new Error('.gv-chip rule not found in GalleryTile.vue')
@@ -236,7 +237,7 @@ describe('accessibility floor · the tile chip keeps its measured legibility tra
   })
 })
 
-describe('accessibility floor · the collapsed sidebar leaves the tab order', () => {
+describe('contract snapshot: the collapsed sidebar leaves the tab order', () => {
   const sidebarCss = readUi('GallerySidebar.css')
 
   it('evicts the chips with `visibility`, never `display`', () => {
@@ -256,7 +257,7 @@ describe('accessibility floor · the collapsed sidebar leaves the tab order', ()
   })
 })
 
-describe('accessibility floor · the sidebar is a column beside the wall, and the card is still a card', () => {
+describe('contract snapshot: the sidebar is a column beside the wall, and the card is still a card', () => {
   const sidebarCss = readUi('GallerySidebar.css')
   const css = stripComments(sidebarCss)
   const GATE = '@media (max-width: 599.98px)'
@@ -391,54 +392,143 @@ describe('accessibility floor · the sidebar is a column beside the wall, and th
   })
 })
 
-describe('accessibility floor · the ARIA contract is still declared', () => {
-  it('the sidebar panel is addressable, and carries the seam id a toggle would target', () => {
-    const s = SHEETS['GallerySidebar.vue'] ?? ''
-    // The tag now spans lines because the panel carries the modal contract's
-    // `role`/`aria-modal` bindings; what must not change is that it is still the
-    // `<aside>` with the seam id, not a bare div.
-    expect(s).toMatch(/<aside[\s\S]{0,200}?id="gv-sidebar-panel"/)
-    expect(s).toMatch(/class="gv-panel"/)
-    expect(s).toMatch(/data-slot="sidebar"/)
-    // No toggle lives in the gallery (the header is not ported), so the panel must
-    // NOT carry a dangling `aria-controls` pointing at a control that is absent.
-    expect(stripProse(s)).not.toMatch(/aria-controls/)
-  })
+/* ── the mounted half: the attributes a reader actually receives ───────────── */
 
-  it('pagination: one aria-current, hidden ellipses, native disabled, and NO page-size control', () => {
-    const p = SHEETS['GalleryPagination.vue'] ?? ''
-    expect(p).toMatch(/:aria-current="entry\.page === store\.page \? 'page' : undefined"/)
-    expect(p).toMatch(/data-testid="gallery-page-gap"\s*\n\s*aria-hidden="true"/)
-    expect(p).toMatch(/:disabled="!store\.canPrev \|\| busy"/)
-    expect(p).toMatch(/:disabled="!store\.canNext \|\| busy"/)
-    expect(p).toMatch(/:aria-busy="busy \? 'true' : 'false'"/)
-    expect(p).toMatch(/aria-live="polite"/)
-    expect(p).toMatch(/aria-label="Pagination"/)
-    // The pager keeps its navigation and carries no third copy of the page-size
-    // setting. Asserted as ABSENCE, which is the only way a duplicated control can
-    // be caught: nothing about adding one back fails a presence test.
-    expect(stripProse(p)).not.toMatch(
-      /gv-pagination__size|gv-pagination__sizes|role="radio"|PER_PAGE_OPTIONS|choosePerPage|setPerPage/,
-    )
-  })
+let mounted: VueWrapper | null = null
 
-  it('page size: exactly one control, and it is the toolbar group', () => {
-    const t = SHEETS['SettingsToolbar.vue'] ?? ''
-    expect(t).toMatch(/key: 'per-page'/)
-    // The label is a CATALOGUE KEY since 2026-11-14: it was the literal
-    // `Items per page`, which rendered in English in the Russian build, so the
-    // owner's «PER PAGE stays «На странице»» could not be honoured from source.
-    // The pin moves with it — what it asserts is still that this ONE group owns
-    // the setting, not that its string is hardcoded.
-    expect(t).toMatch(/label: t\('mv\.gallery\.groupPerPageLong'\)/)
-    expect(t).toMatch(/options: PER_PAGE_OPTIONS\.map/)
-    expect(t).toMatch(/pressed: store\.perPage === perPage/)
-    // No source file other than the toolbar may offer the setting.
-    const owners = Object.entries(SHEETS)
-      .filter(
-        ([file, text]) => file !== 'SettingsToolbar.vue' && /PER_PAGE_OPTIONS|setPerPage/.test(stripProse(text)),
-      )
-      .map(([file]) => file)
-    expect(owners).toEqual([])
+beforeEach(() => {
+  // The mounted components reach for the catalogue / collection on setup; a live
+  // server is not a test dependency.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        files: [],
+        total: 0,
+        pages: 1,
+        page: 1,
+        per_page: 200,
+        categories: {},
+        folder_counts: {},
+        site_counts: {},
+        media_dir_set: true,
+        current_folder: 'all',
+        current_site: 'all',
+      }),
+    })),
+  )
+})
+
+afterEach(() => {
+  mounted?.unmount()
+  mounted = null
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+function rows(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    path: `row-${String(i).padStart(3, '0')}.jpg`,
+    name: `row-${i}.jpg`,
+    tags: 'landscape',
+    type: 'image' as const,
+    width: 1000,
+    height: 1500,
+    mtime: 1_700_000_000 + i,
+    source_site: null,
+    fetched: true,
+    rating: null,
+    content_kind: null,
+  }))
+}
+
+/** Mount the pager with a collection big enough to emit gaps and both steps. */
+async function mountPager(page = 1): Promise<VueWrapper> {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useGalleryStore()
+  store.$patch({ items: rows(360), page })
+  mounted = mount(GalleryPagination, {
+    attachTo: document.body,
+    props: { placement: 'above-wall' },
+    global: { plugins: [pinia] },
+  })
+  await mounted.vm.$nextTick()
+  return mounted
+}
+
+describe('accessibility floor · the sidebar panel is addressable in the tree', () => {
+  it('renders an <aside id="gv-sidebar-panel"> inside the seam root, with no dangling aria-controls', () => {
+    // NOT a grep of `GallerySidebar.vue`: the claim is that the element a toggle
+    // would target is the one in the DOM, and that the PANEL does not point
+    // `aria-controls` at a control this build does not render. (The search field
+    // legitimately owns `aria-controls` for its listbox — only the panel is asked.)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    mounted = mount(GallerySidebar, { attachTo: document.body, global: { plugins: [pinia] } })
+
+    const root = mounted.get('[data-slot="sidebar"]')
+    expect(root.element.tagName).toBe('DIV')
+    const panel = root.get('.gv-panel')
+    expect(panel.element.tagName).toBe('ASIDE')
+    expect(panel.attributes('id')).toBe('gv-sidebar-panel')
+    expect(panel.attributes('aria-controls')).toBeUndefined()
+    expect(root.attributes('aria-controls')).toBeUndefined()
   })
 })
+
+describe('accessibility floor · the pager’s ARIA contract, in the mounted tree', () => {
+  it('names itself, marks exactly one current page and hides the ellipses', async () => {
+    const wrapper = await mountPager(2)
+    const nav = wrapper.get('[data-testid="gallery-pagination"]')
+    expect(nav.attributes('aria-label')).toBe('Pagination')
+    expect(nav.attributes('role')).toBe('navigation')
+    expect(nav.attributes('aria-busy')).toBeDefined()
+
+    const current = wrapper.findAll('[aria-current="page"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]!.attributes('data-page')).toBe('2')
+
+    const gaps = wrapper.findAll('[data-testid="gallery-page-gap"]')
+    expect(gaps.length).toBeGreaterThan(0)
+    for (const gap of gaps) expect(gap.attributes('aria-hidden')).toBe('true')
+    // The compact form is the narrow-width position readout — live, not hidden.
+    expect(wrapper.find('[aria-live="polite"]').exists()).toBe(true)
+  })
+
+  it('disables the steps natively at the ends, and never renders a second page-size control', async () => {
+    const wrapper = await mountPager(1)
+    const store = useGalleryStore()
+    const prev = wrapper.get('[data-testid="gallery-page-prev"]')
+    const next = wrapper.get('[data-testid="gallery-page-next"]')
+    expect(prev.attributes('disabled')).toBeDefined()
+    expect(next.attributes('disabled')).toBeUndefined()
+
+    store.setPage(store.pageCount)
+    await wrapper.vm.$nextTick()
+    expect(
+      wrapper.get('[data-testid="gallery-page-next"]').attributes('disabled'),
+    ).toBeDefined()
+    expect(
+      wrapper.get('[data-testid="gallery-page-prev"]').attributes('disabled'),
+    ).toBeUndefined()
+
+    // The absence, asserted where a duplicate would appear: this pager offers no
+    // radio group, no size option and no `setPerPage` path. (`SettingsToolbar`'s
+    // `per-page` group is mounted and pinned by `GalleryUiToolbarSegments`.)
+    expect(wrapper.findAll('[role="radio"]')).toHaveLength(0)
+    expect(wrapper.findAll('[role="radiogroup"]')).toHaveLength(0)
+    const classes = wrapper.findAll('*').map((el) => el.attributes('class') ?? '')
+    expect(classes.filter((c) => /pagination__size/.test(c))).toHaveLength(0)
+    // …and the pager never mutates the page size: a click on a number moves the
+    // page and leaves `perPage` exactly where it was.
+    store.setPage(1)
+    await wrapper.vm.$nextTick()
+    const before = store.perPage
+    await wrapper.get('[data-testid="gallery-page-num"][data-page="3"]').trigger('click')
+    expect(store.page).toBe(3)
+    expect(store.perPage).toBe(before)
+  })
+})
+

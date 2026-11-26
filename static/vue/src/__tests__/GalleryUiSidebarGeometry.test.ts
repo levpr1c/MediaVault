@@ -32,6 +32,13 @@
  * PROVES that rather than assuming it — so no intersection is asserted here. The
  * mockup's `scripts/verify-overlay-geometry.mjs` was NOT ported: it drives a real
  * browser at five widths, and there is no honest substitute for it in happy-dom.
+ *
+ * ── THE TWO TIERS, AND WHICH ROW IS WHICH ────────────────────────────────────
+ * `contract snapshot:` describes are chrome geometry: there is no component to
+ * mount and `getComputedStyle` is `''` here, so the declaration IS the artefact.
+ * `sidebar geometry · the DOM a mount can answer` is the behavioural half — the
+ * flex row, the toolbar's groups and the store-driven collapse, read off a real
+ * mount of `ui/GalleryView.vue`.
  */
 
 import { mount, type VueWrapper } from '@vue/test-utils'
@@ -43,7 +50,6 @@ import { useGalleryStore } from '../mediavault/stores/useGallery'
 import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
 
 const sidebarCss = readUi('GallerySidebar.css')
-const sidebarVue = readUi('GallerySidebar.vue')
 const sheet = stripComments(sidebarCss)
 
 const DRAWER_AT_RULE = '@media (max-width: 599.98px)'
@@ -132,7 +138,47 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('sidebar geometry · the desktop sidebar is a column, not an overlay', () => {
+describe('sidebar geometry · the DOM a mount can answer', () => {
+  it('is the LEFT flex item of a two-child row, and the toolbar is in the other child', () => {
+    mountView()
+    const body = root().querySelector<HTMLElement>('.gv-body')!
+    const [sidebar, main] = [...body.children] as HTMLElement[]
+    expect(sidebar.classList.contains('gv-sidebar')).toBe(true)
+    expect(main.classList.contains('gv-main')).toBe(true)
+    // The toolbar is in `.gv-main`, so the two cannot touch: they are in
+    // DIFFERENT boxes, which is why the silhouette can never cross the sidebar.
+    expect(root().querySelector('[data-slot="chrome"]')!.closest('.gv-main')).not.toBeNull()
+    expect(root().querySelector('[data-slot="chrome"]')!.closest('.gv-sidebar')).toBeNull()
+  })
+
+  it('the toolbar this protects is really there, mounted, with its six controls', () => {
+    mountView()
+    const groups = [...root().querySelectorAll('[data-slot="toolbar"] [data-group]')].map((g) =>
+      g.getAttribute('data-group'),
+    )
+    const order = [...new Set(groups)]
+    for (const key of ['density', 'sort', 'grid', 'per-page']) {
+      expect(order, `toolbar group ${key}`).toContain(key)
+    }
+  })
+
+  it('collapsing still flips the same class and the store, with no JS media query', () => {
+    const view = mountView()
+    const store = useGalleryStore()
+    const sidebar = sidebarEl()
+
+    expect(store.sidebarOpen).toBe(true)
+    expect(sidebar.classList.contains('gv-sidebar--collapsed')).toBe(false)
+
+    store.toggleSidebar()
+    return view.vm.$nextTick().then(() => {
+      expect(sidebar.classList.contains('gv-sidebar--collapsed')).toBe(true)
+      expect(sidebar.getAttribute('data-open')).toBe('false')
+    })
+  })
+})
+
+describe('contract snapshot: the desktop sidebar is a column, not an overlay', () => {
   it('is IN FLOW: no rule before the drawer block gives `.gv-sidebar` a position', () => {
     mountView()
     // happy-dom evaluates no media query, so the BASE cascade is the desktop
@@ -144,18 +190,6 @@ describe('sidebar geometry · the desktop sidebar is a column, not an overlay', 
       expect(declaration(body, 'position'), body.slice(0, 60)).toBeNull()
       expect(declaration(body, 'inset')).toBeNull()
     }
-  })
-
-  it('is the LEFT flex item of a two-child row, and the toolbar is in the other child', () => {
-    mountView()
-    const body = root().querySelector<HTMLElement>('.gv-body')!
-    const [sidebar, main] = [...body.children] as HTMLElement[]
-    expect(sidebar.classList.contains('gv-sidebar')).toBe(true)
-    expect(main.classList.contains('gv-main')).toBe(true)
-    // The toolbar is in `.gv-main`, so the two cannot touch: they are in
-    // DIFFERENT boxes, which is why the silhouette can never cross the sidebar.
-    expect(root().querySelector('[data-slot="chrome"]')!.closest('.gv-main')).not.toBeNull()
-    expect(root().querySelector('[data-slot="chrome"]')!.closest('.gv-sidebar')).toBeNull()
   })
 
   it('is 276px of flex basis open: the card\'s 260px plus the 16px it floats by', () => {
@@ -218,7 +252,7 @@ describe('sidebar geometry · the desktop sidebar is a column, not an overlay', 
   })
 })
 
-describe('sidebar geometry · the drawer still leaves the flow', () => {
+describe('contract snapshot: the drawer still leaves the flow', () => {
   it('the drawer block is the ONLY place the box leaves the flow', () => {
     const body = drawerBody()
     expect(declaration(body, 'position')).toBe('fixed')
@@ -282,40 +316,14 @@ describe('sidebar geometry · the drawer still leaves the flow', () => {
 })
 
 describe('sidebar geometry · what the cascade cannot answer', () => {
-  it('the toolbar this protects is really there, mounted, with its six controls', () => {
-    mountView()
-    const groups = [...root().querySelectorAll('[data-slot="toolbar"] [data-group]')].map((g) =>
-      g.getAttribute('data-group'),
-    )
-    const order = [...new Set(groups)]
-    for (const key of ['density', 'sort', 'grid', 'per-page']) {
-      expect(order, `toolbar group ${key}`).toContain(key)
-    }
-  })
-
-  it('collapsing still flips the same class and the store, with no JS media query', () => {
-    const view = mountView()
-    const store = useGalleryStore()
-    const sidebar = sidebarEl()
-
-    expect(store.sidebarOpen).toBe(true)
-    expect(sidebar.classList.contains('gv-sidebar--collapsed')).toBe(false)
-
-    store.toggleSidebar()
-    return view.vm.$nextTick().then(() => {
-      expect(sidebar.classList.contains('gv-sidebar--collapsed')).toBe(true)
-      expect(sidebar.getAttribute('data-open')).toBe('false')
-      // `window.innerWidth` is banned project-wide and asserted absent by 11
-      // suites; a second ban here is because this component is the one that would
-      // be tempted to sniff for the drawer breakpoint.
-      expect(stripComments(sidebarVue)).not.toMatch(/innerWidth|matchMedia/)
-    })
-  })
-
+  /*
+   * The two mounted rows this describe used to hold live in
+   * `sidebar geometry · the DOM a mount can answer`, above. What is left is the
+   * receipt for every claim this file does NOT make: happy-dom computes no
+   * layout, so no rect and no intersection is asserted anywhere.
+   */
   it('happy-dom returns zero rects, which is why no box is asserted here', () => {
     mountView()
-    // Not decoration: it is the receipt for every claim this file does NOT make.
-    // Without it, a reader cannot tell a deliberate omission from an oversight.
     const rect = sidebarEl().getBoundingClientRect()
     expect(rect.width).toBe(0)
     expect(rect.height).toBe(0)

@@ -34,8 +34,12 @@
 
 import { nextTick, ref, shallowRef, type Ref } from 'vue'
 import { createApp, defineComponent, h } from 'vue'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import GalleryGrid from '../mediavault/views/gallery/ui/GalleryGrid.vue'
+import { useGalleryStore } from '../mediavault/stores/useGallery'
 import {
   enterEdgeFor,
   gridTransitionVars,
@@ -151,7 +155,6 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     //    the wall to itself and is the only thing telling the reader "yes, I heard".
     expect(d.leave).toBeGreaterThan(0)
     expect(d.leave).toBeGreaterThanOrEqual(GRID_TRANSITION.durations.leave)
-    expect(d.leave + d.morph + d.reveal).toBeGreaterThan(0)
   })
 
   it('owns the arrival distance and the pack wait as numbers, in the config', () => {
@@ -161,7 +164,6 @@ describe('the rebuild is a second clock, not a second set of tokens', () => {
     expect(Number.isInteger(GRID_TRANSITION.rebuild.enter)).toBe(true)
     expect(Number.isInteger(GRID_TRANSITION.rebuild.packWait)).toBe(true)
   })
-
   it('has NO clock of its own for the position, because the position IS the leg', () => {
     // ── ONE LEG, ONE CLOCK (2026-11-23) ────────────────────────────────────────
     // The previous revision owned `rebuild.shift` — a second clock for a position glide
@@ -217,21 +219,9 @@ describe('rearrangedPlacement — the CELL, and nothing else', () => {
 
 /* ───────────── 2c · the stylesheet: no travel, no blur on a stayer ─────────── */
 
-describe('the stylesheet keys both halves off the two attributes', () => {
+describe('contract snapshot: the stylesheet keys both halves off the two attributes', () => {
   const GRID_SOURCE = readUi('GalleryGrid.vue')
   const GRID_CSS = stripSfcComments(GRID_SOURCE)
-
-  it('the wall publishes the flight and each card publishes whether it was rebuilt', () => {
-    expect(GRID_SOURCE).toContain(':data-kind="kind"')
-    expect(GRID_SOURCE).toContain(':data-changed="slot.changed ? \'true\' : \'false\'"')
-    // ── AND NO SECOND PER-CARD FLAG (2026-11-23) ──────────────────────────────
-    // `data-shift` marked the cards that glided their position during `leave`. The one
-    // leg flies both halves from `--gv-from-*`, so a card has nothing left to publish
-    // about HOW it moves: it either changed cell or it did not.
-    expect(GRID_SOURCE).not.toContain('data-shift')
-    expect(GRID_CSS).not.toContain('gv-rebuild-shift')
-    expect(GRID_CSS).not.toContain('--gv-to-pos')
-  })
 
   it('the size leg is the page change’s own keyframes, on every card that has a box', () => {
     const generic = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile)")
@@ -239,17 +229,14 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     expect(generic).toMatch(/gv-box-shape/)
     expect(generic).toMatch(/translate:\s*var\(--gv-x\) var\(--gv-y\)/)
     // Both legs share ONE clock: a split between position and size is the 50-69 px
-    // overlap measured in `grid-transition-config.ts`.
+    // overlap measured in `grid-transition-config.ts`. The count is the assertion:
+    // one clock on the travel, one on the shape, both `--gv-morph`.
     expect(generic.match(/var\(--gv-morph[^)]*\)/g)?.length).toBe(2)
     // The arrival keeps its own rule at higher weight, so it still slides in from the
     // wall's edge and fades instead of playing the shape legs.
     const arrival = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile[data-enter='true'])")
     expect(arrival).toMatch(/gv-box-travel/)
     expect(arrival).toMatch(/gv-enter-fade/)
-    // The size leg is written from `--gv-from-shape` on BOTH flights, and the source says
-    // so: the property is published whenever the box changed, with no `kind` gate on it.
-    expect(GRID_SOURCE).toMatch(/'--gv-from-shape'\] =/)
-    expect(GRID_SOURCE.match(/--gv-from-shape'\] =/)?.length).toBe(1)
   })
 
   it('the position leg is the page change’s own keyframes, on BOTH flights', () => {
@@ -270,12 +257,12 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     for (const body of rebuildMorphRules) {
       expect(body, 'a rebuild-only travel leg is back').not.toMatch(/(^|;)\s*(animation|translate|scale)\s*:/)
     }
-    // `--gv-from-pos` is written for ANY flight whose box moved — no `kind` gate.
-    expect(GRID_SOURCE).toContain("if (from.x !== to.x || from.y !== to.y) {")
-    expect(GRID_SOURCE).not.toContain("kind.value === 'page' && (from.x !== to.x")
-    expect(GRID_SOURCE).toMatch(/style\['--gv-from-pos'\] = /)
     // Both halves resolve on the frame the leg starts: `gv-box-travel` from the old
-    // top-left, `gv-box-shape` from the old size, on the same `--gv-morph`.
+    // top-left, `gv-box-shape` from the old size, on the same `--gv-morph`. That the
+    // SCRIPT writes both names for any flight whose box moved is asserted where it
+    // is observable — `--gv-from-pos` reaches a tile's inline style in
+    // `the wall publishes the flight to the DOM`; the greps that used to check the
+    // assignment line could not tell a shipped write from a string in a comment.
     expect(GRID_CSS).toMatch(/@keyframes gv-box-travel \{\s*from\s*\{\s*translate:\s*var\(--gv-from-pos/)
     expect(GRID_CSS).toMatch(/@keyframes gv-box-shape \{\s*from\s*\{\s*scale:\s*var\(--gv-from-shape/)
     const generic = cssBlock(GRID_CSS, ".gv-wall[data-phase='morph'] :deep(.gv-tile)")
@@ -297,8 +284,6 @@ describe('the stylesheet keys both halves off the two attributes', () => {
     // So there is nothing to assert about a rule, and everything to assert about its
     // absence: if a dissolve ever comes back, this fails.
     expect(GRID_CSS).not.toMatch(/gv-dissolve/)
-    expect(GRID_SOURCE).not.toMatch(/data-dissolve/)
-    // …and no `[data-kind='rebuild']` rule may touch a tile's opacity at all.
     for (const phase of ['leave', 'morph', 'reveal']) {
       const selector = `.gv-wall[data-kind='rebuild'][data-phase='${phase}'] :deep(.gv-tile)`
       const rule = cssBlock(GRID_CSS, selector)
@@ -319,6 +304,72 @@ describe('the stylesheet keys both halves off the two attributes', () => {
       const body = GRID_CSS.slice(start, GRID_CSS.indexOf('}', start))
       expect(body).toMatch(/transform:\s*none/)
       expect(body).toMatch(/transition:\s*none/)
+    }
+  })
+})
+
+/* ── 2d · the DOM the stylesheet keys off, mounted ─────────────────────────── */
+
+describe('the wall publishes the flight to the DOM', () => {
+  it('carries kind/phase on the wall and changed/enter on each tile, and no second per-card flag', async () => {
+    // The two template greps (§2c) asked whether a string existed in the file. This
+    // asks the wall. It is also the only way the ABSENCE of a second flag can be
+    // stated as a fact: the attributes are read off the rendered tiles.
+    // The store loads the collection itself on first use, so the payload is served
+    // at the seam rather than patched into Pinia — a patched array is clobbered by
+    // the load the mount kicks off.
+    const rows = [0, 1, 2].map((i) => file(i))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          String(url).includes('/api/settings')
+            ? { show_gallery_tags: 'card' }
+            : {
+                files: rows,
+                total: rows.length,
+                pages: 1,
+                page: 1,
+                per_page: 200,
+                categories: {},
+                folder_counts: {},
+                site_counts: {},
+                media_dir_set: true,
+                current_folder: 'all',
+                current_site: 'all',
+              },
+      })),
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useGalleryStore()
+    const wrapper = mount(GalleryGrid, { attachTo: document.body, global: { plugins: [pinia] } })
+    try {
+      await waitFor(() => document.querySelectorAll('.gv-tile').length === 3)
+
+      const wall = wrapper.get('.gv-wall')
+      expect(wall.attributes('data-kind')).toBe('page')
+      expect(wall.attributes('data-phase')).toBe('idle')
+
+      const tiles = wrapper.findAll('.gv-tile')
+      expect(tiles).toHaveLength(3)
+      for (const [index, tile] of tiles.entries()) {
+        expect(tile.attributes('data-changed'), `tile ${index} changed flag`).toBe('false')
+        expect(tile.attributes('data-enter'), `tile ${index} enter flag`).toBe('false')
+        // `--gv-n` is this card's INDEX in the pack — the number the staggered
+        // ground return is spaced by. `--gv-i` cannot be it (that is the rank
+        // among the tiles ON SCREEN), so the two are asserted apart.
+        expect(tile.attributes('style') ?? '').toContain(`--gv-n: ${index}`)
+        // ONE flag per card. `data-shift` (a glide of its own) and `data-dissolve`
+        // (the hole the owner photographed) are both gone, and this is the DOM
+        // saying so rather than a comment.
+        expect(tile.attributes('data-shift')).toBeUndefined()
+        expect(tile.attributes('data-dissolve')).toBeUndefined()
+      }
+    } finally {
+      wrapper.unmount()
     }
   })
 })
@@ -466,6 +517,15 @@ beforeEach(() => {
     onchange: null,
     dispatchEvent: () => false,
   }))
+  // The mounted wall reads the card style off `/api/settings`; a live server is not
+  // a test dependency. The unit harness never fetches, so this is inert for it.
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ show_gallery_tags: 'card' }),
+    })),
+  )
 })
 
 afterEach(() => {
@@ -1190,11 +1250,12 @@ describe('useGridLayout().resizeTick — the frame the wall began to move', () =
  *      instead of compositor work: 41 frames of the morph's 420 ms window at
  *      2560x1080 with the radius, 80 without it. A rebuild's `morph` drops the radius.
  *
- * WHAT THIS SUITE CAN AND CANNOT PROVE: it reads the two stylesheets and the wall's
- * source. It cannot measure a frame — the numbers above were measured in Firefox and
- * are recorded here, not asserted.
+ * WHAT THIS SUITE CAN AND CANNOT PROVE: it reads the two stylesheets, mounts the
+ * wall for the attributes the sheet keys off, and drives the flight itself. It
+ * cannot measure a frame — the numbers above were measured in Firefox and are
+ * recorded here, not asserted.
  */
-describe('the landing frame owns nothing', () => {
+describe('contract snapshot: the landing frame owns nothing', () => {
   // Read locally: the flight suite's own `GRID_CSS` is scoped to the block above.
   const TILE_CSS = stripSfcComments(readUi('GalleryTile.vue'))
   const GRID_SOURCE = readUi('GalleryGrid.vue')
@@ -1229,12 +1290,10 @@ describe('the landing frame owns nothing', () => {
     expect(gridTransitionVars(GRID_TRANSITION, 'rebuild')['--gv-ground-step']).toBe(
       `${GRID_TRANSITION.rebuild.groundStep}ms`,
     )
-    expect(GRID_TRANSITION.rebuild.groundStep).toBeGreaterThan(0)
     // The tile carries its own index, which is the only thing that makes the stagger a
     // stagger. `--gv-i` cannot be it: that is a rank among the tiles ON SCREEN, and the
-    // grounds belong to the pack.
-    expect(GRID_SOURCE).toMatch(/'--gv-n': String\(index\)/)
-    expect(GRID_SOURCE).toMatch(/function tileStyle\(index: number\)/)
+    // grounds belong to the pack. Asserted from a MOUNTED wall — each tile's inline
+    // `--gv-n` is its own index — in `the wall publishes the flight to the DOM`.
   })
 
   it('a rebuild drops the rounded clip while the cards scale — and nothing else', () => {

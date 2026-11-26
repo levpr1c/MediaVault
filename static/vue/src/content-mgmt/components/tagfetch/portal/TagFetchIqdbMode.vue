@@ -54,6 +54,15 @@ const {
   saving,
   savedMessage,
   saveError,
+  replaceMatch,
+  replacing,
+  replaceResult,
+  replaceError,
+  replaceNotice,
+  replaceStepOrder,
+  failedReplaceStep,
+  replaceBlockedReason,
+  canReplace,
   loadSamples,
   select,
   lookup,
@@ -61,6 +70,9 @@ const {
   togglePending,
   propose,
   saveTags,
+  openReplace,
+  closeReplace,
+  confirmReplace,
 } = useTagfetchIqdb()
 
 const iqdbCopy = computed(() => ({
@@ -110,6 +122,36 @@ function similarity(match: IqdbMatch): string {
 
 function onSave(): void {
   void saveTags(pendingTags.value)
+}
+
+/** Human text for a blocked replace, or '' when the button is usable. */
+function replaceReason(match: IqdbMatch): string {
+  const key = replaceBlockedReason(match)
+  return key ? t(`cm.tagfetch.portal.iqdb.${key}`) : ''
+}
+
+function stepLabel(step: string): string {
+  return t(`cm.tagfetch.portal.iqdb.replaceSteps.${step}`, step)
+}
+
+function stepState(step: string): string {
+  if (replacing.value && !replaceResult.value) return t('cm.tagfetch.portal.iqdb.replaceStepRunning')
+  const status = replaceResult.value?.steps?.[step as 'trashed' | 'downloaded' | 'classified']
+  if (!status) return t('cm.tagfetch.portal.iqdb.replaceStepIdle')
+  return status.ok
+    ? t('cm.tagfetch.portal.iqdb.replaceStepOk')
+    : t('cm.tagfetch.portal.iqdb.replaceStepFailed')
+}
+
+function stepError(step: string): string {
+  const status = replaceResult.value?.steps?.[step as 'trashed' | 'downloaded' | 'classified']
+  return status?.error ? String(status.error) : ''
+}
+
+function replaceErrorText(): string {
+  if (!replaceError.value) return ''
+  const code = replaceError.value
+  return t(`cm.tagfetch.portal.iqdb.replaceReasons.${code}`, code)
 }
 
 onMounted(() => {
@@ -172,6 +214,11 @@ onMounted(() => {
     </aside>
 
     <section class="tiq-panel">
+      <p v-if="replaceNotice" class="tiq-ok">
+        <PhCheck :size="14" />
+        <span>{{ t(`cm.tagfetch.portal.iqdb.${replaceNotice}`) }}</span>
+      </p>
+
       <div v-if="!selected" class="tiq-state tiq-state--col">
         <PhImage :size="20" />
         <strong>{{ t('cm.tagfetch.portal.iqdb.pickOne') }}</strong>
@@ -264,6 +311,18 @@ onMounted(() => {
                     {{ t('cm.tagfetch.portal.iqdb.openPost') }}
                   </a>
                 </div>
+                <div class="tiq-replace-row">
+                  <button
+                    type="button"
+                    class="tiq-ghost tiq-replace"
+                    :disabled="!canReplace(match) || replacing"
+                    :title="replaceReason(match)"
+                    @click="openReplace(match)"
+                  >
+                    {{ t('cm.tagfetch.portal.iqdb.replace') }}
+                  </button>
+                  <span class="tiq-hint">{{ t('cm.tagfetch.portal.iqdb.replaceHint') }}</span>
+                </div>
               </div>
             </li>
           </ul>
@@ -345,6 +404,55 @@ onMounted(() => {
         </p>
       </template>
     </section>
+
+    <div v-if="replaceMatch" class="tiq-modal-overlay" @click.self="closeReplace">
+      <div class="tiq-modal" role="dialog" aria-modal="true" :aria-label="t('cm.tagfetch.portal.iqdb.replaceTitle')">
+        <h4 class="tiq-modal-title">{{ t('cm.tagfetch.portal.iqdb.replaceTitle') }}</h4>
+        <p class="tiq-modal-copy">{{ t('cm.tagfetch.portal.iqdb.replaceHint') }}</p>
+        <p class="tiq-modal-target">
+          {{ replaceMatch.service }} · {{ replaceMatch.post_id }}
+        </p>
+
+        <ul class="tiq-replace-steps">
+          <li
+            v-for="step in replaceStepOrder"
+            :key="step"
+            class="tiq-replace-step"
+            :class="{
+              'tiq-replace-step--ok': replaceResult?.steps?.[step]?.ok === true,
+              'tiq-replace-step--bad': replaceResult?.steps?.[step]?.ok === false,
+            }"
+          >
+            <span class="tiq-replace-step-name">{{ stepLabel(step) }}</span>
+            <span class="tiq-replace-step-state">{{ stepState(step) }}</span>
+            <span v-if="stepError(step)" class="tiq-replace-step-error">{{ stepError(step) }}</span>
+          </li>
+        </ul>
+
+        <p v-if="replaceError" class="tiq-warn">
+          <PhWarningCircle :size="14" />
+          <span>
+            {{ t('cm.tagfetch.portal.iqdb.replaceFailed', { step: failedReplaceStep ? stepLabel(failedReplaceStep) : '—' }) }}
+            {{ replaceErrorText() }}
+          </span>
+        </p>
+
+        <div class="tiq-modal-acts">
+          <button
+            type="button"
+            class="tiq-primary tiq-replace-confirm"
+            :disabled="replacing || (replaceResult?.trashed === true && replaceResult?.ok === false)"
+            @click="confirmReplace"
+          >
+            <PhCircleNotch v-if="replacing" :size="14" class="tiq-spin" />
+            {{ replacing ? t('cm.tagfetch.portal.iqdb.replaceRunning') : t('cm.tagfetch.portal.iqdb.replaceConfirm') }}
+          </button>
+          <button type="button" class="tiq-ghost" :disabled="replacing" @click="closeReplace">
+            {{ t('cm.tagfetch.portal.iqdb.cancel') }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -774,6 +882,108 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.tiq-replace-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ── replace dialog ── */
+.tiq-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal, 1000);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+.tiq-modal {
+  width: min(520px, 100%);
+  padding: 20px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow, 0 18px 48px rgb(0 0 0 / 45%));
+}
+
+.tiq-modal-title {
+  font-size: 16px;
+  line-height: 1.25;
+  color: var(--text);
+}
+
+.tiq-modal-copy {
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text2);
+  text-wrap: pretty;
+}
+
+.tiq-modal-target {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
+}
+
+.tiq-replace-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tiq-replace-step {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chip);
+  font-size: 12px;
+}
+
+.tiq-replace-step--ok {
+  border-color: color-mix(in srgb, #7fd08a 35%, transparent);
+  background: color-mix(in srgb, #7fd08a 8%, transparent);
+}
+
+.tiq-replace-step--bad {
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+}
+
+.tiq-replace-step-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tiq-replace-step-state {
+  margin-left: auto;
+  color: var(--text2);
+}
+
+.tiq-replace-step-error {
+  flex-basis: 100%;
+  color: var(--warning);
+  font-variant-numeric: tabular-nums;
+}
+
+.tiq-modal-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
 }
 
 /* ── confirmation row ── */

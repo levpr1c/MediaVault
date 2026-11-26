@@ -28,6 +28,8 @@
  */
 import { computed, ref } from 'vue'
 import type { Ref } from 'vue'
+import { replaceIqdbSample } from '../api/iqdb'
+import type { ReplaceSampleResult, ReplaceStepName } from '../api/iqdb'
 import { addJob, dismissJob, finishJob } from './useTagfetchJobs'
 import { useUntagged } from './useUntagged'
 
@@ -82,6 +84,19 @@ interface IqdbPayload {
 
 const SAMPLES_PER_PAGE = 60
 
+/**
+ * Must stay in step with `services/iqdb_replace.SUPPORTED_SITES`. The server is
+ * still the authority (`unsupported_site`), but the button has to say WHY it is
+ * disabled before the owner presses it.
+ */
+const REPLACE_SITES = new Set(['danbooru', 'rule34', 'yande.re'])
+const REPLACE_STEPS: readonly ReplaceStepName[] = ['trashed', 'downloaded', 'classified']
+
+function serviceKey(service: string): string {
+  const token = (service || '').trim().toLowerCase()
+  return token === 'yandere' ? 'yande.re' : token
+}
+
 export function useTagfetchIqdb() {
   const samples = ref<SampleItem[]>([]) as Ref<SampleItem[]>
   const samplesTotal = ref(0)
@@ -102,6 +117,13 @@ export function useTagfetchIqdb() {
   const saving = ref(false)
   const savedMessage = ref('')
   const saveError = ref('')
+
+  /** The replace dialog: the chosen match, its per-step answer, and its error. */
+  const replaceMatch = ref<IqdbMatch | null>(null) as Ref<IqdbMatch | null>
+  const replacing = ref(false)
+  const replaceResult = ref<ReplaceSampleResult | null>(null) as Ref<ReplaceSampleResult | null>
+  const replaceError = ref('')
+  const replaceNotice = ref('')
 
   let abort: AbortController | null = null
 
@@ -128,6 +150,48 @@ export function useTagfetchIqdb() {
     return best ?? matches.value[0] ?? null
   })
 
+  const replaceStepOrder = REPLACE_STEPS
+
+  /** The first step that did not say ok — the dialog names it instead of "failed". */
+  const failedReplaceStep = computed<ReplaceStepName | null>(() => {
+    const steps = replaceResult.value?.steps
+    if (!steps) return null
+    for (const step of REPLACE_STEPS) {
+      const status = steps[step]
+      if (status && status.ok === false) return step
+    }
+    return null
+  })
+
+  /** The hit's post number, from the field or from the post URL (same rule as the server). */
+  function postIdFor(match: IqdbMatch): string {
+    if (match.post_id && /^\d+$/.test(match.post_id)) return match.post_id
+    const url = match.post_url || ''
+    const patterns = [
+      /\/posts?\/(?:show\/)?(\d+)/,
+      /\/post\/(?:show\/)?(\d+)/,
+      /[?&](?:id|p)=(\d+)/,
+      /\/(\d{2,})(?:[/?#]|$)/,
+    ]
+    for (const pattern of patterns) {
+      const found = url.match(pattern)
+      if (found?.[1]) return found[1]
+    }
+    return ''
+  }
+
+  /** '' = the button is usable; otherwise the i18n reason it is not. */
+  function replaceBlockedReason(match: IqdbMatch): string {
+    if (!selected.value) return 'replaceNoSample'
+    if (!postIdFor(match)) return 'replaceNoId'
+    if (!REPLACE_SITES.has(serviceKey(match.service))) return 'replaceUnsupported'
+    return ''
+  }
+
+  function canReplace(match: IqdbMatch): boolean {
+    return replaceBlockedReason(match) === ''
+  }
+
   async function loadSamples(): Promise<void> {
     samplesLoading.value = true
     samplesError.value = ''
@@ -151,6 +215,7 @@ export function useTagfetchIqdb() {
 
   function select(id: string): void {
     selectedId.value = id
+    replaceNotice.value = ''
     resetResult()
   }
 
@@ -166,6 +231,9 @@ export function useTagfetchIqdb() {
     pendingTags.value = []
     savedMessage.value = ''
     saveError.value = ''
+    replaceMatch.value = null
+    replaceResult.value = null
+    replaceError.value = ''
   }
 
   /** Run the lookup. `title`/`waiting` are localised by the caller (dock copy). */
@@ -279,6 +347,65 @@ export function useTagfetchIqdb() {
     }
   }
 
+  // ── Replace the sample with the hit's original ────────────────────────────
+  //
+  // Destructive on press: the sample goes to `.mv-trash/`. The confirmation
+  // dialog exists for that reason, and it stays open on a partial failure so
+  // the step that failed is readable instead of vanishing with the row.
+
+  function openReplace(match: IqdbMatch): void {
+    if (!canReplace(match) || replacing.value) return
+    replaceMatch.value = match
+    replaceResult.value = null
+    replaceError.value = ''
+    replaceNotice.value = ''
+  }
+
+  function closeReplace(): void {
+    if (replacing.value) return
+    replaceMatch.value = null
+    replaceResult.value = null
+    replaceError.value = ''
+  }
+
+  async function confirmReplace(): Promise<void> {
+    const item = selected.value
+    const match = replaceMatch.value
+    if (!item || !match || replacing.value) return
+    replacing.value = true
+    replaceError.value = ''
+    replaceResult.value = null
+    try {
+      const result = await replaceIqdbSample({
+        sample_id: item.id,
+        site: serviceKey(match.service),
+        post_id: postIdFor(match),
+        post_url: match.post_url,
+      })
+      replaceResult.value = result
+      if (!result.ok) {
+        // The server executed the flow; `error` names the step. Keep the
+        // dialog open — closing it would hide which step stopped.
+        replaceError.value = result.error || 'replace_failed'
+        return
+      }
+      replaceNotice.value = 'replaceDone'
+      // The sample is in trash, so its row must leave the picker. The gallery is
+      // another SPA and will show the new file on its next load.
+      samples.value = samples.value.filter((sample) => sample.id !== item.id)
+      samplesTotal.value = Math.max(0, samplesTotal.value - 1)
+      selectedId.value = ''
+      resetResult()
+      replaceMatch.value = null
+      void loadSamples()
+      void useUntagged().load()
+    } catch (err) {
+      replaceError.value = err instanceof Error ? err.message : String(err)
+    } finally {
+      replacing.value = false
+    }
+  }
+
   return {
     samples,
     samplesTotal,
@@ -299,6 +426,15 @@ export function useTagfetchIqdb() {
     saving,
     savedMessage,
     saveError,
+    replaceMatch,
+    replacing,
+    replaceResult,
+    replaceError,
+    replaceNotice,
+    replaceStepOrder,
+    failedReplaceStep,
+    replaceBlockedReason,
+    canReplace,
     loadSamples,
     select,
     resetResult,
@@ -308,5 +444,8 @@ export function useTagfetchIqdb() {
     togglePending,
     propose,
     saveTags,
+    openReplace,
+    closeReplace,
+    confirmReplace,
   }
 }

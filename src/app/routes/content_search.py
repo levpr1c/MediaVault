@@ -231,6 +231,72 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
     return {'task_id': task_id}
 
 
+@content_search_router.post('/api/content-mgmt/iqdb/replace-sample', response_model=dict)
+async def api_iqdb_replace_sample(request: Request, user: dict = Depends(require_server_download())):
+    """IQDB hit → trash the sample, download the original, classify it.
+
+    Body: ``{sample_id, site, post_id?, post_url?}``. ``post_id`` may be omitted
+    when ``post_url`` carries a numeric post number; the URL itself is never
+    fetched (the site client resolves the file URL, and that URL then goes
+    through the existing SSRF gate).
+
+    Refusals BEFORE anything moves are ordinary ``{'error': snake}`` responses
+    (400/404/409/502). Once the sample has been trashed the answer is 200 with
+    per-step booleans, because a failed download is a partial result the owner
+    must see — not a hidden rollback.
+    """
+    try:
+        data = await request.json()
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        return JSONResponse(status_code=400, content={'error': 'invalid_json'})
+
+    sample_id = str(data.get('sample_id') or data.get('id') or '').strip()
+    site = str(data.get('site') or data.get('service') or '').strip()
+    post_id = str(data.get('post_id') or '').strip()
+    post_url = str(data.get('post_url') or data.get('url') or '').strip()
+    if not sample_id or not site:
+        return JSONResponse(status_code=400, content={'error': 'invalid_request'})
+
+    from .. import state as _state
+    from ..services.iqdb_replace import replace_sample
+
+    outcome = await replace_sample(
+        sample_id,
+        site,
+        post_id=post_id,
+        post_url=post_url,
+        settings=_state.settings,
+    )
+    if outcome.steps is None:
+        status = {
+            'sample_not_found': 404,
+            'sample_file_missing': 404,
+            'original_not_found': 404,
+            'not_on_site': 404,
+            'invalid_post_id': 400,
+            'unsupported_site': 400,
+            'no_credentials': 409,
+            'network_error': 502,
+            'bad_payload': 502,
+            'blocked_url': 502,
+            'media_dir_not_set': 400,
+        }.get(outcome.error or '', 409)
+        return JSONResponse(status_code=status, content=outcome.as_dict())
+
+    log.debug(
+        '[ContentSearch] iqdb replace',
+        sample_id=sample_id,
+        site=site,
+        post_id=outcome.post_id,
+        ok=outcome.ok,
+        error=outcome.error,
+        user=user.get('username', ''),
+    )
+    return outcome.as_dict()
+
+
 @content_search_router.get('/api/content-mgmt/search/task/{task_id}', response_model=TaskStatusResponse)
 async def api_content_search_task_status(task_id: str, request: Request, user: dict = Depends(require_auth)):
     """Return status of a background download task."""

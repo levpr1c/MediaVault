@@ -38,7 +38,7 @@ onMounted(() => {
 
 function handleRun() {
   if (isRunning.value) return
-  runTests()
+  void runTests()
 }
 
 function handleRetry() {

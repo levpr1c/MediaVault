@@ -2,6 +2,7 @@
 
 import { ref, reactive, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { requestJson } from '../../shared/api'
 
 // ─── Legacy types (backward-compat) ──────────────────────────────────────────
 
@@ -220,12 +221,12 @@ export function usePingTest() {
 
   // ── Multi-step source-test runner ──────────────────────────────────────────
 
-  function runTests(): () => void {
+  function runTests(): Promise<void> {
     // Validate selection
     const srcIds = Array.from(selectedSources.value)
     const testIds = Array.from(selectedTests.value)
     if (srcIds.length === 0 || testIds.length === 0) {
-      return () => {}
+      return Promise.resolve()
     }
 
     // Reset legacy state
@@ -244,15 +245,31 @@ export function usePingTest() {
     }
     runningSources.value = new Set()
 
-    const sourcesParam = srcIds.join(',')
-    const testsParam = testIds.join(',')
-    const tagParam = encodeURIComponent(customTag.value || 'cat')
-    const es = new EventSource(
-      `/api/admin-vue/source-test?sources=${encodeURIComponent(sourcesParam)}&tests=${encodeURIComponent(testsParam)}&tag=${tagParam}`,
-    )
+    // POST first: this is where the run is authorised (CSRF-covered) and where
+    // the one-time token comes from. The SSE GET refuses to start probes
+    // without that token, which is what keeps a cross-site GET (EventSource can
+    // only GET) from triggering outbound network work.
+    return (async () => {
+      let es: EventSource
+      try {
+        const { token } = await requestJson<{ token: string }>('/api/admin-vue/source-test/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sources: srcIds,
+            tests: testIds,
+            tag: customTag.value || 'cat',
+          }),
+        })
+        es = new EventSource(`/api/admin-vue/source-test?token=${encodeURIComponent(token)}`)
+      } catch (err) {
+        isRunning.value = false
+        loadError.value = err instanceof Error ? err.message : String(err)
+        return
+      }
 
-    es.onmessage = (event: MessageEvent) => {
-      const data: SSEEvent = JSON.parse(event.data)
+      es.onmessage = (event: MessageEvent) => {
+        const data: SSEEvent = JSON.parse(event.data)
 
       switch (data.status) {
         case 'started':
@@ -358,17 +375,17 @@ export function usePingTest() {
       }
     }
 
-    es.onerror = () => {
-      es.close()
-      isRunning.value = false
-    }
+      es.onerror = () => {
+        es.close()
+        isRunning.value = false
+      }
 
-    const doCleanup = () => {
-      es.close()
-      isRunning.value = false
-    }
-    cleanupFn = doCleanup
-    return doCleanup
+      const doCleanup = () => {
+        es.close()
+        isRunning.value = false
+      }
+      cleanupFn = doCleanup
+    })()
   }
 
   function cancelTests(): void {

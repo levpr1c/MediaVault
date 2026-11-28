@@ -39,7 +39,7 @@ tag-aliases (4 в `tag_aliases.py` + `/api/tags/resolve`), и ещё один �
 | `comics/` | 888 | 16 | сабпакет: `__init__` 153/2, `crud` 319/8, `tags` 220/4, `metadata` 148/2, `common` 48/0. `tags.py:79-88` пишет comic-СТРАНИЦЫ в `files` с реальными PIL-размерами (только изображения), так что `?folder=comics` учитывает размеры; у каталога `comics`/`comic_pages` размеров НЕТ, и до `/api/gallery` он не доходит |
 | `tag_aliases.py` ~~209 / 4~~ | — | **УДАЛЁН** вместе с фичей tag-aliases: `GET/POST/DELETE /api/tag-aliases`, `POST /api/tag-aliases/fetch` (импорт с Danbooru), `_ALIAS_SOURCES`, `_MAX_FETCH_PAGES`. Таблица `tag_aliases` и ORM-модель `TagAlias` остались (никогда не DROP TABLE), но в 0 строк и без писателя/читателя |
 | `metrics.py` | 171 | 3 | `/metrics`, `/api/admin/metrics`, history. Также экспортирует `register_metrics_middleware` (вызывается из `app/__init__.py:300-301`) |
-| `admin_vue.py` | 157 | 5 | шелл `/admin`, `/api/admin-vue/{sources,ping-test,source-test}`; SSE-генераторы живут в `services/source_testing_streams.py` |
+| `admin_vue.py` | 189 | 5 | шелл `/admin`, `/api/admin-vue/{sources,source-test}`; тест источников — POST `.../source-test/start` (под CSRF) выдаёт одноразовый привязанный к юзеру токен, а SSE-GET `.../source-test?token=` без него 403 (кросс-сайтовый GET сеть не запускает); SSE-генераторы живут в `services/source_testing_streams.py` |
 | `tagfetch_comics.py` | 120 | 5 | `/api/comics/auto-tagfetch`, enrich-metadata, auto-fetch, auto-fetch-gallery, auto-fetch-all. 5 sync-вызовов `_admin_required(request)` |
 | `tags.py` | 108 | 3 | `/api/tags`, bulk, autocomplete. `/api/tags/resolve` удалён вместе с `services/tag_resolver.py` |
 | `vault.py` | 73 | 3 | Супервайзер Cryptomator: `/api/vault/{status,unlock,lock}` |

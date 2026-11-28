@@ -979,3 +979,58 @@ a:hover {
     animation: none !important;
   }
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ТЕЛЕФОН: ОДНА ФОРМА НА ВСЮ ШАПКУ (2026-11-29).
+
+   Владелец: «кнопки сделаны херово, вообще везде в хедерах на мобиле». На
+   телефоне пункты `.admin-nav-item` были ГОЛЫМИ (только hover-заливка) рядом с
+   коробками `.admin-theme-btn` / `.admin-lang-btn` — две формы в одном ряду,
+   и у голого пункта нет своего hit-area. Здесь пункт получает ТУ ЖЕ плашку,
+   44×44, что и кнопки справа: 1px `--border`, `--surface2`, `--radius`, иконка
+   по центру. Кнопки действий в этом же ряду уже 44×44 с этим рецептом (правило
+   в `AdminApp.vue`, `@media (max-width: 560px)`), так что менять их не нужно.
+
+   Почему файл, а не scoped-блок `AdminApp.vue`: `.admin-nav-item` объявлен в
+   scoped-стиле, а `.admin-shell` в селекторе поднимает специфичность до 0,3,0 —
+   ровно тот приём, которым `content-mgmt/ContentMgmtApp.vue` уже перебивает
+   собственный scoped-слой AppHeader (там это записано на месте).
+
+   Шесть пунктов + четырьмя кнопками в 390px не живут, поэтому лента `.admin-nav`
+   по-прежнему скроллится ВНУТРИ шапки (это поведение было и остаётся) — сама
+   шапка за вьюпорт не выходит.
+   ══════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 599.98px) {
+  .admin-shell .admin-header .admin-nav-item {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface2);
+    color: var(--text2);
+  }
+
+  /* Активный пункт — та же плашка, только залитая акцентом: состояние не
+     должно исчезнуть вместе с голым фоном. */
+  .admin-shell .admin-header .admin-nav-item--active,
+  .admin-shell .admin-header .admin-nav-item[aria-current='page'] {
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+    background: var(--accent-glow);
+    color: var(--accent);
+  }
+
+  .admin-shell .admin-header .admin-nav-item:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .admin-shell .admin-header .admin-nav-item svg {
+    width: 20px;
+    height: 20px;
+  }
+}

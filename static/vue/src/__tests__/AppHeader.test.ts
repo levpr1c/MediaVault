@@ -74,13 +74,17 @@ describe('AppHeader — 3 кнопки справа', () => {
   it('рендерит тему, язык и home (и только их в .app-actions)', () => {
     const w = mountHeader()
     const actions = w.get('.app-actions')
-    // Тема: кнопка с data-ripple + ref themeBtnRef
-    expect(actions.findAll('button').length).toBe(2) // тема + язык
+    // Тема + язык + телефонный триггер группы действий (`⋯`). Триггер в DOM
+    // всегда, но на десктопе он `display: none` — телефон без него не открыл бы
+    // список действий (см. «ОДНА ФОРМА НА ВСЮ ШАПКУ» в AppHeader.vue).
+    expect(actions.findAll('button').length).toBe(3)
     expect(actions.get('button[data-ripple]').attributes('aria-label')).toBe('Theme')
-    // Язык: кнопка с locale.toUpperCase()
-    expect(actions.findAll('button')[1].text()).toBe('EN')
+    // Язык: кнопка с locale.toUpperCase() в токене, подпись — для телефонного
+    // списка (на десктопе span подписи не виден).
+    expect(actions.get('.app-btn-value').text()).toBe('EN')
     // Home: обычная ссылка на корень (не RouterLink)
     expect(actions.find('a[href="/"]').exists()).toBe(true)
+    expect(actions.find('[data-testid="header-actions-toggle"]').exists()).toBe(true)
   })
 
   it('кнопка языка переключает локаль: EN → RU (localStorage + кука + lang + событие)', async () => {

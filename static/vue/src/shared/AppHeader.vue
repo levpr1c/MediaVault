@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, type Component } from 'vue'
+import { computed, onBeforeUnmount, onUnmounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { PhEye, PhEyeSlash, PhHouse, PhMoonStars, PhSunDim } from '@phosphor-icons/vue'
+import { PhDotsThree, PhEye, PhEyeSlash, PhHouse, PhMoonStars, PhSunDim, PhX } from '@phosphor-icons/vue'
 import { useThemeWave } from './fx/themeWave'
 import { sfwEnabled, toggleSfwEnabled } from './sfw'
 import BrandWordmark from './BrandWordmark.vue'
@@ -34,6 +34,24 @@ import BrandWordmark from './BrandWordmark.vue'
  * пропом, а settings и content-mgmt — нет: у content-mgmt свой `SfwToggle` в
  * слоте #actions, а второй тумблер одного флага в одной шапке — это два хозяина
  * одного состояния. settings не рисует медиа вовсе.
+ *
+ * ── ТЕЛЕФОН: ОДНА ФОРМА НА ВСЮ ШАПКУ (2026-11-29) ───────────────────────────
+ * Владелец: «кнопки сделаны херово, вообще везде в хедерах на мобиле». Дефект
+ * виден на 390px: пункты навигации — голые иконки без плашки и без своего
+ * hit-area (padding 7/12, высота ~34), а действия — коробки 32×32. Две формы в
+ * одном ряду и два веса.
+ *
+ * Выбранный язык: **каждый контрол шапки — плашка 44×44** (класс `hdr-plate`,
+ * один рецепт ниже). В mediavault это 4 пункта + 4 действия = 8 плашек, и
+ * 390px их не вмещают (8×44 + зазоры + бренд + паддинги = 460 > 390), поэтому
+ * здесь вступает ВТОРАЯ половина языка: **действия уходят за одну
+ * плашку-переполнение** (`⋯`), которая раскрывает тот же список строками по 44
+ * с подписями. Плашка остаётся одна и та же, ряд не раздваивается. Замер на
+ * 390: бренд + 4 плашки-назначения + 1 плашка-действия = 310px.
+ *
+ * ≥600px не меняется: `.app-act-list` — `display: contents` (дети остаются
+ * flex-элементами `.app-actions`, порядок и зазоры прежние), триггер не
+ * рендерится. Высота 56px не тронута.
  * ───────────────────────────────────────────────────────────── */
 
 type AppId = 'mv' | 'cm'
@@ -87,6 +105,48 @@ function onThemeWavePeak(): void {
 }
 
 useThemeWave(themeBtnRef, onThemeWavePeak)
+
+/* ── Плашка-переполнение (телефон). Открывает группу действий списком ────────
+   Только ≤599.98px: на десктопе `.app-act-list` — `display: contents`, а этот
+   триггер вообще не отрисован, так что состояние `open` там ничего не значит.
+   Закрытие: повторный клик, клик мимо, Escape. Слушатели вешаются на время
+   открытия, а не на монтирование, чтобы попап не мог ловить клики всей
+   страницы, пока он закрыт. */
+const actionsOpen = ref(false)
+const actionsRef = ref<HTMLElement | null>(null)
+
+function closeActions(): void {
+  actionsOpen.value = false
+}
+
+function toggleActions(): void {
+  actionsOpen.value = !actionsOpen.value
+}
+
+function onDocPointerDown(event: PointerEvent): void {
+  const root = actionsRef.value
+  if (root && event.target instanceof Node && root.contains(event.target)) return
+  closeActions()
+}
+
+function onKeyDown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeActions()
+}
+
+watch(actionsOpen, (open) => {
+  if (open) {
+    document.addEventListener('pointerdown', onDocPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+  } else {
+    document.removeEventListener('pointerdown', onDocPointerDown)
+    document.removeEventListener('keydown', onKeyDown)
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown)
+  document.removeEventListener('keydown', onKeyDown)
+})
 
 /* ── Локаль: единый механизм legacy (localStorage + кука + documentElement.lang
    + событие languageChanged — его слушают легаси-скрипты, home.html:352). ── */
@@ -150,38 +210,73 @@ onUnmounted(() => {
       <slot name="nav" />
     </nav>
 
-    <div class="app-actions">
-      <slot name="actions" />
+    <div class="app-actions" ref="actionsRef">
+      <div id="app-act-list" class="app-act-list" :class="{ 'app-act-list--open': actionsOpen }">
+        <!-- Слот #actions живёт ВНУТРИ группы: на десктопе `display: contents`
+             сохраняет прежний порядок «слот → стандартные кнопки», на телефоне
+             слот уезжает в тот же список, что и остальные действия. -->
+        <slot name="actions" />
+        <button
+          v-if="sfw"
+          class="app-btn hdr-plate"
+          :class="{ 'app-btn--on': sfwEnabled }"
+          type="button"
+          :title="t('mv.gallery.sfwLabel')"
+          :aria-label="t('mv.gallery.sfwLabel')"
+          :aria-pressed="sfwEnabled ? 'true' : 'false'"
+          data-testid="sfw-toggle"
+          data-ripple
+          @click="toggleSfwEnabled()"
+        >
+          <component :is="sfwIcon" />
+          <span class="app-btn-label">{{ t('mv.gallery.sfwLabel') }}</span>
+        </button>
+        <button
+          class="app-btn hdr-plate"
+          type="button"
+          :title="t('settings.theme.label')"
+          :aria-label="t('settings.theme.label')"
+          ref="themeBtnRef"
+          data-ripple
+        >
+          <component :is="themeIcon" />
+          <span class="app-btn-label">{{ t('settings.theme.label') }}</span>
+        </button>
+        <button
+          class="app-btn hdr-plate"
+          type="button"
+          :title="t('settings.language.label')"
+          :aria-label="t('settings.language.label')"
+          data-ripple
+          @click="toggleLocale"
+        >
+          <span class="app-btn-value">{{ locale.toUpperCase() }}</span>
+          <span class="app-btn-label">{{ t('settings.language.label') }}</span>
+        </button>
+        <a
+          class="app-btn hdr-plate"
+          href="/"
+          :title="t('admin.nav.home')"
+          :aria-label="t('admin.nav.home')"
+          data-ripple
+        >
+          <PhHouse />
+          <span class="app-btn-label">{{ t('admin.nav.home') }}</span>
+        </a>
+      </div>
+      <!-- Телефонный триггер: одна плашка той же формы, что и всё остальное. -->
       <button
-        v-if="sfw"
-        class="app-btn"
-        :class="{ 'app-btn--on': sfwEnabled }"
+        class="app-btn hdr-plate app-act-trigger"
         type="button"
-        :title="t('mv.gallery.sfwLabel')"
-        :aria-label="t('mv.gallery.sfwLabel')"
-        :aria-pressed="sfwEnabled ? 'true' : 'false'"
-        data-testid="sfw-toggle"
-        data-ripple
-        @click="toggleSfwEnabled()"
+        :title="t('admin.access.actions')"
+        :aria-label="t('admin.access.actions')"
+        :aria-expanded="actionsOpen ? 'true' : 'false'"
+        aria-controls="app-act-list"
+        data-testid="header-actions-toggle"
+        @click="toggleActions()"
       >
-        <component :is="sfwIcon" />
+        <component :is="actionsOpen ? PhX : PhDotsThree" />
       </button>
-      <button
-        class="app-btn"
-        type="button"
-        :title="t('settings.theme.label')"
-        :aria-label="t('settings.theme.label')"
-        ref="themeBtnRef"
-        data-ripple
-      >
-        <component :is="themeIcon" />
-      </button>
-      <button class="app-btn" type="button" data-ripple @click="toggleLocale">
-        {{ locale.toUpperCase() }}
-      </button>
-      <a class="app-btn" href="/" :title="t('admin.nav.home')" :aria-label="t('admin.nav.home')" data-ripple>
-        <PhHouse />
-      </a>
     </div>
   </header>
 </template>
@@ -353,6 +448,167 @@ onUnmounted(() => {
 .app-btn svg {
   width: 18px;
   height: 18px;
+}
+
+/* Подпись контрола: живёт в разметке всегда, но видна ТОЛЬКО в телефонном
+   списке действий, где строка имеет место для слова. На десктопе плашка —
+   иконка 32×32, и `display: none` держит её прежней. */
+.app-btn-label {
+  display: none;
+}
+
+/* Фокус на плашке: `:focus-visible` рисуется по границе самой плашки, поэтому
+   одинаково читается на иконке, на слове RU и на триггере ⋯. */
+.app-btn:focus-visible,
+.app-nav :deep(a):focus-visible,
+.app-header :deep(.hdr-plate):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* ── Группа действий ────────────────────────────────────────────────────────
+   Десктоп: `display: contents` — дети `.app-act-list` остаются flex-элементами
+   `.app-actions` с прежним gap/порядком, а триггер не отрисован вовсе. Выше
+   600px этот файл ведёт себя как до появления обёртки. */
+.app-act-list {
+  display: contents;
+}
+
+.app-act-trigger {
+  display: none;
+}
+
+/* ── ТЕЛЕФОН: одна форма, 44×44 ─────────────────────────────────────────────
+   Все контролы шапки — пункты навигации (класс `hdr-plate` из слота) и кнопки
+   действий — получают ОДИН рецепт: 44×44, 1px `--border`, `--surface2`,
+   `--radius`, иконка 18. Размер взят из 44px-минимума тач-цели, который в этом
+   дереве уже держат `.admin-nav-item` / `.cm-nav-item` / `.st-btn`.
+
+   Специфичность 0,3,0 (`.app-header` + контейнер + класс) намеренно выше
+   собственных правил слотов: `.mv-nav-link` (0,2,0, padding 7/12, без рамки) и
+   `.cm-nav-item`, приезжающих отдельным чанком ПОЗЖЕ этого файла. Тот же
+   приём — «класс оболочки ради специфичности» — записан в
+   `content-mgmt/ContentMgmtApp.vue`. */
+@media (max-width: 599.98px) {
+  .app-header {
+    gap: 6px;
+    padding: 0 8px;
+    /* Список действий обязан перекрывать контент под шапкой, а контент у
+       каждой сборки свой: у content-mgmt липкий хром — `--z-sticky: 150`,
+       у галереи `.gv-chrome` — 1. Шапка встаёт над ними; модалки, лайтбокс и
+       тосты остаются выше (у cm `--z-modal: 4000` … `--z-toast: 10000`), так
+       что раскрытый список не спорит с диалогами. */
+    position: relative;
+    z-index: 250;
+  }
+
+  /* Бренд — не контрол, а подпись продукта (пасхалка), поэтому плашки у него
+     нет: владелец просил «убрать выделение» ровно за это (ContentMgmtApp.vue).
+     Но hit-area 44×44 остаётся. */
+  .app-header .app-brand {
+    gap: 6px;
+    padding: 0 2px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .app-header .app-nav {
+    gap: 4px;
+    margin-left: 4px;
+  }
+
+  .app-header .app-actions {
+    gap: 6px;
+    position: relative;
+  }
+
+  .app-header .app-nav :deep(.hdr-plate),
+  .app-header .app-actions :deep(.hdr-plate) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface2);
+    color: var(--text2);
+    overflow: hidden; /* чернила ripple не выходят за плашку */
+  }
+
+  .app-nav :deep(.hdr-plate) svg,
+  .app-actions :deep(.hdr-plate) svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  /* Список действий закрыт — виден только триггер. */
+  .app-act-list {
+    display: none;
+  }
+
+  .app-act-trigger {
+    display: inline-flex;
+  }
+
+  .app-act-list--open {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 208px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+  }
+
+  /* В раскрытом списке та же плашка становится строкой: та же рамка, та же
+     заливка, тот же радиус — меняется только длина. Подпись показывается. */
+  .app-actions :deep(.app-act-list--open .hdr-plate) {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0 12px;
+  }
+
+  /* Слот #actions (content-mgmt: `SfwToggle`) приезжает своим классом
+     `.cm-theme-btn`, а не плашкой — в списке он тоже обязан стать строкой
+     ТОЙ ЖЕ плашки: та же рамка, та же заливка, тот же радиус. */
+  .app-actions :deep(.app-act-list--open > *) {
+    width: 100%;
+    min-width: 0;
+    height: 44px;
+    justify-content: flex-start;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface2);
+    color: var(--text2);
+  }
+
+  .app-btn-label {
+    display: inline;
+    font-size: 14px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .app-btn-value {
+    font-size: 13px;
+    font-weight: 700;
+    min-width: 24px;
+    text-align: center;
+  }
 }
 
 /* ── ТЕЛЕФОН: шапка обязана влезать в 360px ────────────────────────────────

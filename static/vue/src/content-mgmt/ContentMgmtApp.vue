@@ -159,7 +159,7 @@ onBeforeUnmount(() => {
           v-for="item in headerNavItems"
           :key="item.path"
           :to="item.path"
-          class="cm-nav-item"
+          class="cm-nav-item hdr-plate"
           :title="t(item.labelKey)"
           :aria-label="t(item.labelKey)"
         >

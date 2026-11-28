@@ -79,7 +79,7 @@ const navLinks: NavLink[] = [
           v-for="link in navLinks"
           :key="link.href"
           :href="link.href"
-          class="mv-nav-link"
+          class="mv-nav-link hdr-plate"
           :title="t(link.labelKey)"
           :aria-label="t(link.labelKey)"
         >

@@ -75,7 +75,8 @@ describe('MediaVaultApp — навигация (C1)', () => {
     const w = mountApp()
     const actions = w.get('.app-actions')
     // тема + язык + четвёртая, SFW (единственный тумблер маски — в шапке)
-    expect(actions.findAll('button').length).toBe(3)
+    // + телефонный триггер группы действий (`⋯`, на десктопе `display: none`).
+    expect(actions.findAll('button').length).toBe(4)
     expect(actions.find('[data-testid="sfw-toggle"]').exists()).toBe(true)
     expect(actions.find('a[href="/"]').exists()).toBe(true)
   })

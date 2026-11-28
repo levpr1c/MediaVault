@@ -3234,3 +3234,81 @@ html[data-no-effects] .portal-steps .step,
 html[data-no-effects] .portal-radio label {
   transition: none !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ТЕЛЕФОН: ОДНА ФОРМА НА ВСЮ ШАПКУ (2026-11-29).
+
+   Владелец: «кнопки сделаны херово, вообще везде в хедерах на мобиле».
+   Тулбар портала держал ДВЕ формы в одном ряду: тема и язык — прямоугольники
+   32px на `--radius: 8px`, а аккаунт — круг 40px. На телефоне все три становятся
+   одной плашкой 44×44 на `--radius-sm` (12px), т.е. в языке портала (20/12 —
+   его шкала радиусов; 999px остаются за счётными бейджами).
+
+   Стоит ПОСЛЕ замороженного региона портала (см. маркер выше) по соглашению
+   этого файла: регион байт-в-байт цел, а `.v2c-toolbar` / `.v2c-brand` /
+   `.v2c-acct-btn` живут внутри него. Плюс `@media (max-width: 430px)` поджимает
+   вордмарк: с плашками 44 на 360px подпись и тулбар иначе сходятся вплотную.
+   ══════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 599.98px) {
+  .portal-toolbar {
+    top: 12px;
+    right: 12px;
+    gap: 6px;
+  }
+
+  .portal-toolbar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    padding: 0;
+    border: 1px solid var(--toolbar-btn-border, var(--glass-border));
+    border-radius: var(--radius-sm);
+    background: var(--toolbar-btn-bg, var(--glass-bg));
+    color: var(--fg);
+    font-size: 13px;
+  }
+
+  .portal-toolbar button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .v2c-toolbar {
+    top: 12px;
+    right: 12px;
+    gap: 6px;
+  }
+
+  .v2c-brand {
+    top: 12px;
+    left: 12px;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 430px) {
+  .v2c-brand {
+    gap: 6px;
+  }
+
+  .v2c-wordmark {
+    font-size: 15px;
+  }
+
+  .v2c-portal-badge {
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    padding: 2px 7px;
+  }
+}
+
+/* Ещё уже (360px): вордмарк и три плашки расходятся на волосок. Блок идёт
+   ПОСЛЕ 430px намеренно — та же специфичность, решает порядок в источнике. */
+@media (max-width: 380px) {
+  .v2c-wordmark {
+    font-size: 14px;
+  }
+}

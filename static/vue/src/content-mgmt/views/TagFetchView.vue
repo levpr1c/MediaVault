@@ -17,8 +17,18 @@
  *   · `initTagfetchJobs()` — the dock registry and the auto-scan runner, which
  *     needs `media_dir` from `/api/settings` and must outlive the folder mode;
  *   · the dock height published as `--tfp-dock-h`.
+ *
+ * THE NUMBERS ARE A SNAPSHOT OF A SCOPED SET, AND THE PAGE NOW SAYS BOTH. A full
+ * library scan (`tasks/scan_full.py`) rebuilds the database folder by folder, so
+ * mid-scan the counts describe only the folders it has reached;
+ * `useLibraryScan()` polls `/api/admin/scan-progress` for that state and the strip
+ * prints one line about it. The set also has a COMICS SCOPE: 1688 of the live
+ * 3054 rows are comic pages the queue hides by default, so the strip labels that
+ * scope and can widen it (`useUntagged().includeComics`, the flag the request
+ * actually sent). When the scan falls idle both figures are re-read — a promise
+ * that «числа вырастут» has to be kept, not just made.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import TagFetchModeBar from '../components/tagfetch/portal/TagFetchModeBar.vue'
@@ -31,6 +41,7 @@ import TagFetchLibraryStrip from '../components/tagfetch/portal/TagFetchLibraryS
 import { DEFAULT_MODE, PORTAL_MODES } from '../components/tagfetch/portal/modes'
 import type { PortalMode } from '../components/tagfetch/portal/modes'
 import { useUntagged } from '../composables/useUntagged'
+import { useLibraryScan } from '../composables/useLibraryScan'
 import { initTagfetchJobs, useTagfetchJobs } from '../composables/useTagfetchJobs'
 import { errorText } from '../utils'
 
@@ -47,7 +58,8 @@ function modeFromQuery(raw: unknown): PortalMode | null {
 const mode = ref<PortalMode>(modeFromQuery(route.query.mode) ?? DEFAULT_MODE)
 
 // The queue singleton: created here so its poll binds to the page's lifetime.
-const { counts, loading: queueLoading, error: queueError, load } = useUntagged()
+const { counts, loading: queueLoading, error: queueError, includeComics, load, setIncludeComics } =
+  useUntagged()
 
 const { jobs, running } = useTagfetchJobs()
 
@@ -81,6 +93,22 @@ async function loadFilesTotal(): Promise<void> {
     // The strip simply omits the figure; it never prints an estimate.
   }
 }
+
+// ── is the library being rebuilt? → one line next to the counts ─────────────
+
+const { scan } = useLibraryScan()
+
+// A finished scan changed the database, so the snapshot it left behind has to
+// be re-read: the strip's «числа вырастут» would be a lie otherwise.
+watch(
+  () => scan.value.active,
+  (active, wasActive) => {
+    if (wasActive && !active) {
+      void load()
+      void loadFilesTotal()
+    }
+  },
+)
 
 // ── dock height → page padding ──────────────────────────────────────────────
 
@@ -126,7 +154,14 @@ onMounted(async () => {
       </button>
     </header>
 
-    <TagFetchLibraryStrip :counts="counts" :files-total="filesTotal" :error="queueError" />
+    <TagFetchLibraryStrip
+      :counts="counts"
+      :files-total="filesTotal"
+      :error="queueError"
+      :scan="scan"
+      :include-comics="includeComics"
+      @toggle-scope="setIncludeComics(!includeComics)"
+    />
 
     <!-- `v-show` on the untagged mode would keep its poll alive in every other
          mode; the queue singleton lives above, so a remount reads the same

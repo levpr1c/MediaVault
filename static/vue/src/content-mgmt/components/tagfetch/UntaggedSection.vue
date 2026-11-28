@@ -20,10 +20,12 @@
  * other content-mgmt surface (`data-sfw-mask` on the cell, the veil inside a
  * positioned parent, reveal on the control underneath). No second mask.
  *
- * COMIC PAGES ARE OUT, ALWAYS (owner's call, 2026-11-25: «тут не должны быть
+ * COMIC PAGES ARE OUT BY DEFAULT (owner's call, 2026-11-25: «тут не должны быть
  * страницы комиксов»). They are pages of an archive, not standalone files, so
- * `useUntagged` now sends `include_comics=false` and there is no switch to widen
- * the set back. A page that needs tagging is tagged as part of its archive.
+ * `useUntagged` sends `include_comics=false` unless the reader widens the scope.
+ * That switch is the strip on the landing (`TagFetchLibraryStrip`), which labels
+ * the scope it states — this section shows the same numbers, so it shows the same
+ * set. A page that needs tagging is tagged as part of its archive.
  */
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'

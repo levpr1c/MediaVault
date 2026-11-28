@@ -599,7 +599,12 @@
         "title": "Tags",
         "ways": "Modes",
         "library": "Library",
-        "filesTotal": "files: {n}",
+        "ofTotal": "of {n} in the library",
+        "comicsOut": "comics excluded",
+        "comicsIn": "comics included",
+        "comicsToggle": "Include comic pages",
+        "scanLine": "Scanning: {done} / {total} folders — numbers will grow",
+        "scanLineOpen": "The library is being scanned — numbers will grow",
         "noTags": "without tags",
         "tabs": {
           "search": "By tags",

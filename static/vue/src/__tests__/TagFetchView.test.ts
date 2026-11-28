@@ -8,6 +8,9 @@
  *     the only route state this screen adds;
  *   · the numbers above the tabs are the SERVER's — this suite answers with
  *     unusual counts (7 / 3 / 4) precisely so a client-side recount cannot pass;
+ *   · the strip prints the count as «without tags · of N in the library» and says
+ *     so in one line while a library scan is rebuilding the database — the line
+ *     explains the numbers and gates nothing;
  *   · no question-asking hero («Что сделать с файлами?», «Пять способов · одна
  *     библиотека») is back.
  *
@@ -127,8 +130,68 @@ describe('TagFetchView — the tools', () => {
     expect(strip.text()).toContain(String(COUNTS.all))
     expect(strip.text()).toContain(String(COUNTS.never_fetched))
     expect(strip.text()).toContain(String(COUNTS.no_match))
-    // The library total comes from /api/gallery's own `total`.
-    expect(strip.text()).toContain('2832')
+    // The library total comes from /api/gallery's own `total` — as the
+    // DENOMINATOR of «без тегов», so a partial count cannot pass for the whole.
+    expect(strip.text()).toContain('of 2832 in the library')
+  })
+
+  it('names the comics scope of the number and flips it on click', async () => {
+    const w = await mountPortal()
+
+    const scope = w.find('.tfl-scope')
+    expect(scope.exists()).toBe(true)
+    expect(scope.text()).toBe(en.cm.tagfetch.portal.comicsOut)
+    expect(scope.attributes('aria-pressed')).toBe('false')
+    // The request states the scope the label names.
+    const urls = calls.filter((c) => c.url.startsWith('/api/tagfetch/untagged')).map((c) => c.url)
+    expect(urls.at(-1)).toContain('include_comics=false')
+
+    await scope.trigger('click')
+    await flushPromises()
+
+    expect(w.find('.tfl-scope').text()).toBe(en.cm.tagfetch.portal.comicsIn)
+    expect(w.find('.tfl-scope').attributes('aria-pressed')).toBe('true')
+    const after = calls.filter((c) => c.url.startsWith('/api/tagfetch/untagged')).map((c) => c.url)
+    expect(after.at(-1)).toContain('include_comics=true')
+  })
+
+  it('says a library scan is running, and still leaves «Прогнать» usable', async () => {
+    // The 2026-11-28 report: a full library scan was on folder 4 of 1328 while
+    // the strip showed a four-folder snapshot as if it were the library.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const u = String(url)
+        calls.push({ url: u, init })
+        if (u.startsWith('/api/admin/scan-progress')) {
+          return jsonResponse({
+            status: 'full_scan',
+            type: 'full',
+            total_folders: 1328,
+            folders_done: 4,
+            current_folder: 'Downloads/Rule34',
+            error: '',
+          })
+        }
+        if (u.startsWith('/api/settings')) return jsonResponse({ media_dir: '/media' })
+        if (u.startsWith('/api/tagfetch/untagged')) return jsonResponse(untaggedPayload())
+        if (u.startsWith('/api/tagfetch/retry/status')) return jsonResponse({ active: null, jobs: [] })
+        if (u.startsWith('/api/gallery')) return jsonResponse({ items: [], total: 2832 })
+        return jsonResponse({})
+      }),
+    )
+
+    const w = await mountPortal()
+
+    const line = w.find('.tfl-scan')
+    expect(line.exists()).toBe(true)
+    expect(line.text()).toMatch(/4\s*\/\s*1328/)
+    expect(line.text()).toContain('folders')
+
+    // The note explains the numbers; it does not gate the work.
+    const run = w.find('.tbk-primary')
+    expect(run.exists()).toBe(true)
+    expect(run.attributes('disabled')).toBeUndefined()
   })
 
   it('switches the lens in place and mirrors it in ?mode=', async () => {

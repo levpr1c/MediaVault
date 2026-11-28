@@ -12,13 +12,21 @@
  * as `items` (services/tagfetch_ops.list_untagged), which is why the two numbers
  * in the section headline cannot contradict the rows underneath them.
  *
- * COMIC PAGES ARE ALWAYS EXCLUDED (owner's call, 2026-11-25: «тут не должны быть
- * страницы комиксов»). 1251 rows in the live corpus are pages inside a comic
- * archive, and only the `comic_pages` table tells them apart — 1200 of them sit
- * under `Downloads/HentaiChan/…` with `source_site` NULL. A page is tagged by its
- * archive, not as a standalone file, so the query states `include_comics: false`
- * on both wires (the listing AND the retry body) and there is no switch that can
- * widen it: the request that states its scope cannot drift from the screen.
+ * COMIC PAGES ARE OUT BY DEFAULT, AND THE PAGE'S SCOPE SAYS SO (owner's call,
+ * 2026-11-25: «тут не должны быть страницы комиксов»). 1251 rows in the live
+ * corpus are pages inside a comic archive, and only the `comic_pages` table
+ * tells them apart — 1200 of them sit under `Downloads/HentaiChan/…` with
+ * `source_site` NULL. A page is tagged by its archive, not as a standalone file,
+ * so `include_comics` defaults to FALSE.
+ *
+ * IT IS STILL A SCOPE, NOT A LAW (2026-11-28). The backend has always taken the
+ * flag (`routes/tagfetch.py:418`, `:454`), and the counts, the folder totals and
+ * the retry derivation all follow it — «so the toggle cannot lie» in the route's
+ * own words. What was missing was the switch: the strip therefore read
+ * «1238 без тегов · из 3054 в базе» with no hint that 1688 comic pages sat
+ * outside the numerator. `includeComics` is that scope, it is stated on BOTH
+ * wires (the listing and the retry body), and the strip labels it. Widening it
+ * never hides a fact: the count grows, it does not change subject.
  *
  * WHY POLLING AND NOT SSE: the retry can accept thousands of paths and the
  * backend answers immediately with a task id, because a POST that streams would
@@ -138,8 +146,12 @@ function createUntagged() {
   const job = ref<RetryJob | null>(null)
   const retryError = ref<string>('')
   const retryPending = ref<boolean>(false)
+  /** The comics scope of the set: `false` hides comic pages (the default). */
+  const includeComics = ref<boolean>(false)
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
+  /** Guards against a slow answer for an older scope landing over a newer one. */
+  let loadSeq = 0
 
   const items = computed<UntaggedItem[]>(() => payload.value.items)
   const counts = computed<UntaggedCounts>(() => payload.value.counts)
@@ -163,26 +175,44 @@ function createUntagged() {
   }
 
   async function load(): Promise<void> {
+    const seq = ++loadSeq
     loading.value = true
     error.value = ''
     const params = new URLSearchParams({
       page: String(page.value),
       per_page: String(PER_PAGE),
-      // Explicit in both directions: the backend default is `false`, and this
-      // screen never asks for pages of a comic archive.
-      include_comics: 'false',
+      // Explicit in both directions: the backend default is `false`, and the
+      // request must state the same scope the strip is labelling.
+      include_comics: includeComics.value ? 'true' : 'false',
     })
     if (filter.value !== 'all') params.set('state', filter.value)
     if (folder.value) params.set('folder', folder.value)
     try {
       const resp = await fetch(`/api/tagfetch/untagged?${params.toString()}`)
       if (!resp.ok) throw new Error(await readError(resp))
-      payload.value = (await resp.json()) as UntaggedPayload
+      const data = (await resp.json()) as UntaggedPayload
+      // A newer scope/filter already answered: this snapshot describes a set the
+      // screen no longer shows.
+      if (seq !== loadSeq) return
+      payload.value = data
     } catch (err) {
+      if (seq !== loadSeq) return
       error.value = err instanceof Error ? err.message : String(err)
     } finally {
-      loading.value = false
+      if (seq === loadSeq) loading.value = false
     }
+  }
+
+  /**
+   * Widen or narrow the set to comic pages. Both wires follow: `load()` states
+   * the scope on the listing, `retry()` states it on the derived body, so a
+   * «перезапустить все N» can never target the set the listing hides.
+   */
+  function setIncludeComics(next: boolean): void {
+    if (includeComics.value === next) return
+    includeComics.value = next
+    page.value = 1
+    void load()
   }
 
   function setFilter(next: UntaggedFilter): void {
@@ -245,10 +275,11 @@ function createUntagged() {
    * «перезапустить все N» retries the N rows on screen. Never both: the backend
    * treats `paths` as the authority and ignores `state` when it is non-empty.
    *
-   * `include_comics: false` is on both shapes. The list cannot show a comic page,
-   * so a retry-all must not enqueue one either. (The backend takes an explicit
-   * `paths` list as given and ignores the flag there; sending it on both keeps
-   * the body uniform.)
+   * `include_comics` is on both shapes and follows the strip's scope: the list
+   * cannot show a set the retry would not target, and a widened scope must not
+   * silently shrink back to the default on the one action that writes. (The
+   * backend treats an explicit `paths` list as given and ignores the flag there;
+   * sending it on both keeps the body uniform.)
    */
   async function retry(scope: { paths?: string[]; state?: UntaggedFilter; folder?: string } = {}): Promise<void> {
     if (retryPending.value || jobActive.value) return
@@ -258,8 +289,8 @@ function createUntagged() {
     retryError.value = ''
     try {
       const body = paths
-        ? { paths, include_comics: false }
-        : { state, folder: scope.folder ?? folder.value, include_comics: false }
+        ? { paths, include_comics: includeComics.value }
+        : { state, folder: scope.folder ?? folder.value, include_comics: includeComics.value }
       const resp = await fetch('/api/tagfetch/retry', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -304,6 +335,7 @@ function createUntagged() {
     folder,
     loading,
     error,
+    includeComics,
     job,
     jobActive,
     jobProgress,
@@ -313,6 +345,7 @@ function createUntagged() {
     setFilter,
     setFolder,
     setPage,
+    setIncludeComics,
     retry,
     stopPolling,
   }

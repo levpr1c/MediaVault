@@ -32,6 +32,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhBookOpen,
+  PhCaretDown,
   PhCaretLeft,
   PhCaretRight,
   PhCircleNotch,
@@ -133,6 +134,33 @@ const chromeVisible = ref(!phone.value)
  */
 const chromeShown = computed(() => mode.value === 'scroll' || chromeVisible.value)
 
+/* ─── THE WAY BACK DOWN (owner, 2026-11-29) ───────────────────────────────────
+ * «чтобы КРОМЕ ТОГО ЧТОБЫ ПОКАЗАТЬ ПАНЕЛЬ, МОЖНО БЫЛО ЕЁ И СКРЫТЬ (обратное
+ * действие буквально)». He is right, and the report is precise: the edge swipe
+ * that DISMISSES the bar exists (down from the top edge), but it is INVISIBLE —
+ * a person who opened the bar with a gesture has nothing to look at that says
+ * how to put it back.
+ *
+ * So the bar carries its own handle: a chevron-DOWN tab sitting ON the strip's
+ * top edge, in the strip's own material. Why a tab on the panel and not a
+ * button in a screen corner:
+ *   · it is the PHYSICAL INVERSE of the gesture that summoned the bar — the
+ *     swipe comes UP from the bottom edge, the tab points DOWN into that same
+ *     edge — so the pair reads as one idea in two directions;
+ *   · it costs no WIDTH, which matters because the phone strip already spends
+ *     313px of a 344px lane at 360px wide; a 44px control wedged into that row
+ *     would overflow on the narrowest device the reader runs at;
+ *   · a handle is found by SHAPE, before any label is read — which is the
+ *     discoverability the owner was missing.
+ *
+ * It is offered only where the swipe can undo it: a desktop never hides the bar
+ * (there is no touch gesture to bring it back), and the webtoon column owns its
+ * vertical gestures and is the only way out of itself, so neither gets a
+ * control that would either strand the bar or do nothing. */
+const chromeDismissible = computed(
+  () => phone.value && chromeShown.value && mode.value !== 'scroll',
+)
+
 /* ─── THE FIRST-USE HINT ──────────────────────────────────────────────────────
  * A gesture nobody knows is a gesture nobody uses. The hint teaches it ONCE —
  * one byte in `localStorage`, the same shape `shared/sfw` uses — and it leaves
@@ -197,6 +225,17 @@ interface EdgeStart {
 
 let edgeStart: EdgeStart | null = null
 
+/* A RECOGNISED SWIPE ENDS IN A CLICK ON WHATEVER WAS UNDER THE FINGER, and in
+ * the paged modes that click opens the lens (`onPageActivate`). A TOUCH drag
+ * never synthesises a click — the browser only does that for a tap — but a
+ * MOUSE drag does, and it did: measured in Firefox at 844x390 against the live
+ * server, the swipe that summoned the bar also threw the magnifier over the
+ * page. That is the gesture fighting the tap, which the owner forbade. So a
+ * recognised swipe is remembered for exactly one event and the two activation
+ * handlers swallow it. The flag is cleared at the START of the next press, so
+ * it can never eat a real tap. */
+let swipeJustHappened = false
+
 /** The chrome, the lens and the help sheet answer for themselves. */
 function isChromeTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null
@@ -206,6 +245,8 @@ function isChromeTarget(target: EventTarget | null): boolean {
 
 function onEdgePointerDown(e: PointerEvent): void {
   edgeStart = null
+  // A new press always clears the previous swipe's claim on the click.
+  swipeJustHappened = false
   if (!phone.value) return
   if (zoomOpen.value || helpOpen.value) return
   if (isChromeTarget(e.target)) return
@@ -230,11 +271,11 @@ function onEdgePointerUp(e: PointerEvent): void {
   const dy = e.clientY - start.y
   // A sideways flick is a page turn, never an edge swipe.
   if (Math.abs(dx) > SWIPE_MAX_DX) return
-  if (start.edge === 'bottom' && dy <= -SWIPE_MIN_PX) {
-    chromeVisible.value = true
-  } else if (start.edge === 'top' && dy >= SWIPE_MIN_PX) {
-    chromeVisible.value = false
-  }
+  const up = start.edge === 'bottom' && dy <= -SWIPE_MIN_PX
+  const down = start.edge === 'top' && dy >= SWIPE_MIN_PX
+  if (!up && !down) return
+  swipeJustHappened = true
+  chromeVisible.value = up
 }
 
 /** The browser took the pointer over (a scroll, a native gesture): forget it. */
@@ -309,6 +350,8 @@ function revealSfw(): void {
 
 /** Lightbox page click: reveal first, zoom only once the mask is theirs again. */
 function onPageActivate(): void {
+  // A swipe that ended here already did its own job — see `swipeJustHappened`.
+  if (swipeJustHappened) return
   if (sfwMasked.value) {
     revealSfw()
     return
@@ -318,6 +361,7 @@ function onPageActivate(): void {
 
 /** Spread page click: reveal that page instead of zooming the spread. */
 function onSpreadActivate(page: ComicPage): void {
+  if (swipeJustHappened) return
   if (pageMasked(page)) {
     revealFile(page.file_path)
     return
@@ -742,6 +786,24 @@ onUnmounted(() => {
          paint in four builds), but the shapes and the spacing are shared, so the
          two viewers read as one product rather than two strips. -->
     <div v-if="totalPages > 0" class="cv-toolbar">
+      <!-- ── The way back down (see `chromeDismissible`) ──
+           A 44x44 chevron-down tab on the strip's own top edge: the inverse of
+           the swipe that summoned the bar, and the one thing a reader can find
+           without knowing a gesture. It rides on the strip, so it costs the
+           control row no width, and it can never be a dead control: it is
+           rendered only where the bar is allowed to go away. -->
+      <button
+        v-if="chromeDismissible"
+        class="cv-hide"
+        type="button"
+        :title="t('mv.viewer.hideChrome', 'Hide controls')"
+        :aria-label="t('mv.viewer.hideChrome', 'Hide controls')"
+        data-testid="cv-hide"
+        @click="chromeVisible = false"
+      >
+        <PhCaretDown :size="18" weight="bold" />
+      </button>
+
       <div class="cv-tool-group">
         <button
           class="cv-tool-btn"
@@ -1452,6 +1514,45 @@ onUnmounted(() => {
   }
 }
 
+/* ─── The way back down ───
+   A 44x44 chevron-down tab riding on the strip's top edge, in the strip's own
+   material (the same 88% `--v2c-surface`, the same 8% accent hairline), so the
+   pair reads as one sheet with a handle rather than a button that happens to be
+   nearby. It is `position: absolute` against the strip, so it costs the control
+   row no width — the phone row is already 313px of a 344px lane at 360px.
+
+   The `-1px` bottom margin pulls it over the strip's own top border: two
+   hairlines meeting would draw a seam where the tab joins the card. */
+.cv-hide {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-bottom: -1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
+  color: var(--v2c-on-surface-variant, #9395a6);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.cv-hide:hover {
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 96%, transparent);
+  color: var(--v2c-on-surface, #e2e3ee);
+}
+
+.cv-hide:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
 .cv-tool-group {
   display: flex;
   align-items: center;
@@ -1817,13 +1918,16 @@ onUnmounted(() => {
      edge now: on a phone the reader is drawn edge to edge, so the notch, the
      rounded corners and the home indicator are the page's problem, not the
      browser chrome's — `env()` is 0 wherever there is no inset, so nothing
-     moves on a desktop. */
+     moves on a desktop.
+     110px, not 66: on a phone the strip carries its 44px dismiss tab on top
+     (`.cv-hide`), so the chrome is 44 + 52 + 14 — and a reservation that only
+     cleared the strip would let the tab sit on the picture. */
   .cv-lightbox,
   .cv-spread {
     padding:
       max(8px, env(safe-area-inset-top, 0px))
       max(8px, env(safe-area-inset-right, 0px))
-      calc(66px + env(safe-area-inset-bottom, 0px))
+      calc(110px + env(safe-area-inset-bottom, 0px))
       max(8px, env(safe-area-inset-left, 0px));
   }
 
@@ -1874,6 +1978,7 @@ onUnmounted(() => {
   .cv-help__close,
   .cv-nav,
   .cv-tool-btn,
+  .cv-hide,
   .cv-page-shimmer,
   .cv-spin,
   .cv-hint,

@@ -284,6 +284,27 @@ describe('the bar comes back on the edge swipe', () => {
     wrapper.unmount()
   })
 
+  it('the swipe never opens the lens, and the tap right after still does', async () => {
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+
+    await edgeSwipe(wrapper, 'bottom', -60)
+    // A mouse drag leaves a `click` behind on whatever was under it, and that
+    // click would open the magnifier — the gesture fighting the tap.
+    await wrapper.find('.cv-page-img').trigger('click')
+    expect(wrapper.find('.cv-zoom-overlay').exists()).toBe(false)
+
+    // The next PRESS clears the swipe's claim, so a genuine tap still zooms.
+    wrapper.find('.cv-root').element.dispatchEvent(new PointerEvent('pointerdown', {
+      clientX: 195, clientY: 400, bubbles: true, cancelable: true,
+    }))
+    await wrapper.find('.cv-page-img').trigger('click')
+    expect(wrapper.find('.cv-zoom-overlay').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
   it('the column keeps its bar: the column owns vertical gestures', async () => {
     stubViewport(true)
     const wrapper = mountViewer()
@@ -356,6 +377,90 @@ describe('the fullscreen control is untouched', () => {
   })
 })
 
+describe('the bar carries its own way back down', () => {
+  it('the dismiss tab exists while the bar is shown and is ABSENT while it is hidden', async () => {
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+
+    // Hidden: no tab — a handle to dismiss something that is not there would be
+    // a lie, and the whole strip is off-screen anyway.
+    expect(wrapper.find('[data-testid="cv-hide"]').exists()).toBe(false)
+
+    await edgeSwipe(wrapper, 'bottom', -60)
+    expect(wrapper.find('.cv-root').attributes('data-cv-chrome')).toBe('shown')
+    expect(wrapper.find('[data-testid="cv-hide"]').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('it is a 44x44 control with a localised name and a visible focus ring', async () => {
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+    await edgeSwipe(wrapper, 'bottom', -60)
+
+    const tab = wrapper.find('[data-testid="cv-hide"]')
+    // The name comes from the locale (both files carry `mv.viewer.hideChrome`).
+    expect(tab.attributes('aria-label')).toBe('Hide controls')
+    expect(tab.attributes('title')).toBe('Hide controls')
+
+    const css = cssBlock(VIEWER_SRC, '.cv-hide')
+    expect(css).toMatch(/width:\s*44px/)
+    expect(css).toMatch(/height:\s*44px/)
+    expect(cssBlock(VIEWER_SRC, '.cv-hide:focus-visible')).toMatch(/outline:\s*2px/)
+    // It rides on the strip's own edge, not in a corner of the screen.
+    expect(css).toMatch(/bottom:\s*100%/)
+
+    wrapper.unmount()
+  })
+
+  it('pressing it hides the bar — the action the owner could not find', async () => {
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+    await edgeSwipe(wrapper, 'bottom', -60)
+    expect(wrapper.find('.cv-root').attributes('data-cv-chrome')).toBe('shown')
+
+    await wrapper.find('[data-testid="cv-hide"]').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('.cv-root').attributes('data-cv-chrome')).toBe('hidden')
+    expect(wrapper.find('[data-testid="cv-hide"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('the swipe down from the top edge still works — the tab did not replace it', async () => {
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+    await edgeSwipe(wrapper, 'bottom', -60)
+    await edgeSwipe(wrapper, 'top', 60)
+    expect(wrapper.find('.cv-root').attributes('data-cv-chrome')).toBe('hidden')
+    expect(wrapper.find('[data-testid="cv-hide"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('no tab where it would be a dead control: a desktop, and the webtoon column', async () => {
+    stubViewport(false)
+    const desktop = mountViewer()
+    await nextTick()
+    expect(desktop.find('[data-testid="cv-hide"]').exists()).toBe(false)
+    desktop.unmount()
+
+    stubViewport(true)
+    const wrapper = mountViewer()
+    await nextTick()
+    // The column keeps its bar and owns vertical gestures, so a dismiss tab
+    // there would either do nothing or strand the only way out of the column.
+    await wrapper.find('.cv-tool-btn[aria-label="Scroll mode"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.cv-root').attributes('data-cv-chrome')).toBe('shown')
+    expect(wrapper.find('[data-testid="cv-hide"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 describe('the page area is the screen', () => {
   it('the route column is 100dvh on a phone', () => {
     const rule = cssBlock(READER_SRC, ".cr-root[data-cv-immersive='true']")
@@ -390,6 +495,7 @@ describe('the page area is the screen', () => {
     expect(gates).toHaveLength(1)
     const block = VIEWER_SRC.slice(VIEWER_SRC.indexOf('@media (prefers-reduced-motion: reduce)'))
     expect(block).toMatch(/\.cv-hint/)
+    expect(block).toMatch(/\.cv-hide/)
     expect(block).toMatch(/\.cv-toolbar/)
   })
 })

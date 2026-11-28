@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 
 from ..auth import require_admin, require_auth
 from ..config import _THUMB_BLUR_RADII
-from ..config import _VIDEO_EXTS, HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
+from ..config import HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
 from ..config import load_settings as _get_settings
 from ..logging_setup import get_logger
 from ..schemas import (
@@ -35,7 +35,7 @@ from ..services.media_helpers import (
     file_info,
     pick_folder,
 )
-from ..services.media_serve import SafeFileResponse, SafeStreamingResponse, serve_media_file
+from ..services.media_serve import SafeStreamingResponse, serve_media_file
 from ..services.thumbnail import get_thumbnail, get_thumbnail_blurred
 
 log = get_logger(__name__)
@@ -107,6 +107,42 @@ def _is_external_media_url_allowed(url: str) -> bool:
     if parsed.scheme not in ('http', 'https'):
         return False
     return (parsed.hostname or '').lower() in _EXTERNAL_MEDIA_ALLOWED_HOSTS
+
+
+def _relocated_within_roots(found: str | None, settings: dict) -> str | None:
+    """Re-validate a `_relocate_or_clean` candidate AFTER resolving it.
+
+    `_relocate_or_clean` matches a BASENAME during `os.walk` and returns
+    ``os.path.join(root, name)`` — the LINK, not its target. `os.walk` lists
+    symlinked files, so a symlink planted inside ``media_dir`` (say
+    ``escape.jpg → /etc/passwd``) makes relocation happily return a path that
+    resolves OUTSIDE the root. The direct `_safe_media_path` call that would
+    have caught this is exactly the call that FAILED, which is why the request
+    reached relocation in the first place.
+
+    So the same containment contour runs a second time on the resolved path:
+    `_safe_media_path` realpaths the candidate, re-checks it against the same
+    roots and refuses a path that no longer exists. Anything that resolves
+    outside the approved roots is refused instead of being served.
+
+    ``allow_restricted=True`` mirrors BOTH call sites: `/api/media` and
+    `/api/thumbnail` already serve `Comics`/`nhentai` content, and relocation
+    must not be a narrower door than the direct path. The security-relevant
+    half here is containment AFTER realpath — a project file may live in a
+    restricted folder, but nothing may live outside the roots.
+    """
+    if not found:
+        return None
+    resolved = os.path.realpath(found)
+    safe = _safe_media_path(resolved, settings, allow_restricted=True)
+    if safe is None:
+        log.warning(
+            'relocated candidate resolves outside the media roots — refusing',
+            candidate=found,
+            resolved=resolved,
+        )
+        return None
+    return safe
 
 
 def _sanitize_proxy_content_type(raw: str) -> tuple[str | None, bool]:
@@ -365,6 +401,7 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                     content=upstream.content,
                     status_code=upstream.status_code,
                     media_type='text/plain',
+                    headers={'X-Content-Type-Options': 'nosniff'},
                 )
             log.warning(
                 'api_media: upstream returned for',
@@ -386,7 +423,7 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
                 )
                 raise HTTPException(502, detail='Upstream returned non-image content (text/html)')
             raise HTTPException(404)
-        headers = {}
+        headers = {'X-Content-Type-Options': 'nosniff'}
         if not inline:
             headers['Content-Disposition'] = 'attachment'
         # `_proxy_with_retry` already returned a body bounded at
@@ -523,7 +560,9 @@ async def api_media(request: Request, user: dict = Depends(require_auth)):
     if not safe or not os.path.exists(safe):
         # HTTP URLs should skip _relocate_or_clean — it does os.walk across entire media_dir
         if not filepath.startswith('http'):
-            safe = await _relocate_or_clean(filepath, settings)
+            # Relocation matches a basename, so the candidate must be re-checked
+            # after realpath: a symlink inside media_dir may point outside it.
+            safe = _relocated_within_roots(await _relocate_or_clean(filepath, settings), settings)
         if not safe:
             if filepath.startswith('http'):
                 log.debug('api_media: proxying external', url=filepath)
@@ -588,6 +627,7 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
     out_headers = {
         'Cache-Control': 'public, max-age=86400',
         'Accept-Ranges': upstream.headers.get('accept-ranges', 'bytes'),
+        'X-Content-Type-Options': 'nosniff',
     }
     if not inline:
         # image/svg+xml (and any non-allow-listed image type) must never
@@ -627,20 +667,23 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
 
 @media_router.get('/api/thumbnail')
 async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
-    """Serve thumbnail. If no thumbnail exists, serve original for images.
+    """Serve the AVIF thumbnail this endpoint produced, or an honest 415.
+
+    Same auth (`require_auth`), same containment (`_safe_media_path`,
+    `allow_restricted=True`), same vault gate. If the blurred variant cannot be
+    produced the handler falls through to the ordinary thumbnail — and if THAT
+    fails there is no third step any more. It used to serve the untouched
+    original for images / 404 for video; the original came out of a bare
+    `FileResponse`, which types itself from the extension, so `.svg`/`.html`/`.js`
+    in the library shipped inline as `image/svg+xml` / `text/html` on the app
+    origin — a script executor wearing an image URL. Now: AVIF or
+    `415 {'error': 'thumbnail_unavailable'}`. Nothing else is reachable.
 
     `?blur=<px>` — a PRE-BAKED defocused variant of the same crop, served small
     (`services/thumbnail.py:get_thumbnail_blurred`). It exists because a live
     `filter: blur()` costs this engine a rasterisation per frame inside any box
     that animates; a decoded bitmap costs nothing. The set of accepted radii is
     closed (`config._THUMB_BLUR_RADII`), anything else is `400 invalid_blur`.
-
-    Same auth (`require_auth`), same containment (`_safe_media_path`,
-    `allow_restricted=True`), same vault gate and the SAME fallbacks: if the
-    blurred variant cannot be produced the handler falls through to the ordinary
-    thumbnail, and then to the original for images / 404 for video. Nothing new
-    is reachable: the blurred file is a small AVIF derived from the same bytes
-    this endpoint already serves.
     """
     from .. import state as _state
     _vm = _state.vault_manager
@@ -664,7 +707,9 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        safe = await _relocate_or_clean(filepath, settings)
+        # A relocated candidate is matched by basename; re-run containment on the
+        # RESOLVED path so a symlink inside media_dir cannot point outside it.
+        safe = _relocated_within_roots(await _relocate_or_clean(filepath, settings), settings)
         if not safe:
             log.debug('api_thumbnail: not found', path=filepath)
             raise HTTPException(404)
@@ -691,20 +736,20 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
                 'Content-Length': str(len(data)),
             },
         )
-    ext = os.path.splitext(safe)[1].lower()
-    if ext in _VIDEO_EXTS:
-        raise HTTPException(404)
-    cache_control = _cache_control_header(settings)
-    mtime = os.path.getmtime(safe)
-    fsize = os.path.getsize(safe)
-    etag = f'"{int(mtime)}-{fsize}"'
-    return SafeFileResponse(
-        safe,
-        headers={
-            'Cache-Control': cache_control,
-            'ETag': etag,
-        },
-    )
+    # ── NO ORIGINAL FALLBACK: this endpoint answers only with bytes IT produced ──
+    # It used to hand the untouched original to `SafeFileResponse`, which guesses
+    # the type from the extension — so a `.svg`/`.html`/`.js` file in the library
+    # came back as `image/svg+xml` / `text/html` INLINE on the app origin, and a
+    # cross-site link to `/api/thumbnail?path=…` ran attacker script with the
+    # victim's session authority (the `csrf` cookie is not HttpOnly).
+    #
+    # A thumbnail is AVIF or nothing. 415 is the honest answer: the client asked
+    # for a preview and this file has no preview. The wall does not lose a picture
+    # it ever had — an `<img>` cannot decode HTML/JS and never rendered those
+    # files, and for the handful of images PIL cannot open the old full-size
+    # original was already a different frame inside a fixed box.
+    log.debug('api_thumbnail: no thumbnail producible', path=safe)
+    return JSONResponse(status_code=415, content={'error': 'thumbnail_unavailable'})
 
 
 @media_router.get('/api/fileinfo', response_model=FileInfoResponse)

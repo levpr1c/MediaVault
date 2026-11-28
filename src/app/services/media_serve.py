@@ -49,6 +49,15 @@ _INLINE_MIME_BY_EXT: dict[str, str] = {
 # adding an image/video/audio format stays a one-place change in config.py.
 assert set(_INLINE_MIME_BY_EXT).issuperset(_IMAGE_EXTS | _VIDEO_EXTS)
 
+# `X-Content-Type-Options: nosniff` is ALSO emitted by the global security-headers
+# middleware (`app/__init__.py`), which is what makes it land on every response.
+# It is repeated HERE because this module is the one that hands library bytes out:
+# the guarantee must hold for a caller that assembles a response outside the app
+# (service-level use, a future mount), not only for traffic that crossed the
+# middleware. With nosniff the declared type is final — a browser may not
+# re-interpret an opaque `application/octet-stream` as HTML or as an image.
+_NOSNIFF = {'X-Content-Type-Options': 'nosniff'}
+
 
 def _attachment_disposition(path: str) -> str:
     """`Content-Disposition` that forces a download for a non-media file.
@@ -102,6 +111,11 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
     is_head = request.method == 'HEAD'
     # Inline only for the allow-list above; anything else (`.html`, `.svg`, an
     # unknown/absent extension) is forced to download as opaque bytes.
+    # `.svg` is deliberately ABSENT from `_INLINE_MIME_BY_EXT` and must stay out:
+    # an SVG is a document that can carry `<script>` and same-origin fetches, so
+    # `image/svg+xml` served inline would be a script URL on this origin. It gets
+    # `application/octet-stream` + `Content-Disposition: attachment` + nosniff,
+    # i.e. bytes on disk, never a document.
     inline_media_type = _INLINE_MIME_BY_EXT.get(ext)
     disposition_headers = (
         {} if inline_media_type else {'Content-Disposition': _attachment_disposition(safe)}
@@ -123,6 +137,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Content-Length': str(content_length),
                 'Cache-Control': cache_control,
                 'ETag': etag,
+                **_NOSNIFF,
                 **disposition_headers,
             }
             if is_head:
@@ -166,6 +181,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                     'Accept-Ranges': 'bytes',
                     'Cache-Control': cache_control,
                     'ETag': etag,
+                    **_NOSNIFF,
                     **disposition_headers,
                 },
             )
@@ -190,6 +206,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Content-Length': str(fsize),
                 'Cache-Control': cache_control,
                 'ETag': etag,
+                **_NOSNIFF,
                 **disposition_headers,
             },
         )
@@ -206,6 +223,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Content-Length': str(fsize),
                 'Cache-Control': cache_control,
                 'ETag': etag,
+                **_NOSNIFF,
                 **disposition_headers,
             },
         )
@@ -215,6 +233,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
         headers={
             'Cache-Control': cache_control,
             'ETag': etag,
+            **_NOSNIFF,
             **disposition_headers,
         },
     )

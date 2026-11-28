@@ -1,0 +1,54 @@
+# Build context hygiene. The image needs: pyproject.toml, uv.lock, README.md,
+# src/, templates/, static/favicon/ and static/vue/ (frontend sources).
+# Everything else is either rebuilt inside the image or absent by design.
+
+# Version control / agent state
+.git
+.gitignore
+.omo
+.slim
+.opencode
+.playwright-mcp
+.lavish
+.github
+.gitea
+
+# Local build outputs — static/dist is BUILT IN THE IMAGE by the bun stage.
+# Never copy a stale dist from the builder's disk.
+static/dist
+static/vue/dist
+static/vue/test-results
+static/vue/node_modules
+node_modules
+**/node_modules
+**/__pycache__
+**/*.pyc
+.venv
+venv
+build
+dist
+site
+.pytest_cache
+.ruff_cache
+.coverage
+.coverage.*
+
+# Docs / tests / packaging not needed at runtime
+docs
+tests
+static/vue/tests
+packaging
+samples_probe_replace
+sfwjob_dir
+*.png
+*.jpeg
+*.jpg
+
+# Secrets must never enter a layer
+secrets
+.env
+*.env
+
+# Local pocket copies / notes
+AGENTS.md
+**/AGENTS.md

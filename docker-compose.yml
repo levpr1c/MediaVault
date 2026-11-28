@@ -1,0 +1,101 @@
+# MediaVault — Docker Compose.
+#
+# Default lane: `host-mount` (this service, always on, so a bare
+# `docker compose up -d` works). Optional lane: `in-container`, behind the
+# `in-container` profile.
+#
+# ── Secrets ────────────────────────────────────────────────────────────────
+# secrets/mediavault.env is a 0600 env file, never committed:
+#     mkdir -p secrets && cp secrets/mediavault.env.example secrets/mediavault.env
+#     chmod 600 secrets/mediavault.env
+# It holds VAULT_PASSWORD=... (empty is fine for the host-mount lane).
+# With `credential_backend: plain` (the entrypoint writes that key), site API
+# keys live in settings.json on the mounted config volume, also 0600.
+#
+# ── Host paths ─────────────────────────────────────────────────────────────
+# The owner's defaults are the bare-metal paths, so the same DB and settings
+# work with or without the container. Override MV_MEDIA_DIR / MV_DATA_DIR /
+# MV_CONFIG_DIR / MV_PORT to point at a test install (as the acceptance run
+# does).
+#
+# ── Vault story ────────────────────────────────────────────────────────────
+# PROFILE host-mount (DEFAULT, below)
+#   The already-decrypted vault directory is bind-mounted read-write at /media.
+#   Read-WRITE is mandatory: trash lives inside media_dir as `.mv-trash`, so a
+#   read-only mount would break every deletion. No cryptomator-cli, no
+#   /dev/fuse, no extra capabilities. The host owns unlock/lock.
+#
+# PROFILE in-container (`--profile in-container`)
+#   Mounts the ENCRYPTED `vault.cryptomator` directory at /vault and lets the
+#   app unlock it itself (VaultManager → cryptomator-cli → FUSE on /media).
+#   Requires /dev/fuse + SYS_ADMIN. Costs, plainly: the container can read the
+#   encrypted vault and holds the password in its environment; the mount dies
+#   with the container (a restart re-unlocks, and open file handles drop);
+#   stopped containers leave no mount behind, but a crash can leave a stale
+#   FUSE entry only if the mount is on a host path (it is not — /media is
+#   container-local here). Vault grace is 30 s and the lock sequence runs on
+#   shutdown, hence stop_grace_period: 60s.
+
+x-common: &mediavault-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+    # This host's Docker bridge has no working IPv6 route; host networking is
+    # required for apt/uv/bun to reach their registries during the build.
+    network: host
+  image: mediavault:local
+  restart: unless-stopped
+  env_file:
+    - path: ./secrets/mediavault.env
+      required: true
+  stop_grace_period: 60s
+  healthcheck:
+    test: ["CMD", "python", "-c", "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5050/login', timeout=4).status == 200 else 1)"]
+    interval: 30s
+    timeout: 5s
+    start_period: 90s
+    retries: 3
+
+services:
+  mediavault:
+    <<: *mediavault-common
+    container_name: mediavault
+    ports:
+      - "${MV_PORT:-5050}:5050"
+    environment:
+      MV_MEDIA_DIR: /media
+      MV_DEPLOYMENT: "${MV_DEPLOYMENT:-personal}"
+    volumes:
+      # media_dir — read-write because .mv-trash lives inside it.
+      - "${MV_MEDIA_DIR:-${HOME}/MediaVault}:/media"
+      # DB + WAL + backups + mediavault.log. NEVER share between containers.
+      - "${MV_DATA_DIR:-${HOME}/.local/share/MediaVault}:/home/mediavault/.local/share/MediaVault"
+      # settings.json + session.key.
+      - "${MV_CONFIG_DIR:-${HOME}/.config/MediaVault}:/home/mediavault/.config/MediaVault"
+
+  mediavault-in-container:
+    <<: *mediavault-common
+    profiles: ["in-container"]
+    container_name: mediavault-in-container
+    ports:
+      - "${MV_PORT:-5050}:5050"
+    environment:
+      MV_MEDIA_DIR: /media
+      MV_DEPLOYMENT: "${MV_DEPLOYMENT:-personal}"
+      MV_VAULT_PATH: /vault/vault.cryptomator
+      MV_VAULT_MOUNTPOINT: /media
+      MV_CRYPTOMATOR_CLI: /opt/cryptomator-cli/bin/cryptomator-cli
+    volumes:
+      # The ENCRYPTED vault (the directory containing vault.cryptomator),
+      # never the decrypted contents.
+      - "${MV_VAULT_ENC_DIR:-./vault}:/vault"
+      - "${MV_DATA_DIR:-${HOME}/.local/share/MediaVault}:/home/mediavault/.local/share/MediaVault"
+      - "${MV_CONFIG_DIR:-${HOME}/.config/MediaVault}:/home/mediavault/.config/MediaVault"
+    devices:
+      - /dev/fuse
+    cap_add:
+      - SYS_ADMIN
+    # Required by some hosts' AppArmor profiles for FUSE mounts; harmless where
+    # AppArmor is not enforcing.
+    security_opt:
+      - apparmor=unconfined

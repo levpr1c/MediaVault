@@ -63,6 +63,10 @@ site/
 .pytest_cache/
 .ruff_cache/
 
+# Container secrets (compose env_file). Examples are tracked, real files never.
+secrets/*.env
+!secrets/*.env.example
+
 # Screenshots/mockups at repo root (QA noise)
 /*.png
 /*.jpeg

@@ -38,7 +38,6 @@ from ..config import (
 )
 from ..database import get_async_session
 from ..logging_setup import get_logger
-from .media_helpers import compute_dhash as _compute_dhash
 
 log = get_logger(__name__)
 
@@ -99,7 +98,12 @@ def _check_declared_pixels(img: Image.Image, filepath: str) -> None:
         raise _SourceTooLarge(f'{w}x{h} = {w * h} px > {_THUMB_MAX_SOURCE_PIXELS}')
 
 
-def _remember_video_failure(key: tuple[str, int]) -> None:
+def _remember_video_failure(key: tuple[str, int] | None) -> None:
+    # `key is None` means the path could not be stat'ed (see the branch in
+    # `_make_video_thumbnail_bytes`): there is no mtime to expire the entry
+    # against, so nothing is remembered.
+    if key is None:
+        return
     if len(_video_failure_cache) > 512:
         _video_failure_cache.clear()
     _video_failure_cache[key] = time.monotonic()
@@ -172,9 +176,13 @@ def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
     try:
         stamp = int(os.path.getmtime(filepath))
     except OSError:
-        stamp = 0
-    failure_key = (filepath, stamp)
-    if time.monotonic() - _video_failure_cache.get(failure_key, 0.0) < _VIDEO_FAILURE_TTL:
+        # No stat → NOTHING to key a failure on. `0` here would collide every
+        # missing path that shares a name, and it would also pin a 300-second
+        # failure for a file that appears a moment later. Uncached is the honest
+        # state: the caller asked about a path this process cannot see.
+        stamp = None
+    failure_key = None if stamp is None else (filepath, stamp)
+    if failure_key is not None and time.monotonic() - _video_failure_cache.get(failure_key, 0.0) < _VIDEO_FAILURE_TTL:
         log.debug('_make_thumbnail VIDEO NEGATIVE CACHED', path=filepath)
         return None
 

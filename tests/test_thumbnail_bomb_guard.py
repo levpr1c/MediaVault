@@ -201,7 +201,13 @@ def test_a_failed_video_is_not_respawned_within_the_ttl(tmp_path, monkeypatch):
     monkeypatch.setattr(thumbnail_mod.subprocess, 'run', _timeout)
     thumbnail_mod._video_failure_cache.clear()
 
+    # The file must EXIST: a failure is cached against `(path, mtime)`, and a
+    # path that cannot be stat'ed has no mtime to expire the entry against, so
+    # the code deliberately remembers nothing for it (a missing file can appear
+    # later). A broken tile on the wall is a real file that fails to decode.
+    clip = tmp_path / 'clip.mp4'
+    clip.write_bytes(b'not a video')
     for _ in range(2):
-        thumbnail_mod._make_thumbnail_bytes(str(tmp_path / 'clip.mp4'))
+        thumbnail_mod._make_thumbnail_bytes(str(clip))
 
     assert len(spawns) == 1

@@ -871,6 +871,16 @@
     "search": {
       "working": "Waiting for {sites}…",
       "allFailed": "None of the selected sites answered — this is not an empty result",
+      "label": "Search tags and meta tags",
+      "placeholder": "Tag, several tags, or a meta tag…",
+      "submit": "Search",
+      "all": "All",
+      "library": "Library",
+      "filters": "Filters",
+      "filtersSummary": "{count} sources · {size} · {page}",
+      "idleTitle": "Search your library and the sites",
+      "idleBody": "Type a tag, or a meta tag — video, photo — and press Search.",
+      "empty": "No results for «{query}»",
       "reason": {
         "unreachable": "the site did not respond",
         "timeout": "timed out",
@@ -940,6 +950,9 @@
       "pageSizeAll": "All",
       "pagerPrev": "Prev",
       "pagerNext": "Next",
+      "pagerJumpBack": "{steps} pages back",
+      "pagerJumpForward": "{steps} pages forward",
+      "pagerPageOf": "Page {page} of {pages}",
       "tileTags": "Tags ({n})",
       "tagToggle": "Select tag “{tag}” for search"
     },

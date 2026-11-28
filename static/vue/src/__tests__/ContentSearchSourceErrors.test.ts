@@ -39,7 +39,8 @@ const masonryStub = {
   `,
 }
 
-const t = (key: string): string => i18n.global.t(key)
+const t = (key: string, named?: Record<string, unknown>): string =>
+  named === undefined ? i18n.global.t(key) : i18n.global.t(key, named)
 
 function card(id: number): Json {
   return { id, preview_url: `https://example.com/${id}.jpg`, file_count: 1 }
@@ -112,10 +113,14 @@ function pill(wrapper: VueWrapper, label: string): ReturnType<VueWrapper['find']
 }
 
 /**
- * Leave ONLY HentaiChan selected. Rule34 and Danbooru start checked, so they are
- * clicked off first — with no query typed yet, `toggleSource` does not search.
+ * Leave ONLY HentaiChan selected. Library, Rule34 and Danbooru start checked, so
+ * they are clicked off first — with no query typed yet, `toggleSource` does not
+ * search. The library pill is off here on purpose: it is a source that always
+ * ANSWERS (with the owner's own files), so leaving it on would make "every
+ * selected source failed" untrue — and that sentence is what this file pins.
  */
 async function selectOnlyHentaichan(wrapper: VueWrapper): Promise<void> {
+  await pill(wrapper, 'Library').trigger('click')
   await pill(wrapper, 'Rule34').trigger('click')
   await pill(wrapper, 'Danbooru').trigger('click')
   await pill(wrapper, 'HentaiChan').trigger('click')
@@ -191,7 +196,7 @@ describe('ContentSearch.vue per-source failures', () => {
     expect(empty.text()).not.toContain('No results found')
   })
 
-  it('a plain miss keeps the ordinary "No results found" sentence', async () => {
+  it('a plain miss keeps the ordinary "no results" sentence', async () => {
     stubFetch([{ results: { hentaichan: { results: [], total: 0 } }, total: 0, cat_colors: {} }])
     const wrapper = mountCs()
     await flushPromises()
@@ -199,7 +204,9 @@ describe('ContentSearch.vue per-source failures', () => {
     await searchFor(wrapper, 'girl')
 
     expect(wrapper.find('.cs-source-errors').exists()).toBe(false)
-    expect(wrapper.find('.cs-empty').text()).toContain('No results found')
+    // The sentence names the query: "No results found" alone made a reader
+    // re-read the field to check what was actually asked.
+    expect(wrapper.find('.cs-empty').text()).toContain(t('mv.search.empty', { query: 'girl' }))
   })
 
   it('the next search clears the failure lines', async () => {

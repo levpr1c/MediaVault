@@ -6,6 +6,8 @@ import { ref, computed } from 'vue'
 export interface CsSearchResult {
   id: number | string
   title?: string
+  /** The local library's own rows are named by their file, not by a post id. */
+  name?: string
   preview_url?: string
   large_file_url?: string
   sample_url?: string
@@ -130,6 +132,10 @@ interface CsSearchResponse {
  * card would print the lowercase token instead of «HentaiChan».
  */
 const SITE_MAP: Record<string, string> = {
+  // NOT a site: the local library (`services/search_v2.LOCAL_LIBRARY_SOURCE`).
+  // The server answers it from `files`, which is the only place `video` and
+  // `photo` mean anything — they are META tags, not content tags.
+  library: 'library',
   rule34: 'r34',
   danbooru: 'dan',
   nhentai: 'nhentai',

@@ -29,6 +29,7 @@ import asyncio
 import contextlib
 import time
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 from sqlalchemy import text
 
@@ -37,6 +38,7 @@ from sources import get as get_source
 from ..config import is_meta_tag, load_settings
 from ..database import get_async_session
 from ..logging_setup import get_logger
+from .media_helpers import _UNTAGGED_SQL
 
 log = get_logger(__name__)
 
@@ -360,6 +362,151 @@ def _split_tags(raw: object) -> list[str]:
 def _like_pattern(query: str) -> str:
     escaped = query.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
     return f'%{escaped}%'
+
+
+# ── Local library source: the library's OWN vocabulary ──────────────────────
+#
+# `video` and `photo` are META tags, and every tag list in this app drops them
+# on purpose (`config.is_meta_tag`: they sit on ~96% of the rows and say nothing
+# about content). They are also the only two words that name a PREDICATE over
+# `files` rather than a token inside `files.tags` — "a video", "an image nobody
+# tagged" — so they cannot be answered by the text match either: a plain
+# `LIKE '%photo%'` would also hit a file literally named `photoshop.png` and
+# miss nothing about tagging. Hence one explicit table, interpreted HERE, in
+# SQL, so the answer is the whole library rather than the page the client
+# happens to hold.
+#
+# THIS TABLE IS THE MAPPING the UI's `video` / `photo` queries resolve through.
+# Deleting an entry silently turns that word back into a substring guess, which
+# is why `tests/test_search_meta_tags.py` fails when one is removed.
+LOCAL_LIBRARY_SOURCE = 'library'
+
+#: The server's own page size for one local answer — the same 100 the booru
+#: clients return per API page, so one "API page" means one page everywhere.
+LOCAL_LIBRARY_LIMIT = 100
+
+#: Query word → WHERE clause over `files`. `_UNTAGGED_SQL` is the canonical
+#: SQL twin of `database._has_non_meta_tags` (media_helpers.py:583), so `photo`
+#: means exactly what the gallery's "untagged" filter means.
+LOCAL_META_QUERIES: dict[str, str] = {
+    'video': "type = 'video'",
+    'photo': "type = 'image' AND " + _UNTAGGED_SQL,
+}
+
+#: One row shape for both halves of the answer. `ORDER BY mtime DESC, path ASC`
+#: — the `path` tiebreaker is mandatory here: `mtime` is not unique (a whole
+#: download batch shares one second), and without it a page turn would repeat
+#: and skip rows.
+_LOCAL_SELECT = 'SELECT path, name, type, tags, width, height, mtime, source_site FROM files'
+
+
+def local_query_plan(query: str) -> dict:
+    """Translate a typed query into the WHERE clause the local library gets.
+
+    Pure — no DB, no I/O — so the mapping is unit-testable on its own.
+
+    Returns ``{'kind', 'tag', 'where', 'params'}`` where ``kind`` is:
+
+      * ``'empty'``  — nothing typed; ``where`` is a false predicate so the
+        caller cannot accidentally answer the whole library;
+      * ``'meta'``   — ``video`` / ``photo``, answered by ``LOCAL_META_QUERIES``
+        (no bound parameter: the predicate is a literal over `files`);
+      * ``'text'``   — anything else, a case-insensitive substring over the
+        file name and its CSV tags, the same predicate `/api/gallery?q=` uses.
+    """
+    needle = (query or '').strip()[:MAX_TAG_LENGTH]
+    if not needle:
+        return {'kind': 'empty', 'tag': None, 'where': '1 = 0', 'params': {}}
+    meta = LOCAL_META_QUERIES.get(normalize_tag(needle))
+    if meta is not None:
+        return {'kind': 'meta', 'tag': needle.lower(), 'where': meta, 'params': {}}
+    return {
+        'kind': 'text',
+        'tag': None,
+        'where': "(LOWER(name) LIKE :q_like ESCAPE '\\'"
+                 " OR LOWER(COALESCE(tags, '')) LIKE :q_like ESCAPE '\\')",
+        'params': {'q_like': _like_pattern(needle.lower())},
+    }
+
+
+def _local_card(row) -> dict:
+    """One `files` row → the result shape the search cards already render."""
+    path, name, ftype, tags, width, height, mtime, source_site = row
+    encoded = quote(path or '', safe='/')
+    thumb = f'/api/thumbnail?path={encoded}'
+    return {
+        'id': path,
+        'path': path,
+        'name': name or '',
+        'title': name or '',
+        'type': ftype or '',
+        # META tokens are dropped before they can become chips — the same rule
+        # the gallery follows (`config.META_TAGS`: `photo` sits on ~96% of the
+        # rows and would make every card say the same thing). The TYPE is not
+        # lost: it travels as `type`, and the card's badge reads it.
+        'tags': [tag for tag in _split_tags(tags) if not is_meta_tag(tag)],
+        'width': _int(width),
+        'height': _int(height),
+        'mtime': _int(mtime),
+        'source_site': source_site,
+        'thumbnail': thumb,
+        'preview_url': thumb,
+        # The ORIGINAL file, not the thumbnail: the card opens it in the shared
+        # lightbox, which walks `/api/media?path=` (see `views/gallery/core/
+        # lightbox/bridge.ts` for the same rule on the wall).
+        'sample_url': f'/api/media?path={encoded}',
+        'file_url': f'/api/media?path={encoded}',
+    }
+
+
+async def search_local_library(
+    query: str,
+    page: int = 1,
+    limit: int = LOCAL_LIBRARY_LIMIT,
+) -> dict:
+    """One page of the LOCAL library for *query*, in the content-search shape.
+
+    ``total`` is a real ``COUNT(*)`` over the same WHERE clause, so the
+    paginator's page count describes the filtered set rather than the page it
+    was handed. ``kind`` travels in the answer so the client can label a
+    meta-tag answer differently from a text one.
+    """
+    plan = local_query_plan(query)
+    if plan['kind'] == 'empty':
+        return {'results': [], 'total': 0, 'kind': 'empty'}
+    limit = _clamp(limit, 1, LOCAL_LIBRARY_LIMIT)
+    page = _clamp(page, 1, 10_000)
+    offset = (page - 1) * limit
+    try:
+        async with get_async_session() as session:
+            rows = (await session.execute(
+                text(
+                    _LOCAL_SELECT  # nosec B608  # where-clause comes from local_query_plan(): literal predicates only, values bound
+                    + ' WHERE ' + plan['where']
+                    + ' ORDER BY mtime DESC, path ASC LIMIT :limit OFFSET :offset'
+                ),
+                {**plan['params'], 'limit': limit, 'offset': offset},
+            )).fetchall()
+            total = (await session.execute(
+                text('SELECT COUNT(*) FROM files WHERE ' + plan['where']),  # nosec B608  # same literal predicate as above
+                plan['params'],
+            )).scalar_one()
+    except Exception as exc:
+        # A dead DB must not take the whole fan-out down: every other source
+        # answers, and this bucket carries a readable reason (the per-source
+        # error channel the page already renders).
+        log.error('[SearchV2] local library failed', error=exc)
+        return {'results': [], 'total': 0, 'kind': plan['kind'], 'error': 'library_failed'}
+    cards = [_local_card(row) for row in rows]
+    log.debug(
+        '[SearchV2] local library',
+        kind=plan['kind'],
+        query=query[:80],
+        page=page,
+        count=len(cards),
+        total=int(total),
+    )
+    return {'results': cards, 'total': int(total), 'kind': plan['kind']}
 
 
 # ── Local tag index (DB) ────────────────────────────────────────────────────

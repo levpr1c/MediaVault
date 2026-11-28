@@ -8,6 +8,9 @@
 
 /** Short display labels for built-in sources */
 export const SOURCE_LABELS: Record<string, string> = {
+  // The local library. `Local` not `Lib`: on a 40px card header the shorthand
+  // has to read as a WORD, and the reader is already on a page called Search.
+  library: 'Local',
   r34: 'R34',
   dan: 'Dan',
   nhentai: 'NH',
@@ -22,6 +25,7 @@ export const SOURCE_LABELS: Record<string, string> = {
 
 /** Full site name labels for built-in sources */
 export const SITE_LABELS: Record<string, string> = {
+  library: 'Library',
   r34: 'Rule34',
   dan: 'Danbooru',
   nhentai: 'NHentai',

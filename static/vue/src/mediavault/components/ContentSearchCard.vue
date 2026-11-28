@@ -183,7 +183,11 @@ function getFileCount(r: CsResultWithSource): number {
     <div class="cs-card-body">
       <div class="cs-card-content">
         <div class="cs-card-name">
-          #{{ item.id }} · {{ getSourceLabel(item) }}
+          <!-- The library has no post id: its rows are named by their FILE. Any
+               other source keeps the `#id` it is addressed by. -->
+          {{ item._source === 'library' ? item.name || item.title || item.id : '#' + item.id }}
+          ·
+          {{ getSourceLabel(item) }}
         </div>
         <div v-if="item.tags_by_category && Object.keys(item.tags_by_category).length" class="cs-card-tags">
           <div v-for="(tags, cat) in item.tags_by_category" :key="cat" class="cs-tag-group">

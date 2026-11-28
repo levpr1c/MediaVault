@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
+import i18n from '@/i18n'
 
 /* ───────── Props / Emits ─────────
  * searchInput — two-way bound from the orchestrator (URL ?q= init + doSearch).
@@ -15,6 +16,14 @@ const emit = defineEmits<{
   'update:searchInput': [value: string]
   'search': [q: string]
 }>()
+
+/** `i18n.global` rather than `useI18n()`: this component is mounted bare by
+ *  `__tests__/ContentSearch*.test.ts`, where the plugin is not installed. */
+function t(key: string): string {
+  return i18n.global.t(key)
+}
+
+const placeholder = computed<string>(() => t('mv.search.placeholder'))
 
 // ── Local Autocomplete State ────────────────────────────────────
 
@@ -41,6 +50,14 @@ async function fetchAutocomplete(q: string): Promise<void> {
 }
 
 function hideAutocomplete(): void {
+  // The pending debounce MUST die here too: it is armed by the last keystroke
+  // and would fire ~150ms later, re-opening the dropdown over the results the
+  // reader just asked for. Measured on the phone: press Enter, the list closes,
+  // then the suggestions come back on their own.
+  if (autocompleteTimer) {
+    clearTimeout(autocompleteTimer)
+    autocompleteTimer = null
+  }
   acIndex.value = -1
   showAutocomplete.value = false
   autocompleteItems.value = []
@@ -64,8 +81,22 @@ function onSearchBlur(): void {
   setTimeout(hideAutocomplete, 200)
 }
 
+/**
+ * Enter in the field.
+ *
+ * `preventDefault()` FIRST, on every Enter: the input sits in a `<form>`, so
+ * the browser would otherwise fire an implicit submission on top of this
+ * handler and the page would search twice.
+ *
+ * The composition guard is the other half: an IME user presses Enter to CONFIRM
+ * a candidate, and `KeyboardEvent.isComposing` is true for exactly that
+ * keystroke. `keyCode === 229` is the Safari fallback, where the confirming
+ * keydown can arrive after `compositionend` has already reset `isComposing`.
+ */
 function onSearchKeydown(e: KeyboardEvent): void {
   if (e.key === 'Enter') {
+    e.preventDefault()
+    if (e.isComposing || e.keyCode === 229) return
     if (acIndex.value >= 0 && autocompleteItems.value[acIndex.value]) {
       selectAutocomplete(autocompleteItems.value[acIndex.value])
       return
@@ -97,7 +128,8 @@ function selectAutocomplete(tag: string): void {
   emit('search', tag)
 }
 
-function onSearchButtonClick(): void {
+/** The form's submit: the Search button, and any implicit submission path. */
+function onSubmit(): void {
   hideAutocomplete()
   const q = props.searchInput.trim()
   if (q) emit('search', q)
@@ -122,15 +154,35 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- SearchBar -->
-  <div class="cs-search-box">
+  <!--
+    ONE ROW, ALWAYS: field + the page's single primary action.
+
+    It used to stack below 768px, which put a full-width "Search" button under
+    a full-width field on exactly the screen where vertical room is scarcest —
+    the owner's phone screenshot. A row is both shorter and the shape a phone
+    user already expects from a search surface.
+
+    `<form role="search">` is the platform's own semantics for this: a search
+    landmark plus a real submit path, so Enter, the on-screen "go" key and the
+    button all reach the same place without extra wiring. (`<search>` would be
+    the newer element for the same role; the type layer in this build does not
+    know it yet, and a landmark role is the identical accessibility contract.)
+  -->
+  <form class="cs-search cs-search-box" role="search" method="get" @submit.prevent="onSubmit">
+    <label class="cs-search-label" for="cs-query">{{ t('mv.search.label') }}</label>
     <div ref="inputWrap" class="cs-input-wrap">
       <input
-        type="text"
+        id="cs-query"
+        type="search"
         class="cs-input"
-        placeholder="Search tags... (e.g. score:>500 wings)"
+        name="q"
+        :placeholder="placeholder"
         :value="searchInput"
         autocomplete="off"
+        autocorrect="off"
+        autocapitalize="none"
+        spellcheck="false"
+        enterkeyhint="search"
         @input="onSearchInput"
         @keydown="onSearchKeydown"
         @focus="onSearchFocus"
@@ -149,54 +201,89 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
-    <button class="cs-search-btn" @click="onSearchButtonClick">
-      <PhMagnifyingGlass :size="16" weight="bold" />
-      <span>Search</span>
+    <button class="cs-search-btn" type="submit">
+      <PhMagnifyingGlass :size="16" weight="bold" aria-hidden="true" />
+      <span class="cs-search-btn-label">{{ t('mv.search.submit') }}</span>
     </button>
-  </div>
+  </form>
 </template>
 
 <style scoped>
-/* ── SearchBox ── */
+/* ── SearchBox: one row at every width ── */
+.cs-search {
+  display: block;
+  margin-bottom: 12px;
+}
+
 .cs-search-box {
   display: flex;
+  align-items: stretch;
   gap: 8px;
-  margin-bottom: 12px;
+  position: relative;
+}
+
+/* The field's own name, for a screen reader and for the browser's autofill
+   heuristics. Visually hidden with the canonical clip recipe rather than
+   `display: none`, which would take it out of the accessibility tree — and it
+   is NOT a placeholder stand-in: a label that disappears on first keystroke is
+   not a label. */
+.cs-search-label {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
 }
 
 .cs-input-wrap {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .cs-input {
   width: 100%;
+  min-height: 40px;
   padding: 8px 12px;
-  border: 1px solid var(--border, #333);
+  border: 1px solid var(--input-border);
   border-radius: 8px;
-  background: var(--surface, #1a1a1a);
+  background: var(--input-bg);
   color: var(--text, #e0e0e0);
-  font-size: 14px;
+  /* `max(16px, 1em)`: below 16px a phone browser zooms the page on focus, which
+     would leave the wall of results scrolled sideways for the rest of the
+     session. The floor is an absolute 16px on purpose — this build's root
+     font-size is 15px, so a bare `1rem` floor lands under the threshold and
+     guards nothing. */
+  font-family: inherit;
+  font-size: max(16px, 1em);
   outline: none;
   box-sizing: border-box;
   transition: border-color 0.15s;
 }
 
-.cs-input:focus {
-  border-color: var(--primary, #6366f1);
-  box-shadow: 0 0 0 2px var(--primary-alpha, rgba(99, 102, 241, 0.08));
+.cs-input:focus-visible {
+  border-color: var(--v2c-primary, #6366f1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
 }
 
 .cs-search-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 8px 16px;
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 18px;
   border: none;
   border-radius: 8px;
-  background: var(--primary, #6366f1);
+  background: var(--v2c-primary, #6366f1);
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -205,7 +292,12 @@ onUnmounted(() => {
 }
 
 .cs-search-btn:hover {
-  background: var(--primary-hover, #5558e6);
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 84%, black);
+}
+
+.cs-search-btn:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
 }
 
 /* ── Autocomplete ── */
@@ -225,7 +317,7 @@ onUnmounted(() => {
 
 .cs-autocomplete-item {
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: 14px;
   cursor: pointer;
   color: var(--text, #e0e0e0);
   transition: background 0.1s;
@@ -236,24 +328,55 @@ onUnmounted(() => {
   background: var(--surface2, #2a2a2a);
 }
 
-/* ── Responsive ── */
-@media (max-width: 480px) {
+/* ── Phone ──
+   The row stays; only the padding shrinks, so the field keeps its width and the
+   button keeps its 44px target. The label is dropped visually (the magnifier
+   is the affordance) but the button still carries an accessible name. */
+@media (max-width: 599.98px) {
+  .cs-search {
+    margin-bottom: 10px;
+  }
+
   .cs-search-box {
-    flex-direction: column;
+    gap: 6px;
+  }
+
+  .cs-input {
+    padding: 10px 12px;
+    min-height: 44px;
   }
 
   .cs-search-btn {
-    justify-content: center;
+    padding: 0 14px;
+  }
+
+  .cs-search-btn-label {
+    /* Keeps the accessible name, removes the pixels. */
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
   }
 }
 
-@media (min-width: 481px) and (max-width: 768px) {
-  .cs-search-box {
-    flex-direction: column;
-  }
-
+/* Coarse pointers get a taller target than the 44px floor. */
+@media (pointer: coarse) {
+  .cs-input,
   .cs-search-btn {
-    justify-content: center;
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-input,
+  .cs-search-btn,
+  .cs-autocomplete-item {
+    transition: none;
   }
 }
 </style>

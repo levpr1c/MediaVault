@@ -871,6 +871,16 @@
     "search": {
       "working": "Жду ответа от {sites}…",
       "allFailed": "Ни один из выбранных сайтов не ответил — это не пустой результат",
+      "label": "Поиск по тегам и мета-тегам",
+      "placeholder": "Тег, несколько тегов или мета-тег…",
+      "submit": "Найти",
+      "all": "Все",
+      "library": "Библиотека",
+      "filters": "Фильтры",
+      "filtersSummary": "{count} ист. · {size} · {page}",
+      "idleTitle": "Поиск по библиотеке и сайтам",
+      "idleBody": "Введите тег или мета-тег — video, photo — и нажмите «Найти».",
+      "empty": "Ничего не нашлось по «{query}»",
       "reason": {
         "unreachable": "сайт не ответил",
         "timeout": "истекло время ожидания",
@@ -940,6 +950,9 @@
       "pageSizeAll": "Все",
       "pagerPrev": "Назад",
       "pagerNext": "Далее",
+      "pagerJumpBack": "На {steps} страниц назад",
+      "pagerJumpForward": "На {steps} страниц вперёд",
+      "pagerPageOf": "Страница {page} из {pages}",
       "tileTags": "Теги ({n})",
       "tagToggle": "Выбрать тег «{tag}» для поиска"
     },

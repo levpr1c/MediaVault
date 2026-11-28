@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useMediaQuery } from '../../composables/useMediaQuery'
 import { useSearch, type CsResultWithSource, type CsLightboxItem, type CsTaskStatus } from '../hooks/useSearch'
 import { useDownload, downloadSummary } from '../hooks/useDownload'
 import { SITE_LABELS, SOURCE_LABELS } from '../hooks/sourceLabels'
@@ -85,6 +86,21 @@ const { downloadR34Dan, downloadNhentai } = useDownload()
 // ── Card Size ──────────────────────────────────────────────────
 
 const cardSize = ref<CardSize>('m')
+
+/**
+ * The wall's column width, and the phone halving.
+ *
+ * `CARD_WIDTHS` is tuned for a desktop gutter: at 180px a phone column is the
+ * whole screen, so every result is one enormous card and the wall becomes a
+ * list of single photographs. 0.8 of each preset keeps the three sizes
+ * distinguishable (3 columns at S, 2 at M, 1 at L) with no dead space, and the
+ * breakpoint is the same literal the filters panel and the pager use — read
+ * through `matchMedia`, never `window.innerWidth`.
+ */
+const phone = useMediaQuery('(max-width: 599.98px)', false)
+const cardColumnWidth = computed<number>(() =>
+  phone.value ? Math.round(CARD_WIDTHS[cardSize.value] * 0.8) : CARD_WIDTHS[cardSize.value],
+)
 
 // ── Local State ─────────────────────────────────────────────────
 
@@ -355,6 +371,11 @@ function serverDownloadItem(item: LightboxFile): void {
   }
 }
 
+/** The local library is already ON this machine: there is nothing to fetch. */
+function isLocalSource(file: LightboxFile): boolean {
+  return (file as unknown as CsLightboxItem)._source === 'library'
+}
+
 /** Device download one item: direct anchor to the file URL (no backend fetch). */
 function deviceDownloadItem(item: LightboxFile): void {
   const url = item.path
@@ -394,10 +415,18 @@ function showLightbox(index: number): void {
     ...(serverAllowed
       ? {
           onDownload: (file) => {
+            // A library item is a file on this machine: the server has nothing
+            // to fetch, so it takes the device path (the anchor to `/api/media`)
+            // rather than dying silently in a switch with no branch for it.
+            if (isLocalSource(file)) {
+              deviceDownloadItem(file)
+              return
+            }
             serverDownloadItem(file)
           },
           downloadLabelFn: (file) => {
             const f = file as unknown as CsLightboxItem
+            if (f._source === 'library') return 'Save to this device'
             const site = f._sourceSite || 'unknown'
             return 'Download from ' + site
           },
@@ -1008,13 +1037,23 @@ watch(pageItems, (next) => {
          not what happened. -->
     <div v-if="!loading && pageItems.length === 0 && query" class="cs-empty">
       <template v-if="allSourcesFailed">{{ t('mv.search.allFailed') }}</template>
-      <template v-else>No results found for "{{ query }}"</template>
+      <template v-else>{{ t('mv.search.empty', { query }) }}</template>
+    </div>
+
+    <!-- Idle. The results area is where the eye lands after the field, so it
+         cannot be blank: a blank square reads as "broken", not as "not asked
+         yet". Two words and one example is all it takes, and it is the only
+         place on the page that says the library is searchable too — which is
+         how the owner found out `video` and `photo` are answers here. -->
+    <div v-else-if="!loading && !query" class="cs-idle" data-testid="cs-idle">
+      <p class="cs-idle-title">{{ t('mv.search.idleTitle') }}</p>
+      <p class="cs-idle-body">{{ t('mv.search.idleBody') }}</p>
     </div>
 
     <!-- Results (each card manages its own skeleton; navigation is paginated) -->
     <ContentSearchResults
       :loading="loading"
-      :column-width="CARD_WIDTHS[cardSize]"
+      :column-width="cardColumnWidth"
       :gap="10"
       :row-major="true"
       :page-items="shownItems"
@@ -1188,6 +1227,60 @@ watch(pageItems, (next) => {
   padding: 40px 16px;
   color: var(--text2, #888);
   font-size: 14px;
+}
+
+/* ── Idle ──
+   The state before the first search. A quiet plate, not a filler: it occupies
+   exactly the place the results will, so the page does not jump when the first
+   answer lands, and it names the two meta tags that are otherwise invisible. */
+.cs-idle {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 28px 20px;
+  border: 1px dashed var(--border, #333);
+  border-radius: var(--radius-md, 12px);
+  background: color-mix(in srgb, var(--surface, #1a1a1a) 60%, transparent);
+}
+
+.cs-idle-title {
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text, #e0e0e0);
+}
+
+.cs-idle-body {
+  margin: 0;
+  max-width: 52ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text2, #999);
+}
+
+/* ── Phone ──
+   The page gutter tightens and the inner scroll goes away: two scroll containers
+   nested one inside the other is the classic phone trap — the swipe scrolls the
+   results, stops at the end, and never reaches the paginator under them. One
+   scroller (`.mv-main`) owns the gesture. */
+@media (max-width: 599.98px) {
+  .cs-container {
+    padding: 10px 12px 24px;
+    overflow-y: visible;
+  }
+
+  .cs-empty {
+    padding: 24px 8px;
+  }
+
+  .cs-idle {
+    padding: 20px 14px;
+  }
+
+  .cs-idle-title {
+    font-size: 14px;
+  }
 }
 
 /* ── Ultrawide (21:9) ── */

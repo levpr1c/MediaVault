@@ -88,6 +88,15 @@ function jumpToPage(): void {
         </button>
       </template>
     </span>
+    <!--
+      The phone readout. A page list of seven 28px numbers plus the jump box
+      cannot fit 390px, and shrinking the targets under 44px is the defect, not
+      the fix — so a phone shows one line that says where it is, and Prev/Next
+      (which are the two targets a thumb reaches) stay full size.
+    -->
+    <span class="cs-page-compact" data-testid="cs-page-compact">
+      {{ currentPage }} / {{ totalPages }}
+    </span>
     <span class="cs-page-jump">
       <input
         v-model="jumpValue"
@@ -227,5 +236,64 @@ function jumpToPage(): void {
 .cs-page-jump-go:hover {
   background: var(--surface2, #2a2a2a);
   color: var(--text, #e0e0e0);
+}
+
+/* ── Page readout: the phone's only pagination text ──
+   Not rendered above the breakpoint, where the full page list is the readout. */
+.cs-page-compact {
+  display: none;
+  min-width: 64px;
+  text-align: center;
+  color: var(--text2, #aaa);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Phone: Prev · 3 / 12 · Next ──
+   The number list and the jump box are what overflow 390px, so they give way to
+   the readout; both navigation targets grow past their desktop size instead of
+   shrinking, because the whole point is that a thumb can hit them. */
+@media (max-width: 599.98px) {
+  .cs-pagination-bar {
+    gap: 8px;
+    padding: 6px 0;
+    margin-bottom: 6px;
+    flex-wrap: nowrap;
+  }
+
+  .cs-page-numbers {
+    display: none;
+  }
+
+  .cs-page-jump {
+    display: none;
+  }
+
+  .cs-page-compact {
+    display: block;
+    flex: 0 0 auto;
+  }
+
+  .cs-page-prev-next {
+    flex: 1 1 0;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+}
+
+@media (pointer: coarse) {
+  .cs-page-prev-next {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-page-prev-next,
+  .cs-page-num,
+  .cs-page-jump-go {
+    transition: none;
+  }
 }
 </style>

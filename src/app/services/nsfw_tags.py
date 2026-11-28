@@ -49,7 +49,12 @@ RATING_EXPLICIT = 'explicit'
 #: (случай владельца «соски выпирают из одежды»). Механизм «иммунитета к
 #: проверке» прожил один прогон и удалён в тот же день: владелец сформулировал
 #: очередь прямо — «если тег 18+ ЕСТЬ, то ВСЁ РАВНО ИДЁТ ДОП ПРОВЕРКА НЕЙРОНКОЙ».
-REGISTRY_VERSION = 5
+#: 5 — 2026-11-22: два списка, `ALWAYS_TAGS` и `VERIFY_TAGS`.
+#: 6 — 2026-11-28: `pussy` и `genitalia*` переехали из VERIFY в ALWAYS по живому
+#: случаю `Danbooru/d592990…`: модель уверенно говорила r15, детектор молчал, и
+#: файл с видимым `pussy` оставался `sensitive`. `nipples`/`topless`/`vagina`
+#: остались в VERIFY — они бывают мягкими по его же разметке.
+REGISTRY_VERSION = 6
 
 #: База классификатора — анатомия и акты, закрываем сразу.
 ALWAYS_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo', 'bondage', 'vagina'}) | frozenset({
@@ -62,11 +67,17 @@ ALWAYS_TAGS: frozenset[str] = (frozenset(NSFW_TAGS) - {'dildo', 'bondage', 'vagi
     'female_penetrated', 'male_penetrating_female', 'paizuri', 'blowjob',
     'fellatio', 'pussy_juice',
     # ── обнажённость: боор пишет её десятком вариантов ──────────────────────
-    # `nipples`, `pussy`, `topless` здесь ОТСУТСТВУЮТ намеренно — они в
-    # `VERIFY_TAGS`, потому что владелец разметил файлы с ними как «мягкое»
-    # (вердикты 2026-11-22). `vagina` тоже вычтена ИЗ БАЗЫ классификатора
-    # (`NSFW_TAGS`), иначе она оставалась бы в ALWAYS и возвращала бы закрытие.
-    # Это его вкус, а не замер: по его же разметке `pussy` даёт 95% r18.
+    # `PUSSY` И `GENITALIA` ПЕРЕВЕДЕНЫ СЮДА ВЛАДЕЛЬЦЕМ 2026-11-28. Причина —
+    # живой случай: `Downloads/Danbooru/d592990…jpg` с тегами `pussy, nipples,
+    # large_breasts` получал `sensitive`, потому что оба VERIFY-подтверждения
+    # молчали: модель уверенно говорила r15 (0.877, gap 0.807 — она обучена на
+    # рейтингах Danbooru, где обнажённая анатомия без акта = questionable), а
+    # NudeNet не нашёл регион (`hit = False`). Тег `pussy` при этом есть на
+    # картинке не случайно, поэтому теперь он закрывает файл сам.
+    # `nipples`, `topless`, `topless_female` и `vagina` ОСТАЛИСЬ в `VERIFY_TAGS`:
+    # по его же разметке 2026-11-22 они бывают «мягкими».
+    'pussy', 'genitalia', 'female_genitalia', 'male_genitalia',
+    'pussy_close-up', 'pussy_focus',
     'nude_female', 'naked_female', 'completely_nude', 'completely_nude_female',
     'nude_male', 'naked_male', 'bottomless',
     'breasts_out', 'exposed_breasts', 'bare_breasts',
@@ -97,7 +108,7 @@ VERIFY_TAGS: frozenset[str] = frozenset({
     # При этом `19d0ebbc…` (breasts_out) и `8c387672…` (penis_in_pussy, sex) —
     # «порно, закрыть». Токены ниже разводят эти два набора; данные этого не
     # различают (pussy 95% r18 против breasts_out 94%), так что граница — вкус.
-    'nipples', 'pussy', 'vagina', 'topless', 'topless_female',
+    'nipples', 'vagina', 'topless', 'topless_female',
 })
 
 #: Все токены, дающие `explicit` — объединение (для `rating_for_tags`).

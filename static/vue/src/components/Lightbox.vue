@@ -8,7 +8,7 @@ import { hexToRgba } from '../shared/color'
 import { esc, parseTags } from '../shared/tags'
 import { shellIsAdmin } from '../shared/perms'
 import { safeExternalUrl } from '../shared/url'
-import { isSfwMasked, revealFile } from '../shared/sfw'
+import { holdViewerReveal, isSfwMasked, releaseViewerReveal, revealFile } from '../shared/sfw'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
 
@@ -133,8 +133,8 @@ const currentFile = computed<LightboxFile | null>(() => {
 /**
  * ───────── SFW MODE ─────────
  * The shared client-side preference (`src/shared/sfw`). When it is on and the
- * CURRENT file has not been revealed on the LIGHTBOX surface, THE PHOTOGRAPH is
- * blurred and a plate offers the action that lifts it.
+ * CURRENT file has not been revealed, THE PHOTOGRAPH is blurred and a plate
+ * offers the action that lifts it.
  *
  * WHAT IS NOT MASKED: every tag, category label, filename and count in the
  * panel. `2026-11-10` the owner reported the opposite — «теги НЕ НАДО БЛЮРИТЬ В
@@ -145,12 +145,13 @@ const currentFile = computed<LightboxFile | null>(() => {
  * `LightboxPanel.vue` without any component asking for it. The rule is gone and
  * `__tests__/SfwMode.test.ts` asserts its absence.
  *
- * THE SURFACE IS NAMED, AND IT IS NOT THE TILE'S. A reveal is scoped to the
- * surface that was revealed (`shared/sfw`'s rule): opening «Показать фото» on the
- * wall uncovers that ONE card in place, and the picture in here stays masked
- * until this viewer's own plate is pressed. The two sets share the `file.path`
- * key but never each other's answers — which is what makes "click the picture,
- * get a masked viewer" true even for a tile that was just revealed.
+ * THE SURFACE IS SHARED, AND THAT IS DELIBERATE. One reveal belongs to the
+ * FILE (`shared/sfw`): «нажал на фотку, она показалась и она в лайтбоксе
+ * мобильном видна нормас, и также наоборот, если в лайтбоксе раскрыл» (owner,
+ * 2026-11-29). So a tile revealed on the wall opens here already uncovered, and
+ * a plate pressed here leaves that tile uncovered when the viewer closes.
+ * Opening the viewer reveals nothing by itself — only the plate does (and the
+ * mobile viewer draws inside this same plate, so the phone gets one answer too).
  *
  * The lightbox build has no Pinia and no i18n, which is why the state is a
  * module ref and the copy comes from `<html lang>` (see `SfwPlate.vue`).
@@ -1189,6 +1190,20 @@ watch(() => props.currentIndex, () => {
   resetVideoAudio()
   if (props.isOpen) doOpen(props.currentIndex)
 })
+/**
+ * ── THE VIEWER'S HOLD ON THE SHARED SFW REVEAL ─────────────────────────────
+ * `shared/sfw` keeps ONE reveal set for the file, tile and viewer alike, so the
+ * gallery's "a reveal dies with the item that left the wall" forgetting would
+ * otherwise delete the reveal of the very file on screen here. This hold is how
+ * the module knows: it defers such a conceal while the path is held and replays
+ * it on the next change or on close (`releaseViewerReveal` below). Closed and
+ * unmounted both mean "not in view", so both release.
+ */
+watch(
+  () => (props.isOpen ? currentFile.value?.path ?? null : null),
+  (path) => holdViewerReveal(path),
+  { immediate: true },
+)
 watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
 /**
  * A word half-spelled cannot survive INTO the zoom overlay: the layer that draws
@@ -1268,6 +1283,9 @@ onUnmounted(() => {
   if (resizeRAF !== null) cancelAnimationFrame(resizeRAF)
   contentRO?.disconnect()
   contentRO = null
+  // The viewer is not in view any more: drop the SFW hold so the wall's
+  // item-lifecycle forgetting applies again (see `holdViewerReveal` above).
+  releaseViewerReveal()
 })
 </script>
 

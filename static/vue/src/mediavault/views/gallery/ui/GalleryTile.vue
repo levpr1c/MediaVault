@@ -315,11 +315,12 @@ const source = computed(() => previewUrl(props.item))
 
 /**
  * ── SFW MODE: THE TILE IS THE VIEWER'S DOOR, NOT ITS OWN REVEAL ─────────────
- * When the shared switch is on and THIS path has not been revealed on the TILE
- * surface, the tile draws no plate of its own and its activation is UNCHANGED:
- * it opens the lightbox, exactly as it always did, and the photograph inside
- * that viewer is masked in turn (the viewer has its own surface — see
- * `shared/sfw`).
+ * When the shared switch is on and THIS path has not been revealed, the tile
+ * draws no plate of its own and its activation is UNCHANGED: it opens the
+ * lightbox, exactly as it always did, and the photograph inside that viewer is
+ * masked in turn. But the reveal itself is ONE state for the FILE (2026-11-29):
+ * a plate pressed here unmasks the same file in the viewer, and a plate pressed
+ * there unmasks this tile. See `shared/sfw`'s header.
  *
  * WHY THE REVEAL IS NOT HERE ANY MORE. It used to be: the first activation
  * lifted the mask instead of opening the viewer. Two consequences killed that.

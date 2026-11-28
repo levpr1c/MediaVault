@@ -1100,10 +1100,12 @@ function openAt(index: number): void {
 
 /**
  * ── THE SFW REVEAL PLATE ────────────────────────────────────────────────────
- * `sfwMasked` / `revealTile` name the surface explicitly (`'tile'`) because the
- * mask has two independent sets and this is the in-place one: revealing here
- * must NOT unblur the same file in the lightbox, or clicking the picture would
- * open a viewer that was already uncovered. See `shared/sfw`'s surface rule.
+ * `sfwMasked` / `revealTile` name the surface explicitly (`'tile'`) even though
+ * the reveal is ONE state for the FILE: revealing here unmasks the same file in
+ * the viewer, and a reveal made there unmasks this tile (owner, 2026-11-29:
+ * «когда нажал на фотку, она показалась и она в лайтбоксе мобильном видна
+ * нормас, и также наоборот»). The argument is the name of the surface being
+ * drawn, not a separate scope — see `shared/sfw`'s header.
  *
  * Both are plain functions reading the module's `ref` inside the render, so a
  * reveal (or a flip of the header's switch) repaints the wall — thirty tiles do
@@ -1197,7 +1199,11 @@ function sfwCellStyle(placement: Placement): Record<string, string> {
  * defect one route later.
  *
  * Not a second store: it describes the pack, and the forgetting goes to the one
- * module that owns the sets, on the `'tile'` surface only.
+ * module that owns the set, on the `'tile'` surface. Since the reveal became ONE
+ * state shared with the viewer (2026-11-29), that call cannot be a blind delete:
+ * `shared/sfw` defers it while the viewer holds the same file, and replays it
+ * when the hold moves on or closes. So this watch still says "this tile left the
+ * wall", and a tile scrolling away never re-masks the file the reader has open.
  */
 const shownPaths = computed<ReadonlySet<string>>(
   () => new Set(slots.value.map((slot) => slot.item.path)),

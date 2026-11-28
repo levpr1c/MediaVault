@@ -7,32 +7,38 @@
  * memory only.
  *
  * ── WHAT IS PERSISTED AND WHAT IS NOT ───────────────────────────────────────
- * Only the switch survives a reload. The REVEALED sets deliberately do not:
+ * Only the switch survives a reload. The REVEALED set deliberately does not:
  * a mask you can permanently peel off once is not a mode, it is a one-time
  * click, and the next reload would hand the whole wall back. So a reload puts
- * every surface back under its plate — both sets — while the switch stays where
- * the reader left it. That asymmetry is the feature.
+ * every file back under its plate while the switch stays where the reader left
+ * it, and a flip of the switch starts a fresh reveal session too. That asymmetry
+ * is the feature.
  *
- * ── TWO SURFACES, AND A REVEAL NEVER CROSSES THEM ───────────────────────────
- * THE RULE, and the whole of it: **revealing one surface never reveals the
- * other.** The state is two independent sets, keyed on the surface a component
- * is drawing:
+ * ── ONE REVEAL STATE, DRAWN ON TWO SURFACES ─────────────────────────────────
+ * THE RULE, and the whole of it: **a reveal belongs to the FILE, not to the
+ * surface it was made on.** There is ONE set of revealed paths, and `'tile'` /
+ * `'lightbox'` are two names for the same scope:
  *
  *   · `'tile'` — an IN-PLACE surface. The gallery wall's picture, a
- *     content-mgmt card or scan result, a page in the comic reader. Revealing
- *     here means "let me see this one card where it stands", and it is the
- *     DEFAULT argument, because every caller that predates this split meant
- *     exactly that.
- *   · `'lightbox'` — the full-size viewer. Revealing here means "let me see
- *     this one file at full size".
+ *     content-mgmt card or scan result, a page in the comic reader. It is the
+ *     DEFAULT argument, because every caller that predates the surface split
+ *     meant exactly that.
+ *   · `'lightbox'` — the full-size viewer (desktop and the phone viewer alike;
+ *     `LightboxMobile.vue` draws inside `Lightbox.vue`'s plate).
  *
- * They used to share one set, and the owner found the consequence in use: press
- * «Show photo» on the wall, then click the same picture to open it, and the
- * lightbox was already unblurred — the tile's reveal had silently answered the
- * viewer's question too. That contradicts the interaction the wall now has
- * (clicking the PICTURE opens the viewer masked, clicking the PLATE reveals the
- * tile in place), so the two answers are two sets. Both reset on reload; a
- * caller that forgets the argument gets `'tile'`, never a cross-surface leak.
+ * 2026-11-29, owner, verbatim: «для моб версии sfw сделай синхрон состояния:
+ * когда нажал на фотку, она показалась и она в лайтбоксе мобильном видна
+ * нормас, и также наоборот, если в лайтбоксе раскрыл». He had revealed a tile,
+ * opened it, and found the plate back; revealed inside the viewer, closed it,
+ * and found the tile masked again. One file, one answer.
+ *
+ * THIS REVERSES the earlier decision that the two surfaces were independent
+ * («revealing one surface never reveals the other»). That rule existed because
+ * a revealed tile opened a viewer that was already uncovered, which was read as
+ * a leak. It is not a leak: the reader uncovered THE FILE. The signatures keep
+ * the surface argument so no call site changes meaning, but alongside `'tag'`
+ * (see below) there are only two kinds of surface now — masked pictures and
+ * unmasked labels — and both picture surfaces share one set.
  *
  * ── A MISSING OR GARBAGE VALUE IS OFF ───────────────────────────────────────
  * `readStoredSfw` returns `true` for exactly one stored byte, `'1'`. `'0'`,
@@ -51,8 +57,9 @@
  * stored switch at import time, which is exactly the value the gallery wrote.
  *
  * The reveal is keyed by `file.path` — the same identity the gallery resolves a
- * tile by (`data-path`) and the lightbox carries on `currentFile.path` — and by
- * the SURFACE it was drawn on (see above).
+ * tile by (`data-path`) and the lightbox carries on `currentFile.path`. That key
+ * alone decides the answer; the surface is only the name of the place it is
+ * drawn (see above).
  *
  * ── TAGS ARE NEVER MASKED, ON ANY SURFACE (owner, 2026-11-06 → 2026-11-10) ──
  * 2026-11-06, owner, verbatim: «хештеги можно показывать в gallery». The gallery
@@ -93,6 +100,17 @@
  * rest of the session. The gallery's wall forgets by DIFFING the paths it renders;
  * a re-flow that moves the SAME file to another slot does not forget it, because
  * that is still the same item in view.
+ *
+ * AND THE WALL MAY NOT UNDO A VIEWER'S REVEAL WHILE THE VIEWER IS OPEN. With one
+ * set instead of two, a tile that leaves the wall would otherwise delete the
+ * reveal of the file the reader is looking at full-size — the exact regression
+ * collapsing the sets can cause. So `forgetReveal(..., 'tile')` is a NO-OP for
+ * the path the lightbox currently holds ({@link holdViewerReveal}), and the
+ * forgetting is replayed by {@link releaseViewerReveal} when the viewer moves to
+ * another file or closes: the conceal was requested, it is only deferred until
+ * the item is no longer in view. That is why the gallery call site did not need
+ * a new argument — it keeps saying "this tile is gone", and the module knows
+ * whether the file is still on screen somewhere.
  *
  * Neither the set nor the forgetting is persisted: a reload still clears both.
  *
@@ -139,7 +157,12 @@
  */
 import { reactive, ref, type Ref } from 'vue'
 
-/** Where a masked copy is being drawn. See the surface rule in the header. */
+/**
+ * Where a masked copy is being drawn. Both names select the SAME reveal scope —
+ * a reveal made on either one unmasks the file on both; see the header. The
+ * argument survives so existing call sites keep compiling and reading as
+ * before, not because the surfaces answer differently.
+ */
 export type SfwSurface = 'tile' | 'lightbox'
 
 /**
@@ -190,21 +213,39 @@ export function writeStoredSfw(on: boolean): void {
 export const sfwEnabled: Ref<boolean> = ref(readStoredSfw())
 
 /**
- * Files the reader has explicitly revealed, PER SURFACE, in THIS session.
- * `reactive` (not plain `Set`s) so a `computed` over `isSfwMasked()`
- * re-evaluates when a path is added — Vue tracks `Set.prototype.has`.
+ * Files the reader has explicitly revealed, in THIS session. ONE set for the
+ * tile and the viewer: a reveal is a property of the FILE (see "ONE REVEAL
+ * STATE" in the header; the reversal is dated there).
  *
- * Two sets and not one: see the surface rule in the header. Collapsing them
- * again reintroduces the defect the owner reported (a tile reveal unblurring
- * the viewer).
+ * `reactive` (not a plain `Set`) so a `computed` over `isSfwMasked()`
+ * re-evaluates when a path is added or removed — Vue instruments
+ * `Set.prototype.has`, which is what every consumer ultimately calls.
  */
-const revealed: Readonly<Record<SfwSurface, Set<string>>> = {
-  tile: reactive(new Set<string>()),
-  lightbox: reactive(new Set<string>()),
-}
+const revealed: Set<string> = reactive(new Set<string>())
+
+/**
+ * The path the full-size viewer is showing right now, or `null`. Not a reveal —
+ * a HOLD, so the wall's item-lifecycle forgetting cannot delete a reveal the
+ * reader made while looking at that file in the viewer (see "A REVEAL LASTS AS
+ * LONG AS ITS ITEM IS IN VIEW" in the header). Kept by `Lightbox.vue`.
+ */
+const viewerHeld = ref<string | null>(null)
+
+/**
+ * Conceals that the wall asked for while the viewer held the path. Replayed by
+ * {@link holdViewerReveal} when the hold moves or is released, so deferring a
+ * forget never turns into forgetting it forever.
+ */
+const deferredConceal: Set<string> = reactive(new Set<string>())
 
 /** Turn the mask on or off and persist the choice. */
 export function setSfwEnabled(on: boolean): void {
+  // A flip of the switch starts a fresh reveal session: the switch is the outer
+  // gate that decides whether the plate exists at all, not a way to bank an
+  // uncover across it. Off and on again re-masks everything (pinned by
+  // `__tests__/SfwMode.test.ts`). Setting the value it already has is not a
+  // flip, so a component that re-asserts the current mode wipes nothing.
+  if (on !== sfwEnabled.value) resetRevealed()
   sfwEnabled.value = on
   writeStoredSfw(on)
 }
@@ -214,36 +255,68 @@ export function toggleSfwEnabled(): void {
   setSfwEnabled(!sfwEnabled.value)
 }
 
-/** Has this exact file been revealed on this surface? */
-export function isRevealed(path: string, surface: SfwSurface = 'tile'): boolean {
-  return revealed[surface].has(path)
+/** Has this exact file been revealed? Both picture surfaces share the answer;
+ *  the surface argument is accepted for call-site compatibility and ignored. */
+export function isRevealed(path: string, _surface: SfwSurface = 'tile'): boolean {
+  return revealed.has(path)
 }
 
 /**
- * Reveal one file on ONE surface. Empty paths are ignored — there would be
- * nothing to key on — and the surface defaults to `'tile'`, which is what every
- * in-place caller means.
+ * Reveal one file. Empty paths are ignored — there would be nothing to key on —
+ * and the reveal is visible on BOTH picture surfaces whatever the argument says.
  */
-export function revealFile(path: string, surface: SfwSurface = 'tile'): void {
-  if (path) revealed[surface].add(path)
+export function revealFile(path: string, _surface: SfwSurface = 'tile'): void {
+  if (path) revealed.add(path)
 }
 
 /**
- * Drop one file's reveal on ONE surface — the mirror of {@link revealFile}, and
- * the reason a revealed item does not stay revealed after it leaves the wall
- * (see "A REVEAL LASTS AS LONG AS ITS ITEM IS IN VIEW" in the header).
+ * Drop one file's reveal — the mirror of {@link revealFile}, and the reason a
+ * revealed item does not stay revealed after it leaves the wall (see "A REVEAL
+ * LASTS AS LONG AS ITS ITEM IS IN VIEW" in the header).
  *
  * A no-op for a path that was never revealed, so a caller can hand it anything
- * that left the screen without asking first. It forgets ONLY the surface named:
- * the gallery wall calls it with `'tile'`, and a viewer's reveal is untouched by
- * a wall repack — the same rule that keeps the two sets apart.
+ * that left the screen without asking first.
+ *
+ * THE ONE PLACE THE SINGLE SET NEEDS A GUARD: the gallery wall calls this with
+ * `'tile'` whenever a tile leaves the wall, and the reader may be looking at
+ * that very file in the viewer. So a `'tile'` forget for the held path is
+ * RECORDED, not applied — {@link releaseViewerReveal} replays it once the file
+ * is no longer held. A `'lightbox'` forget is a hard delete: it means "this file
+ * is no longer in the viewer", which is the end of the reason to hold it.
  */
 export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
-  if (path) revealed[surface].delete(path)
+  if (!path) return
+  if (surface === 'tile' && viewerHeld.value === path) {
+    deferredConceal.add(path)
+    return
+  }
+  deferredConceal.delete(path)
+  revealed.delete(path)
 }
 
 /**
- * Should this file's PHOTO be hidden right now — ON THIS SURFACE?
+ * Tell the module which file the viewer is showing (or `null` when it closes).
+ * Called by `Lightbox.vue` on every current-file change and on unmount.
+ *
+ * Moving the hold onto another path releases the previous one, replaying a
+ * conceal the wall asked for in the meantime: the file that scrolled away under
+ * an open viewer is masked again as soon as it stops being in view.
+ */
+export function holdViewerReveal(path: string | null | undefined): void {
+  const next = typeof path === 'string' && path.length > 0 ? path : null
+  if (next === viewerHeld.value) return
+  const previous = viewerHeld.value
+  if (previous !== null && deferredConceal.delete(previous)) revealed.delete(previous)
+  viewerHeld.value = next
+}
+
+/** The viewer closed: release the hold and replay any deferred conceal. */
+export function releaseViewerReveal(): void {
+  holdViewerReveal(null)
+}
+
+/**
+ * Should this file's PHOTO be hidden right now?
  *
  * `false` when the switch is off, `false` for a row with no path — a mask that
  * cannot be lifted is worse than no mask — and `false` for a TAG surface, which
@@ -251,8 +324,11 @@ export function forgetReveal(path: string, surface: SfwSurface = 'tile'): void {
  * too when the caller knows the row's rating and it is anything but `explicit`:
  * `general`, `sensitive` and `questionable` are the art this mode exists to make
  * showable, so none of them gets a plate (see "A FILE THE COLLECTION RATES" in
- * the header). Everything else is masked until its own path lands in the set for
- * the surface being drawn.
+ * the header). Everything else is masked until its own path lands in the shared
+ * reveal set.
+ *
+ * `surface` no longer changes the answer for a picture: `'tile'` and
+ * `'lightbox'` read the same set; only `'tag'` is special.
  *
  * `rating` is `files.content_rating` as a payload spells it — `'general' |
  * 'sensitive' | 'questionable' | 'explicit'` or `null` — and it is OPTIONAL on
@@ -271,7 +347,7 @@ export function isSfwMasked(
   if (typeof path !== 'string' || path.length === 0) return false
   if (surface === 'tag') return false
   if (isSfwPlainRating(rating)) return false
-  return !revealed[surface].has(path)
+  return !revealed.has(path)
 }
 
 /**
@@ -318,14 +394,11 @@ function isSfwPlainRating(rating: string | null | undefined): boolean {
 }
 
 /** Forget every reveal — the reload path, exposed for tests and for a future
- *  "hide everything again" control. Pass a surface to clear only that one. */
-export function resetRevealed(surface?: SfwSurface): void {
-  if (surface === undefined) {
-    revealed.tile.clear()
-    revealed.lightbox.clear()
-    return
-  }
-  revealed[surface].clear()
+ *  "hide everything again" control. There is one scope now, so the `surface`
+ *  argument is accepted for compatibility and clears the whole set. */
+export function resetRevealed(_surface?: SfwSurface): void {
+  revealed.clear()
+  deferredConceal.clear()
 }
 
 /**
@@ -392,6 +465,7 @@ export function sfwCopy(): SfwCopy {
 export function resetSfwForTests(): void {
   sfwEnabled.value = false
   resetRevealed()
+  viewerHeld.value = null
   uiLang.value = detectLang()
   try {
     localStorage.removeItem(SFW_STORAGE_KEY)

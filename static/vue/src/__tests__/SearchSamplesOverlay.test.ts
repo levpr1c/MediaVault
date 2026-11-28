@@ -502,8 +502,9 @@ describe('SearchSamplesOverlay — SFW', () => {
     expect(cards()[0]!.find('[data-testid="samples-reveal"]').exists()).toBe(false)
     // the second card is untouched: a reveal is per file, never per pile
     expect(cards()[1]!.attributes('data-sfw-mask')).toBe('true')
-    // and it is the TILE surface: the lightbox's own reveal is untouched
-    expect(isSfwMasked(SAMPLE_ITEMS[0]!.path, 'lightbox')).toBe(true)
+    // and the reveal belongs to the FILE, so the same path is uncovered on the
+    // viewer surface too (one state, owner 2026-11-29)
+    expect(isSfwMasked(SAMPLE_ITEMS[0]!.path, 'lightbox')).toBe(false)
 
     wrapper.unmount()
   })

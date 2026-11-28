@@ -11,9 +11,11 @@
  *     "button">` is a fake control. The structural assertions below pin the
  *     chosen answer: the plate is a REAL `<button>` rendered by the grid over
  *     the packed cell, and the tile keeps meaning exactly one thing.
- *  2. The reveal is scoped per SURFACE (`shared/sfw`): revealing the tile must
- *     not unblur the same file in the lightbox, which is the whole point of
- *     "click the picture, get a masked viewer".
+ *  2. The reveal belongs to the FILE, on both surfaces (`shared/sfw`, 2026-11-29):
+ *     revealing the tile unmasks the same file in the viewer, and revealing in
+ *     the viewer unmasks the tile. The two used to be independent sets; that
+ *     rule is recorded in the module header as reversed, because the owner
+ *     found himself re-uncovering the same picture twice.
  *
  * The rest is the contract the owner asked for: one stored flag, a reveal that
  * is per-path, per-surface and lives only in memory, a reveal that is FORGOTTEN
@@ -43,9 +45,11 @@ import {
   SFW_COPY,
   SFW_STORAGE_KEY,
   forgetReveal,
+  holdViewerReveal,
   isRevealed,
   isSfwMasked,
   readStoredSfw,
+  releaseViewerReveal,
   resetRevealed,
   resetSfwForTests,
   revealFile,
@@ -235,7 +239,7 @@ describe('sfw · the switch persists and defaults to OFF', () => {
   })
 })
 
-/* ── 2 · THE REVEAL: PER PATH, PER SURFACE, MEMORY ONLY ─────────────────── */
+/* ── 2 · THE REVEAL: PER PATH, MEMORY ONLY ─────────────────────────────── */
 
 describe('sfw · the reveal is keyed by path and is not persisted', () => {
   it('masks only the files that have not been revealed', () => {
@@ -272,47 +276,115 @@ describe('sfw · the reveal is keyed by path and is not persisted', () => {
   })
 })
 
-/* ── 3 · TWO SURFACES, AND A REVEAL NEVER CROSSES THEM ──────────────────── */
+/* ── 3 · ONE REVEAL STATE: THE TILE AND THE VIEWER SHARE IT ─────────────── */
 
-describe('sfw · a reveal on one surface never reveals the other', () => {
-  it('revealing the tile leaves the lightbox copy masked', () => {
+describe('sfw · a reveal belongs to the file, on every picture surface', () => {
+  it('revealing on the tile unmasks the same file in the viewer', () => {
     setSfwEnabled(true)
 
     revealFile(PATH_A, 'tile')
 
     expect(isSfwMasked(PATH_A, 'tile')).toBe(false)
-    expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer must still be masked').toBe(true)
-    expect(isRevealed(PATH_A, 'lightbox')).toBe(false)
+    expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer sees the same answer').toBe(false)
+    expect(isRevealed(PATH_A, 'lightbox')).toBe(true)
   })
 
-  it('revealing in the lightbox leaves the tile masked', () => {
+  it('revealing in the viewer unmasks the tile', () => {
     setSfwEnabled(true)
 
     revealFile(PATH_A, 'lightbox')
 
     expect(isSfwMasked(PATH_A, 'lightbox')).toBe(false)
-    expect(isSfwMasked(PATH_A, 'tile'), 'the tile must still be masked').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile'), 'the wall sees the same answer').toBe(false)
   })
 
-  it('the default surface is the in-place one, so no caller leaks across', () => {
+  it('the default surface writes the same one state', () => {
     setSfwEnabled(true)
     revealFile(PATH_A)
     expect(isSfwMasked(PATH_A, 'tile')).toBe(false)
-    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(false)
   })
 
-  it('both surfaces are forgotten on reload, and one can be cleared alone', () => {
+  it('one file\'s reveal leaves another masked, and tags are never masked', () => {
+    setSfwEnabled(true)
+
+    revealFile(PATH_A, 'lightbox')
+
+    expect(isSfwMasked(PATH_B, 'tile'), 'revealing A must not reveal B').toBe(true)
+    expect(isSfwMasked(PATH_B, 'lightbox'), 'on either surface').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tag'), 'a tag surface is never masked').toBe(false)
+    expect(isSfwMasked(PATH_B, 'tag')).toBe(false)
+  })
+
+  it('flipping the switch off and on again re-masks every reveal', () => {
+    setSfwEnabled(true)
+    revealFile(PATH_A, 'tile')
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(false)
+
+    toggleSfwEnabled() // off
+    expect(isSfwMasked(PATH_A), 'the switch is the outer gate').toBe(false)
+
+    toggleSfwEnabled() // on
+    expect(isSfwMasked(PATH_A, 'tile'), 'the reveal did not survive the flip').toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox'), 'on either surface').toBe(true)
+  })
+
+  it('reloading forgets the shared reveal, and a reset clears the whole scope', () => {
     setSfwEnabled(true)
     revealFile(PATH_A, 'tile')
     revealFile(PATH_A, 'lightbox')
 
+    // The surface argument is accepted for call-site compatibility, and clears
+    // the one set — there is no per-surface half to clear alone any more.
     resetRevealed('tile')
     expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
-    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(false)
-
-    resetRevealed()
-    expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
     expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
+  })
+})
+
+/* ── 3b · THE CONCEAL vs THE OPEN VIEWER ─────────────────────────────────── */
+
+describe('sfw · the wall cannot undo a reveal while the viewer holds its file', () => {
+  it('a tile-lifecycle forget for the file on screen is deferred, not applied', () => {
+    setSfwEnabled(true)
+    holdViewerReveal(PATH_A)
+
+    revealFile(PATH_A, 'lightbox')
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(false)
+
+    // This is the gallery's `watch(shownPaths)`: the tile left the wall.
+    forgetReveal(PATH_A, 'tile')
+    expect(isSfwMasked(PATH_A, 'tile'), 'the reader is still looking at it').toBe(false)
+    expect(isSfwMasked(PATH_A, 'lightbox'), 'and so is the viewer').toBe(false)
+
+    // The viewer closes: the conceal that was requested finally lands.
+    releaseViewerReveal()
+    expect(isSfwMasked(PATH_A, 'tile'), 'out of view now, so masked again').toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
+  })
+
+  it('a forget for another file is never deferred by the hold', () => {
+    setSfwEnabled(true)
+    holdViewerReveal(PATH_A)
+    revealFile(PATH_B, 'tile')
+
+    forgetReveal(PATH_B, 'tile')
+
+    expect(isSfwMasked(PATH_B, 'tile'), 'only the held path is protected').toBe(true)
+    releaseViewerReveal()
+  })
+
+  it('moving the viewer onto another file replays the deferred conceal', () => {
+    setSfwEnabled(true)
+    holdViewerReveal(PATH_A)
+    revealFile(PATH_A, 'tile')
+
+    forgetReveal(PATH_A, 'tile') // deferred while PATH_A is held
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(false)
+
+    holdViewerReveal(PATH_B) // the reader navigated to the next file
+    expect(isSfwMasked(PATH_A, 'tile'), 'no longer in view, masked again').toBe(true)
+    releaseViewerReveal()
   })
 })
 
@@ -373,8 +445,9 @@ describe('sfw · the picture is the door, the plate is the reveal', () => {
     // the only focusable thing the tile has now that the tile itself is a div.
     expect(document.activeElement).toBe(wall.get('.gv-tile__hit').element)
 
-    // And the lightbox copy is UNTOUCHED by that reveal.
-    expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer stays masked').toBe(true)
+    // And the viewer sees the same answer — ONE reveal state for the file
+    // (owner, 2026-11-29). Only opening the viewer never reveals anything.
+    expect(isSfwMasked(PATH_A, 'lightbox'), 'the shared reveal covers the viewer').toBe(false)
   })
 
   it('with the switch off there is no plate and the first click opens', async () => {
@@ -665,21 +738,21 @@ describe('sfw · a reveal is forgotten when its item leaves the wall', () => {
     expect(isSfwMasked(shown, 'tile'), 'the wall the reveal belonged to is gone').toBe(true)
   })
 
-  it('forgetting one surface leaves the other alone', () => {
+  it('forgetting the wall\'s answer does not delete the file\'s reveal', () => {
     setSfwEnabled(true)
     revealFile(PATH_A, 'tile')
-    revealFile(PATH_A, 'lightbox')
 
-    forgetReveal(PATH_A, 'tile')
-    expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
-    expect(isSfwMasked(PATH_A, 'lightbox'), 'the viewer keeps its own answer').toBe(false)
-
+    // The surface argument names the place being forgotten, not a set. With one
+    // shared state, a `'lightbox'` forget is a hard delete of the file's reveal
+    // (the file is no longer in the viewer), and a `'tile'` forget is the wall's
+    // item-lifecycle conceal — deferred only while the viewer holds the path.
     forgetReveal(PATH_A, 'lightbox')
-    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
-    // The default argument is the in-place surface, exactly as `revealFile`'s is.
+    expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
+
     revealFile(PATH_A)
     forgetReveal(PATH_A)
     expect(isSfwMasked(PATH_A, 'tile')).toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox')).toBe(true)
   })
 })
 
@@ -748,16 +821,25 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     expect(wrapper.get('[data-testid="lightbox-sfw"]').findAll('button')).toHaveLength(1)
   })
 
-  it('a tile reveal does not unblur the viewer', () => {
+  it('a tile reveal opens here already uncovered — one state for the file', () => {
     setSfwEnabled(true)
     revealFile(PATH_A, 'tile')
     const wrapper = mountLightbox()
 
-    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask'), 'still masked').toBe('true')
-    expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(true)
+    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
+    expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(false)
   })
 
-  it('confirming lifts the mask here and leaves the tile alone', async () => {
+  it('opening it reveals nothing by itself', () => {
+    setSfwEnabled(true)
+    const wrapper = mountLightbox()
+
+    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('true')
+    expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile'), 'the tile is still masked too').toBe(true)
+  })
+
+  it('confirming unmasks the file here AND on the tile', async () => {
     setSfwEnabled(true)
     const wrapper = mountLightbox()
 
@@ -770,7 +852,44 @@ describe('sfw · the shared lightbox is masked on its own surface', () => {
     expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
     expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(false)
     expect(wrapper.findAll('.tag-chip').map((chip) => chip.text())).toEqual(before)
-    expect(isSfwMasked(PATH_A, 'tile'), 'the wall keeps its own answer').toBe(true)
+    expect(isSfwMasked(PATH_A, 'tile'), 'the wall sees the same reveal').toBe(false)
+
+    // …and the real tile repaints unmasked without a reload.
+    const wall = mountWall()
+    await nextTick()
+    expect(wall.get('.gv-tile').attributes('data-sfw-mask')).toBe('false')
+    expect(wall.find('[data-testid="sfw-plate"]').exists()).toBe(false)
+  })
+
+  it('the wall\'s own plate unmasks the viewer, component to component', async () => {
+    setSfwEnabled(true)
+    const wall = mountWall()
+    await nextTick()
+
+    await wall.get('[data-testid="sfw-reveal"]').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const wrapper = mountLightbox()
+    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
+    expect(wrapper.find('[data-testid="lightbox-sfw"]').exists()).toBe(false)
+  })
+
+  it('the mounted viewer holds its file, so the wall\'s conceal cannot re-mask it', async () => {
+    setSfwEnabled(true)
+    const wrapper = mountLightbox()
+
+    await wrapper.get('[data-testid="lightbox-sfw"] [data-testid="sfw-plate"]').trigger('click')
+    await nextTick()
+
+    // What `GalleryGrid.vue` does when a slot's file changes under the viewer.
+    forgetReveal(PATH_A, 'tile')
+    expect(wrapper.get('.shared-lightbox').attributes('data-sfw-mask')).toBe('false')
+    expect(isSfwMasked(PATH_A, 'tile'), 'the reader is looking at it').toBe(false)
+
+    wrapper.unmount()
+    mounted.pop()
+    expect(isSfwMasked(PATH_A, 'tile'), 'closing the viewer lands the deferred conceal').toBe(true)
   })
 
   it('contract snapshot: the PHOTO is blurred and the tag chips are not — the rule is scoped to pixels', () => {
@@ -1004,11 +1123,11 @@ describe('sfw · the rating suppresses the plate for the two safe bands', () => 
     expect(isSfwMasked(PATH_A, 'tile', null)).toBe(false)
   })
 
-  it('a reveal still wins — and it does not cross the surfaces', () => {
+  it('a reveal still wins — and it covers both picture surfaces', () => {
     setSfwEnabled(true)
     revealFile(PATH_A, 'tile')
     expect(isSfwMasked(PATH_A, 'tile', 'explicit'), 'revealed on the wall').toBe(false)
-    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit'), 'the viewer keeps its own answer').toBe(true)
+    expect(isSfwMasked(PATH_A, 'lightbox', 'explicit'), 'the viewer sees the same answer').toBe(false)
 
     revealFile(PATH_A, 'lightbox')
     expect(isSfwMasked(PATH_A, 'lightbox', null), 'a revealed unrated row').toBe(false)

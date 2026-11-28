@@ -125,9 +125,9 @@ describe('long-page pan · the plan is arithmetic, and the threshold has one rea
     const plan = planLongPagePan(page, BOX.width, BOX.height, 'cover')
     expect(plan).not.toBeNull()
     expect(plan!.distancePx).toBeCloseTo(220 * (14211 / 1080) - 94, 3)
-    // Speed is on the SCALED image: 2 894.8px at 320 px/s is 9.05s, still under
-    // the 10s ceiling — the clamp only catches the corpus' longest strips.
-    expect(plan!.durationMs).toBeCloseTo(plan!.distancePx / 0.32, 0)
+    // Speed is on the SCALED image: 2 894.8px at 240 px/s is 12.06s, still under
+    // the 14s ceiling — the clamp only catches the corpus' longest strips.
+    expect(plan!.durationMs).toBeCloseTo(plan!.distancePx / 0.24, 0)
     expect(plan!.durationMs).toBeLessThan(PAN_MAX_DURATION_MS)
   })
 
@@ -144,8 +144,8 @@ describe('long-page pan · the plan is arithmetic, and the threshold has one rea
   })
 
   it('is proportional to the overflow between the two clamps', () => {
-    // 2 000px / 320 px-per-s = 6.25s, inside [2.6s, 10s].
-    expect(panDurationMs(2000)).toBe(6250)
+    // 2 000px / 240 px-per-s = 8.33s, inside [2.6s, 14s].
+    expect(panDurationMs(2000)).toBeCloseTo(8333.33, 1)
     expect(panDurationMs(400)).toBe(PAN_MIN_DURATION_MS)
     expect(panDurationMs(1_000_000)).toBe(PAN_MAX_DURATION_MS)
     // Total: garbage answers the floor rather than putting NaN in a style string.
@@ -215,7 +215,7 @@ describe('GalleryTile — a long source paints a pan, a normal photo does not', 
     expect(wrapper.get('.gv-tile').attributes('data-pan')).toBe('long')
     const style = wrapper.get('.gv-original').attributes('style') ?? ''
     expect(style).toContain('--gv-pan-distance: 2800')
-    expect(style).toContain('--gv-pan-duration: 8753ms')
+    expect(style).toContain('--gv-pan-duration: 11670ms')
     // The layer is still cropped as it always was until the gate applies.
     expect(style).toContain('object-fit: cover')
     expect(style).toContain('object-position: top')

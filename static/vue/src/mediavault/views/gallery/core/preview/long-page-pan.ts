@@ -48,7 +48,7 @@
  * "Scaled" is the whole point: the pan travels CSS pixels of the RENDERED
  * element (`boxWidth × aspect` tall), never the source's natural pixels, so a
  * 396px-wide strip and a 2240px-wide one scroll at the same apparent speed. At
- * 320 px/s the content moves 3.4 tile-heights per second at the default wall
+ * 240 px/s the content moves 2.5 tile-heights per second at the default wall
  * (a ~95px-tall, 21:9 box in a 220px column), which reads as a deliberate skim
  * of the page rather than as a flick.
  *
@@ -89,14 +89,14 @@ export const PAN_MIN_ASPECT = 3
 
 /** CSS pixels per second of the RENDERED image — the speed the eye sees.
  *
- * 320, not the 200 this shipped with for one review round. Measured on the live
- * wall (1440×900, a 220px column): the typical page is ~2 380 px of travel, so
- * 200 px/s made one leg 11.9 s and a full loop 23.8 s — the owner's «средняя
- * скорость, чтобы понимать, что там происходит» does not mean "hold the hover
- * for half a minute". At 320 the same page is 7.4 s per leg, which reads as a
- * skim of the page rather than a wait.
+ * 240, and the history matters because both neighbours were tried on the live
+ * wall (1440×900, a 220px column, a typical page is ~2 380 px of travel):
+ * 200 px/s made one leg 11.9 s (too long — «средняя скорость» is not "hold the
+ * hover for half a minute"), 320 px/s made it 7.4 s (owner, 2026-11-28: «чуть
+ * медленнее»). 240 sits between them at 9.9 s per leg, which reads as a slow
+ * skim rather than either a wait or a flick.
  */
-export const PAN_SPEED_PX_PER_S = 320
+export const PAN_SPEED_PX_PER_S = 240
 
 /** Floor for one leg, so a barely-long source still reads as motion. */
 export const PAN_MIN_DURATION_MS = 2600
@@ -106,9 +106,9 @@ export const PAN_MIN_DURATION_MS = 2600
  * (6 535px of overflow at a 220px column) take 20s even at 320 px/s; this is
  * where that becomes a skim instead of a wait. Note the honest cost of a
  * ceiling: past it the speed is no longer constant, and the longest strip pans
- * at ~650 px/s while an ordinary page pans at 320.
+ * at ~467 px/s while an ordinary page pans at 240.
  */
-export const PAN_MAX_DURATION_MS = 10000
+export const PAN_MAX_DURATION_MS = 14000
 
 /** One tile's pan: how far the rendered original travels, and how long one leg takes. */
 export interface PanPlan {

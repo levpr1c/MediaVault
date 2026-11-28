@@ -7,7 +7,6 @@ services/download_original.py; background coroutine in tasks/find_originals.py.
 """
 
 import html
-import ipaddress
 import json
 import os
 
@@ -43,11 +42,14 @@ from ..services.settings_ops import (
 from ..services.setup_ops import (
     SETUP_STATUS_BUSY,
     SETUP_STATUS_CREATED,
+    SETUP_TOKEN_COOKIE,
     SETUP_TOKEN_FILENAME,
     clear_setup_token,
+    client_is_direct_local,
     create_first_god,
     ensure_setup_token,
     setup_token_matches,
+    supplied_setup_token,
 )
 from ..static_cache import app_extra_css
 from ..tasks.find_originals import find_sample_originals_task
@@ -93,50 +95,20 @@ _SETUP_PER_SITE_KEYS = {
 # machine itself (loopback), i.e. the person installing. The LAN browser — the
 # owner's phone — uses the URL with the token from the log/file.
 #
-# `testclient` is the host Starlette's TestClient hardcodes for the in-process
-# ASGI transport; no socket server (Granian/Uvicorn) can report it, so the
-# existing suite keeps exercising setup without a token while every real remote
-# client is gated.
-_SETUP_TOKEN_FIELD = 'setup_token'
-_SETUP_TOKEN_HEADER = 'x-setup-token'
-_SETUP_TOKEN_COOKIE = 'setup_token'
-_SETUP_TOKEN_QUERY = 'token'
-_SETUP_TOKEN_MAX_LEN = 256
+# ⚠ 2026-11-29: «loopback» больше не значит «любой, кто пришёл с 127.0.0.1».
+# Прокси на этой же машине приводит чужих клиентов как 127.0.0.1, поэтому
+# локальным считается только ПРЯМОЕ соединение: сокет на loopback, НИ ОДНОГО
+# заголовка прокси (`X-Forwarded-For` / `X-Real-IP` / `Forwarded` /
+# `X-Forwarded-Host`) и Host — loopback-литерал. Всё прочее обязано
+# предъявить токен. Правило живёт в `services/setup_ops.py`
+# (`client_is_direct_local`), потому что тем же предикатом пользуется гейт
+# синтетического админа в `auth.require_auth`.
 _SETUP_TOKEN_COOKIE_MAX_AGE = 3600
-_SETUP_LOCAL_TRANSPORT_HOSTS = frozenset({'testclient'})
 
 
 def _setup_client_is_local(request: Request) -> bool:
-    """Browser on this machine / in-process test transport → installer.
-
-    Known limitation: behind a same-host reverse proxy every remote client
-    arrives as 127.0.0.1 and is treated as local. That configuration already
-    places the proxy in the trust boundary; a proxy on another host is gated.
-    """
-    client = request.client
-    host = client.host if client else ''
-    if host in _SETUP_LOCAL_TRANSPORT_HOSTS:
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _supplied_setup_token(request: Request, data: dict | None = None) -> str | None:
-    """The token the caller presented, from any of the supported channels."""
-    candidates = [
-        (data or {}).get(_SETUP_TOKEN_FIELD) if isinstance(data, dict) else None,
-        request.headers.get(_SETUP_TOKEN_HEADER),
-        request.cookies.get(_SETUP_TOKEN_COOKIE),
-        request.query_params.get(_SETUP_TOKEN_QUERY),
-    ]
-    for value in candidates:
-        if value:
-            text_value = str(value).strip()
-            if text_value:
-                return text_value[:_SETUP_TOKEN_MAX_LEN]
-    return None
+    """Совместимость с прежним именем: локальность = ПРЯМОЕ локальное соединение."""
+    return client_is_direct_local(request)
 
 
 def _setup_token_required_page() -> HTMLResponse:
@@ -170,18 +142,25 @@ async def setup_page(request: Request):
     """Первый запуск: страница создания god-аккаунта и базовых настроек.
 
     Remote callers must present the setup token (`?token=` or the cookie it
-    sets). Loopback and the in-process test transport are the installer and see
-    the page directly. Either way the token is generated here on first use — the
+    sets). A DIRECT local connection (loopback socket, no proxy headers, loopback
+    Host) and the in-process test transport are the installer and see the page
+    directly. Either way the token is generated here on first use — the
     earliest point where it is actually needed and where "first start" has a
     reliable side effect even if nobody ever POSTs.
     """
-    from ..auth import _has_users
-    if await _has_users():
+    from ..auth import USERS_PRESENT, USERS_UNKNOWN, _users_state
+    state = await _users_state()
+    if state == USERS_PRESENT:
         # Gate closed: a leftover token file is dead weight and must not linger.
         clear_setup_token()
         return RedirectResponse('/login', status_code=303)
+    if state == USERS_UNKNOWN:
+        # БД недоступна: «пользователей нет» здесь означало бы «можно
+        # создавать god-аккаунт», а это ложь.
+        log.error('setup page: user table unreadable — refusing')
+        return JSONResponse(status_code=503, content={'error': 'auth_unavailable'})
 
-    supplied = _supplied_setup_token(request)
+    supplied = supplied_setup_token(request)
     is_local = _setup_client_is_local(request)
     if is_local:
         ensure_setup_token()
@@ -198,7 +177,7 @@ async def setup_page(request: Request):
         # The wizard's own fetch('/setup') carries no token field (frontend is
         # not part of this lane), so the validated secret rides a scoped cookie.
         resp.set_cookie(
-            _SETUP_TOKEN_COOKIE, supplied,
+            SETUP_TOKEN_COOKIE, supplied,
             max_age=_SETUP_TOKEN_COOKIE_MAX_AGE, path='/setup',
             httponly=True, samesite='lax',
             secure=request.url.scheme == 'https',
@@ -228,13 +207,19 @@ async def setup_submit(request: Request):
     * **Ответ не врёт.** Ровно один смысл у каждого кода: 200/redirect —
       аккаунт существует; 503 — не существует; 400 — невалидный ввод.
     """
-    from ..auth import _has_users, _invalidate_users_cache
-    if await _has_users():
+    from ..auth import USERS_PRESENT, USERS_UNKNOWN, _invalidate_users_cache, _users_state
+    state = await _users_state()
+    if state == USERS_PRESENT:
         # Не 404: «уже настроено» — нормальный исход второго submit'а
         # (двойной клик, вторая вкладка), а не ошибка. Middleware в обычном
         # случае уводит сюда же раньше; это defense-in-depth.
         clear_setup_token()
         return RedirectResponse('/login', status_code=303)
+    if state == USERS_UNKNOWN:
+        # БД недоступна — создавать аккаунт нельзя, но и «пользователей нет»
+        # здесь неправда.
+        log.error('setup submit: user table unreadable — refusing')
+        return JSONResponse(status_code=503, content={'error': 'auth_unavailable'})
     # Тело контролирует клиент: битый JSON и не-объект — 400, не 500. `null`
     # в username/password НЕ должен становиться строкой 'None' (str(None)).
     try:
@@ -245,11 +230,12 @@ async def setup_submit(request: Request):
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
 
     # Token gate, BEFORE any write. The response is honest about which failure
-    # it was: absent ≠ wrong, and neither is a 500. Loopback/test transport is
-    # the installer (see the section above).
+    # it was: absent ≠ wrong, and neither is a 500. A DIRECT local connection
+    # (loopback socket, no proxy headers, loopback Host) is the installer
+    # (see the section above); everything else must present the token.
     if not _setup_client_is_local(request):
         ensure_setup_token()
-        supplied_token = _supplied_setup_token(request, data)
+        supplied_token = supplied_setup_token(request, data)
         if not setup_token_matches(supplied_token):
             error = 'setup_token_required' if supplied_token is None else 'setup_token_invalid'
             log.warning(
@@ -304,7 +290,7 @@ async def setup_submit(request: Request):
         # но он есть; «уже настроено» → туда же, куда и обычный успех.
         log.info('Setup already completed by another request', username=username)
         resp = RedirectResponse('/login', status_code=303)
-        resp.delete_cookie(_SETUP_TOKEN_COOKIE, path='/setup')
+        resp.delete_cookie(SETUP_TOKEN_COOKIE, path='/setup')
         return resp
 
     s = load_settings()
@@ -360,7 +346,7 @@ async def setup_submit(request: Request):
 
     log.info('Setup complete: GOD account created', username=username, deployment=deployment)
     resp = JSONResponse({'ok': True, 'redirect': '/login'})
-    resp.delete_cookie(_SETUP_TOKEN_COOKIE, path='/setup')
+    resp.delete_cookie(SETUP_TOKEN_COOKIE, path='/setup')
     if lang in ('en', 'ru'):
         # F-21: SameSite=Lax всегда; Secure — когда https или session_https_only.
         secure = request.url.scheme == 'https' or bool(s.get('session_https_only', False))

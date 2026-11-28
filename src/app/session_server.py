@@ -265,6 +265,20 @@ async def _delete_row(row_id: str) -> None:
         await session.commit()
 
 
+async def delete_session_row(row_id: str) -> bool:
+    """Удалить строку сессии по `row_id`; True — строка ушла (или её не было).
+
+    Публичная точка для маршрутов, которым нужен АВТОРИТЕТНЫЙ отзыв: пока
+    строка жива, токен cookie работает. Раньше logout полагался на побочный
+    эффект middleware (`_persist` удаляет строку, когда словарь пуст) и
+    возвращал `{'ok': True}` независимо от того, удалилась ли строка: при
+    отказе БД cookie оставалась живой, а клиент считал, что вышел. Здесь
+    исключение ПРОБРАСЫВАЕТСЯ — вызывающий решает, что сказать.
+    """
+    await _delete_row(row_id)
+    return True
+
+
 async def invalidate_user_sessions(user_id: int, *, keep_row_id: str | None = None) -> int:
     """Удалить серверные сессии пользователя; вернуть число удалённых строк.
 

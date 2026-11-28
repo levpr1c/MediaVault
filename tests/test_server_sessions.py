@@ -19,6 +19,7 @@ assertions see exactly what the app persisted.
 import hashlib
 import sqlite3
 import string
+from datetime import UTC, datetime
 
 import pyotp
 from fastapi.testclient import TestClient
@@ -27,8 +28,10 @@ from werkzeug.security import generate_password_hash
 import app.state as _app_state
 from app import create_app
 from app.auth import _invalidate_users_cache
+from app.services import totp_replay
 
 _LOGIN = {'username': 'admin', 'password': 'admin123'}
+_STEP = totp_replay.STEP_SECONDS
 
 
 def _db_path() -> str:
@@ -184,13 +187,25 @@ def test_anonymous_request_writes_nothing(client):
 # ── 5. Id rotation on 2FA completion ────────────────────────────────────
 
 
-def test_2fa_completion_rotates_session_id(client):
+def _code_at(totp, step: int) -> str:
+    return totp.at(datetime.fromtimestamp(step * _STEP, tz=UTC))
+
+
+def _pin_step(monkeypatch, step: int) -> None:
+    monkeypatch.setattr(totp_replay, 'current_step', lambda now=None: step)
+
+
+def test_2fa_completion_rotates_session_id(client, monkeypatch):
     _add_user('rotuser', 'rotpass123')
     creds = {'username': 'rotuser', 'password': 'rotpass123'}
 
     assert client.post('/api/login', json=creds).json().get('ok') is True
     secret = client.post('/api/auth/2fa/setup').json()['secret']
-    enable = client.post('/api/auth/2fa/enable', json={'code': pyotp.TOTP(secret).now()})
+    totp = pyotp.TOTP(secret)
+    # Enrolment CLAIMS its step, so the completion code must come from a LATER
+    # step or the login is a replay of the code that was just shown on screen.
+    _pin_step(monkeypatch, 3_000_000)
+    enable = client.post('/api/auth/2fa/enable', json={'code': _code_at(totp, 3_000_000)})
     assert enable.status_code == 200, enable.text
     client.post('/api/logout')
 
@@ -199,7 +214,8 @@ def test_2fa_completion_rotates_session_id(client):
     pending = client.cookies.get('session')
     assert _row_for(pending) is not None
 
-    verify = client.post('/api/auth/2fa/verify', json={'code': pyotp.TOTP(secret).now()})
+    _pin_step(monkeypatch, 3_000_001)
+    verify = client.post('/api/auth/2fa/verify', json={'code': _code_at(totp, 3_000_001)})
     assert verify.status_code == 200, verify.text
 
     final = client.cookies.get('session')

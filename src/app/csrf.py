@@ -44,10 +44,10 @@
    Порядок проверок: подпись cookie → наличие заголовка → побайтовое равенство
    cookie и заголовка. Подпись первой, чтобы подделанная cookie не могла
    «совпасть» с присланным заголовком.
-2. **Same-origin evidence.** Метод мутирующий И путь в `BOOTSTRAP_PATHS`.
-   Токена там быть не может (см. комментарий к константе), поэтому решение
-   принимается по тому, что браузер сообщает о самом запросе:
-   `Sec-Fetch-Site` / `Origin`.
+2. **Same-origin evidence.** Метод мутирующий И путь в `BOOTSTRAP_PATHS`
+   (вне `/api/`) или в `SAME_ORIGIN_PATHS` (`/api/login`). Токена там быть
+   не может (см. комментарий к константе), поэтому решение принимается по
+   тому, что браузер сообщает о самом запросе: `Sec-Fetch-Site` / `Origin`.
 
 `GET`/`HEAD` не трогаются никогда — на них висят `/api/media`, `/api/cdn`,
 `/api/thumbnail`, SSE `/api/realtime/*`, которые обязаны работать без заголовка,
@@ -59,7 +59,10 @@
 префиксов (иначе `/api/auth/2fa/` разом открыл бы ещё и `disable`).
 
 * `/api/login` — сессии ещё нет; страницу, которая доставила бы токен,
-  пользователь мог и не открывать (например, API-клиент).
+  пользователь мог и не открывать (например, API-клиент). С 2026-11-29
+  exemption неполный: токен по-прежнему неприменим, но решение принимается
+  по same-origin evidence (`SAME_ORIGIN_PATHS`), иначе чужая страница могла
+  бы отправить POST с логином и паролем жертвы (login CSRF).
 * `/api/auth/2fa/verify` — второй фактор ТОЙ ЖЕ процедуры входа: сессия ещё
   `pending`, `authenticated` не выставлен.
 * `/api/auth/2fa/recovery` — recovery-код как альтернатива второму фактору,
@@ -141,12 +144,28 @@ BOOTSTRAP_PATHS: frozenset[str] = frozenset({'/setup'})
 #: (`none` — прямой ввод адреса/закладка) либо не браузер.
 _SAME_ORIGIN_FETCH_SITES = frozenset({'same-origin', 'none'})
 
+#: `Sec-Fetch-Site: cross-site` — прямое указание браузера, что инициатор
+#: ЧУЖОЙ. Это решающее доказательство: никакой `Origin` его не перебивает.
+_CROSS_SITE_FETCH_SITE = 'cross-site'
+
 #: Полные пути-исключения и причина для каждой записи. Никаких префиксов.
 EXEMPT_PATHS: dict[str, str] = {
     '/api/login': 'no session exists yet — nothing could have delivered a token',
     '/api/auth/2fa/verify': 'second factor of the same login flow (session is still pending)',
     '/api/auth/2fa/recovery': 'recovery-code alternative to the second factor (same pending state)',
 }
+
+#: Пути под `/api/`, для которых токена быть не может (сессии ещё нет), но
+#: решение принимается по same-origin evidence — тем же приёмом, что и для
+#: bootstrap-путей. Сейчас это один путь: вход.
+#:
+#: Почему вход нельзя оставить совсем открытым: `/api/login` — CSRF-exempt,
+#: и значит ЧУЖАЯ страница может отправить POST с логином и паролем жертвы
+#: (session substitution / login CSRF): жертва оказывается залогинена в
+#: аккаунт, который выбрал атакующий. Токен здесь неприменим (страница
+#: входа могла и не грузиться), но `Origin` / `Sec-Fetch-Site` браузер ставит
+#: сам, а без них запрос не от браузера вовсе (curl, скрипт, тест-клиент).
+SAME_ORIGIN_PATHS: frozenset[str] = frozenset({'/api/login'})
 
 _MAX_TOKEN_LEN = 200
 
@@ -192,6 +211,10 @@ def _has_same_origin_evidence(scope: Scope) -> bool:
     * `Sec-Fetch-Site: same-origin | none` — браузер сам сообщает, что запрос
       пошёл из документа этого же origin (или набран в адресной строке);
       подделать это со страницы нельзя, заголовок ставит браузер.
+    * `Sec-Fetch-Site: cross-site` — РЕШАЮЩЕЕ доказательство чужого
+      инициатора. Раньше этот случай молча переходил к проверке `Origin`, и
+      подделанный `Origin` мог её «перебить»; браузер же ставит `cross-site`
+      именно тогда, когда документ чужой, и никакой `Origin` это не отменяет.
     * `Origin` есть и совпадает с origin запроса — тот же вывод без
       Sec-Fetch-Site (старые браузеры шлют только `Origin`).
     * Нет ни `Origin`, ни `Sec-Fetch-Site` — это не браузер: curl, setup-скрипт,
@@ -205,6 +228,9 @@ def _has_same_origin_evidence(scope: Scope) -> bool:
 
     if fetch_site in _SAME_ORIGIN_FETCH_SITES:
         return True
+    if fetch_site == _CROSS_SITE_FETCH_SITE:
+        # Чужой документ — точка.
+        return False
     if origin:
         # Сравниваем ХОСТ, а не всю строку origin: за TLS-терминирующим прокси
         # `scope['scheme']` — http, а браузер честно пришлёт `https://host`, и
@@ -281,7 +307,11 @@ class CsrfMiddleware:
 
         # Bootstrap-путь вне `/api/`: токена нет by construction, решает
         # same-origin evidence (см. `BOOTSTRAP_PATHS` и `_has_same_origin_evidence`).
-        if path in BOOTSTRAP_PATHS:
+        #
+        # Тот же приём для `/api/login`: сессии ещё нет, токен доставить
+        # некому, но оставить вход совсем открытым — значит разрешить
+        # кросс-сайтовый POST с чужими учётными данными (login CSRF).
+        if path in BOOTSTRAP_PATHS or path in SAME_ORIGIN_PATHS:
             if not _has_same_origin_evidence(scope):
                 await self._reject(scope, send_wrapper, 'cross_origin')
                 return

@@ -461,3 +461,84 @@ def test_remote_setup_accepts_header_token_without_cookie(app):
         assert [u[0] for u in _users()] == ['god']
     finally:
         remote.close()
+
+
+# ── 2026-11-29: «loopback» перестал означать «любой, кто с 127.0.0.1» ────
+#
+# Finding (HIGH, codex-security): `5699fd9` отдавал «установщика» любому, кто
+# пришёл с адреса 127.0.0.1, — а прокси на этой же машине приводит ТАК И
+# любого клиента извне. Теперь локальным считается только ПРЯМОЕ соединение:
+# сокет на loopback, НИ ОДНОГО заголовка прокси (`X-Forwarded-For` /
+# `X-Real-IP` / `Forwarded` / `X-Forwarded-Host`) и Host — loopback-литерал.
+# Всё прочее обязано предъявить токен.
+
+#: Настоящий loopback-пир (Granian/Uvicorn пишут реальный адрес; 'testclient'
+#: — это in-process транспорт без сокета).
+_LOOPBACK_PEER = ('127.0.0.1', 51234)
+
+
+def _loopback(app, base_url: str = 'http://127.0.0.1:5050') -> TestClient:
+    return TestClient(app, base_url=base_url, client=_LOOPBACK_PEER)
+
+
+def test_direct_loopback_needs_no_token(app):
+    """Прямая локальная связь (loopback-сокет + loopback Host) — установщик.
+
+    Негативный контроль к двум следующим тестам: без прокси-заголовков и с
+    loopback-Host локальность ДОКАЗАНА, токен не нужен.
+    """
+    setup_ops.ensure_setup_token()
+    direct = _loopback(app)
+    try:
+        resp = direct.get('/setup')
+        assert resp.status_code == 200, resp.text
+        assert 'id="mv-setup"' in resp.text
+    finally:
+        direct.close()
+
+
+@pytest.mark.parametrize('header', [
+    'X-Forwarded-For', 'X-Real-IP', 'Forwarded', 'X-Forwarded-Host',
+])
+def test_loopback_peer_with_proxy_evidence_must_present_the_token(app, header):
+    """Прокси на этой машине больше не выдаёт «установщика».
+
+    Мутация: убрать заголовки прокси из `PROXY_EVIDENCE_HEADERS` (или проверку
+    в `client_is_direct_local`) — страница отдастся, аккаунт создастся.
+    """
+    setup_ops.ensure_setup_token()
+    proxied = _loopback(app)
+    try:
+        resp = proxied.get('/setup', headers={header: '203.0.113.7'})
+        assert resp.status_code == 403, resp.text
+        assert 'id="mv-setup"' not in resp.text
+
+        resp = proxied.post(
+            '/setup',
+            json={'username': 'god', 'password': 'godpass1'},
+            headers={header: '203.0.113.7'},
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json()['error'] == 'setup_token_required'
+        assert _users() == []
+    finally:
+        proxied.close()
+
+
+def test_loopback_peer_with_a_public_host_must_present_the_token(app):
+    """Host не loopback-литерал → клиент извне, даже если сокет локальный.
+
+    Так выглядит прокси, который переписал Host на публичное имя.
+
+    Мутация: убрать проверку Host из `client_is_direct_local` — страница
+    отдастся без токена.
+    """
+    setup_ops.ensure_setup_token()
+    via_proxy = _loopback(app, base_url='http://mediavault.lan:5050')
+    try:
+        resp = via_proxy.get('/setup')
+        assert resp.status_code == 403, resp.text
+        assert 'id="mv-setup"' not in resp.text
+        assert _users() == []
+    finally:
+        via_proxy.close()

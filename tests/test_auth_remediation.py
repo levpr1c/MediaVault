@@ -6,7 +6,20 @@
   - F-16 (LOW): change_username без UNIQUE-проверки — дубликат имени давал 500
     (IntegrityError от UNIQUE-констрейнта) вместо 409. Теперь 409 + имя не меняется.
   - F-22 (INFO): zero-user open-access gate — синтетический admin до первого /setup.
-    Комментарий в коде, поведение НЕ меняется: без юзеров require_auth авто-авторизует.
+    ⚠ С 2026-11-29 правило СУЖЕНО (см. блок «Bootstrap window» ниже): синтетический
+    админ выдаётся не всем, а только доказанному установщику.
+
+Блок «Bootstrap window и окно без пользователей» (2026-11-29, семь находок
+codex-security по зоне auth) закрывает:
+  1. синтетический admin больше не достаётся сетевому клиенту;
+  2. отказ БД («пользователей нет») больше не выдаёт admin — состояние
+     `unknown` и ответ 503;
+  3. прокси на этой же машине больше не выглядит локальным клиентом;
+  4. смена пароля обновляет токен своей сессии (старая cookie мертва);
+  5. код подтверждения регистрации 2FA нельзя переиграть на входе;
+  6. включение 2FA гасит чужие сессии;
+  7. кросс-сайтовый POST /api/login отвергается; logout честно сообщает
+     об отказе БД.
 """
 
 import sqlite3
@@ -17,6 +30,7 @@ from starlette.testclient import TestClient
 from werkzeug.security import generate_password_hash
 
 import app.routes.auth as routes_auth
+from app.auth import _invalidate_users_cache
 from app.csrf import CSRF_COOKIE, CSRF_HEADER
 from tests.conftest import _test_db_path
 
@@ -315,23 +329,321 @@ def test_pending_2fa_login_is_revoked_by_password_change(app):
         _clear_sessions_of(uid)
 
 
-# ── F-22: zero-user open-access gate (comment-only, behavior unchanged) ──
+# ── Bootstrap window: окно нулевых пользователей (2026-11-29) ────────────
+#
+# Прежнее правило «ноль пользователей = открытый доступ» выдавало СИНТЕТИЧЕСКОГО
+# АДМИНА каждому, кто дотянулся до API ещё не настроенного экземпляра. Теперь
+# власть в этом окне есть только у доказанного установщика:
+#
+#   * предъявил токен установки (тот же, что у POST /setup), или
+#   * пришёл по ПРЯМОМУ локальному соединению: сокет на loopback, НИ ОДНОГО
+#     заголовка прокси и Host — loopback-литерал.
+#
+# Всё остальное получает 503 `setup_required`. Отказ БД — 503 `auth_unavailable`.
+
+#: Эндпоинт под `Depends(require_auth)` — самый дешёвый способ потрогать гейт.
+_GATED = '/api/credential_status'
+
+#: Реальный loopback-пир (не 'testclient'): Granian/Uvicorn всегда пишут
+#: настоящий адрес, и подделать его извне нельзя.
+_LOOPBACK = ('127.0.0.1', 51234)
+#: LAN-клиент (телефон владельца).
+_LAN = ('192.168.0.50', 51234)
 
 
-def test_zero_user_gate_auto_auths(client, monkeypatch):
-    """F-22: без юзеров require_auth авто-авторизует как admin (gate не сломан)."""
-    import app.auth as auth_module
-    import app.routes.auth as routes_auth
+def _users_snapshot() -> list[tuple]:
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        return conn.execute(
+            'SELECT username, password_hash, role, permissions, created_at FROM users'
+        ).fetchall()
+    finally:
+        conn.close()
 
-    async def _fake_has_users():
-        return False
 
-    def _fake_has_users_sync():
-        return False
+@pytest.fixture
+def zero_users():
+    """Ноль пользователей на время теста; общая БД восстанавливается.
 
-    monkeypatch.setattr(auth_module, '_has_users', _fake_has_users)
-    monkeypatch.setattr(routes_auth, '_has_users_sync', _fake_has_users_sync)
+    `/setup` и гейт нулевых пользователей работают только при пустой таблице
+    `users`, а conftest seed-ит admin. DELETE + restore (без DROP TABLE —
+    правило проекта). `_invalidate_users_cache()` обязателен: кэш живёт на
+    уровне модуля.
+    """
+    rows = _users_snapshot()
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        conn.execute('DELETE FROM users')
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate_users_cache()
+    yield
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        conn.execute('DELETE FROM users')
+        conn.executemany(
+            'INSERT INTO users (username, password_hash, role, permissions, created_at) '
+            'VALUES (?, ?, ?, ?, ?)',
+            rows,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    _invalidate_users_cache()
 
-    resp = client.get('/api/auth_status')
-    assert resp.status_code == 200
-    assert resp.json() == {'authenticated': True, 'password_set': False}
+
+def test_zero_user_window_needs_installer_proof(app, zero_users):
+    """Сетевой клиент в окне нулевых пользователей получает 503, а не admin.
+
+    Мутация: убрать проверку `_installer_proven` из `require_auth` — ответ
+    станет 200 (синтетический admin), и утверждение упадёт.
+    """
+    remote = TestClient(app, base_url='http://192.168.0.50:5050', client=_LAN)
+    try:
+        resp = remote.get(_GATED)
+        assert resp.status_code == 503, resp.text
+        assert resp.json() == {'error': 'setup_required'}
+    finally:
+        remote.close()
+
+
+def test_zero_user_window_opens_for_the_installer_with_the_token(app, zero_users):
+    """Токен установки — рабочий канал: с ним окно остаётся рабочим.
+
+    Негативный контроль к предыдущему тесту: 503 — из-за отсутствия ТОКЕНА,
+    а не из-за самого окна.
+    """
+    from app.services import setup_ops
+
+    token = setup_ops.ensure_setup_token()
+    remote = TestClient(app, base_url='http://192.168.0.50:5050', client=_LAN)
+    try:
+        resp = remote.get(_GATED, headers={'X-Setup-Token': token})
+        assert resp.status_code == 200, resp.text
+    finally:
+        remote.close()
+
+
+def test_loopback_peer_with_proxy_header_is_not_the_installer(app, zero_users):
+    """Прокси на этой машине больше не выглядит «локальным клиентом».
+
+    Мутация: убрать проверку заголовков прокси из `client_is_direct_local` —
+    ответ снова 200.
+    """
+    proxied = TestClient(app, base_url='http://127.0.0.1:5050', client=_LOOPBACK)
+    try:
+        # Чистый loopback — прямая связь, установщик.
+        assert proxied.get(_GATED).status_code == 200
+        # Тот же сокет, но с признаками прокси: локальность пира ничего не значит.
+        for header in ('X-Forwarded-For', 'X-Real-IP', 'Forwarded', 'X-Forwarded-Host'):
+            resp = proxied.get(_GATED, headers={header: '203.0.113.7'})
+            assert resp.status_code == 503, (header, resp.text)
+            assert resp.json() == {'error': 'setup_required'}
+    finally:
+        proxied.close()
+
+
+def test_loopback_peer_with_a_public_host_is_not_the_installer(app, zero_users):
+    """Host — не loopback-литерал → клиент извне, даже если сокет локальный.
+
+    Мутация: убрать проверку Host из `client_is_direct_local` — ответ 200.
+    """
+    via_proxy = TestClient(app, base_url='http://mediavault.lan:5050', client=_LOOPBACK)
+    try:
+        resp = via_proxy.get(_GATED)
+        assert resp.status_code == 503, resp.text
+        assert resp.json() == {'error': 'setup_required'}
+    finally:
+        via_proxy.close()
+
+
+def test_db_failure_is_not_zero_users(app, zero_users, monkeypatch):
+    """Отказ БД = «не знаю», а не «пользователей нет» → 503, никогда admin.
+
+    Мутация: вернуть `except: return False` (bool-контракт) — состояние
+    станет 'absent', клиент с токеном получил бы admin вместо 503.
+    """
+    import app.database as database
+
+    class _Boom:
+        async def __aenter__(self):
+            raise RuntimeError('database is gone')
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(database, 'get_async_session', lambda: _Boom())
+
+    resp = TestClient(app, base_url='http://192.168.0.50:5050', client=_LAN).get(_GATED)
+    assert resp.status_code == 503, resp.text
+    assert resp.json() == {'error': 'auth_unavailable'}
+
+
+# ── Смена пароля обновляет токен своей сессии ─────────────────────────────
+
+
+def test_password_change_rotates_the_session_token(app, client):
+    """После смены пароля старая cookie мертва.
+
+    Мутация: убрать `request.session.rotate()` из `api_set_password` — старая
+    строка сессии переживёт смену, и replay старой cookie снова аутентифицирует.
+    """
+    uid = _insert_user('audit_rotate_user', 'pass1234')
+    _clear_sessions_of(uid)
+    assert _login(client, 'audit_rotate_user', 'pass1234').status_code == 200
+    old_cookie = client.cookies.get('session')
+    assert old_cookie
+
+    resp = client.post('/api/set_password', json={
+        'current_password': 'pass1234', 'password': 'newpass123',
+    })
+    assert resp.status_code == 200, resp.text
+    new_cookie = client.cookies.get('session')
+    assert new_cookie and new_cookie != old_cookie, 'the session token must be rotated'
+
+    replay = TestClient(app)
+    try:
+        replay.cookies.set('session', old_cookie)
+        assert replay.get('/api/auth_status').json()['authenticated'] is False
+    finally:
+        replay.close()
+    # Новая cookie работает: пользователь не вылетел из своей вкладки.
+    assert client.get('/api/auth_status').json()['authenticated'] is True
+
+
+# ── 2FA: код регистрации не переигрывается, чужие сессии гаснут ─────────
+
+
+def _set_totp_secret(uid: int, secret: str) -> None:
+    conn = sqlite3.connect(_test_db_path)
+    try:
+        conn.execute('UPDATE users SET totp_secret = ? WHERE id = ?', [secret, uid])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_2fa_enrolment_code_cannot_be_replayed_at_login(app):
+    """Код, которым подтвердили регистрацию, не вход.
+
+    Мутация: вернуть `totp_last_step = NULL` (или убрать `CLAIM_TOTP_STEP_SQL`)
+    в `api_2fa_enable` — тот же код примет вход.
+    """
+    uid = _insert_user('audit_totp_replay', 'pass1234')
+    _clear_sessions_of(uid)
+    secret = pyotp.random_base32()
+    _set_totp_secret(uid, secret)
+
+    enrol = _csrf_client(app)
+    other = _csrf_client(app)
+    try:
+        assert _login(enrol, 'audit_totp_replay', 'pass1234').status_code == 200
+        code = pyotp.TOTP(secret).now()
+        resp = enrol.post('/api/auth/2fa/enable', json={'code': code})
+        assert resp.status_code == 200, resp.text
+
+        # Тот же код на входе — отказ.
+        assert _login(other, 'audit_totp_replay', 'pass1234').json() == {'ok': True, 'twofa': True}
+        resp = other.post('/api/auth/2fa/verify', json={'code': code})
+        assert resp.status_code == 401, resp.text
+        assert resp.json()['error'] == 'invalid_code'
+    finally:
+        enrol.close()
+        other.close()
+        _clear_sessions_of(uid)
+
+
+def test_2fa_enable_revokes_other_sessions(app):
+    """Включение 2FA гасит ЧУЖИЕ сессии; текущая (доказавшая пароль и код) — нет.
+
+    Мутация: убрать `invalidate_user_sessions(...)` из `api_2fa_enable` —
+    вторая сессия останется живой.
+    """
+    uid = _insert_user('audit_2fa_revoke', 'pass1234')
+    _clear_sessions_of(uid)
+    secret = pyotp.random_base32()
+    _set_totp_secret(uid, secret)
+
+    a = _csrf_client(app)
+    b = _csrf_client(app)
+    try:
+        assert _login(a, 'audit_2fa_revoke', 'pass1234').status_code == 200
+        assert _login(b, 'audit_2fa_revoke', 'pass1234').status_code == 200
+        assert b.get('/api/auth_status').json()['authenticated'] is True
+
+        resp = a.post('/api/auth/2fa/enable', json={'code': pyotp.TOTP(secret).now()})
+        assert resp.status_code == 200, resp.text
+
+        assert b.get('/api/auth_status').json()['authenticated'] is False
+        assert a.get('/api/auth_status').json()['authenticated'] is True
+    finally:
+        a.close()
+        b.close()
+        _clear_sessions_of(uid)
+
+
+# ── Login CSRF и честный logout ─────────────────────────────────────────
+
+
+def test_cross_site_login_post_is_refused(app, client):
+    """Кросс-сайтовый POST /api/login отвергается ДО разбора учётных данных.
+
+    Мутация: убрать ветку `SAME_ORIGIN_PATHS` из `CsrfMiddleware.__call__` —
+    чужая страница сможет залогинить жертву (login CSRF / session substitution).
+    """
+    resp = client.post(
+        '/api/login',
+        json={'username': 'admin', 'password': 'admin123'},
+        headers={'Origin': 'https://evil.example', 'Sec-Fetch-Site': 'cross-site'},
+    )
+    assert resp.status_code == 403, resp.text
+    assert resp.json() == {'error': 'csrf_failed'}
+    # Сессия не выдана.
+    assert client.get('/api/auth_status').json()['authenticated'] is False
+
+
+def test_headerless_login_still_works(app, client):
+    """Негативный контроль: curl/скрипт (без Origin и Sec-Fetch-Site) — можно.
+
+    Иначе новое правило сломало бы API-клиентов и весь тестовый сьют.
+    """
+    resp = client.post('/api/login', json={'username': 'admin', 'password': 'admin123'})
+    assert resp.status_code == 200, resp.text
+    assert resp.json().get('ok') is True
+
+
+def test_logout_reports_a_failed_session_delete(app, client, monkeypatch):
+    """Logout честен: отказ БД = 500, а не «вышли».
+
+    Мутация: снова отдать `{'ok': True}` при исключении (или проглотить его) —
+    тест упадёт, и клиент продолжил бы считать токен мёртвым.
+
+    Cookie при этом гасится, но строка сессии ЖИВА: «токен мёртв» мы не
+    обещаем.
+    """
+    import app.session_server as session_server
+
+    uid = _insert_user('audit_logout_fail', 'pass1234')
+    _clear_sessions_of(uid)
+    assert _login(client, 'audit_logout_fail', 'pass1234').status_code == 200
+    cookie = client.cookies.get('session')
+    assert cookie
+
+    async def _boom(row_id: str) -> None:
+        raise RuntimeError('database is down')
+
+    monkeypatch.setattr(session_server, '_delete_row', _boom)
+
+    resp = client.post('/api/logout')
+    assert resp.status_code == 500, resp.text
+    assert resp.json() == {'error': 'logout_failed'}
+    # Cookie погашена — но строка жива, и старый токен продолжает работать.
+    assert not client.cookies.get('session')
+    replay = TestClient(app)
+    try:
+        replay.cookies.set('session', cookie)
+        assert replay.get('/api/auth_status').json()['authenticated'] is True
+    finally:
+        replay.close()
+    _clear_sessions_of(uid)

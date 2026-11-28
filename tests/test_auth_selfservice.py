@@ -4,7 +4,9 @@
 
 * смена СВОЕГО пароля не гасила сессии: украденная cookie продолжала работать
   до конца TTL (сутки), хотя пароль уже сменили. Теперь строки цели удаляются,
-  а строка текущей вкладки остаётся — `invalidate_user_sessions(keep_row_id=...)`;
+  а своя сессия получает НОВЫЙ токен (`request.session.rotate()`): текущая
+  вкладка остаётся залогиненной, но копия её прежней cookie мертва —
+  `invalidate_user_sessions(keep_row_id=...)` + ротация;
 * `POST /api/auth/2fa/disable` принимал код, которым только что вошли (replay),
   и не считал неудачи. Теперь шаг занимает тот же `CLAIM_TOTP_STEP_SQL`, что у
   входа, а после `VERIFY_MAX_ATTEMPTS` отказов эндпоинт отвечает 429;
@@ -99,16 +101,18 @@ def _totp_row(username: str) -> tuple:
 # ── A: смена пароля гасит чужие сессии, свою оставляет ────────────────────
 
 
-def test_password_change_revokes_other_sessions_keeps_current(client, app):
+def test_password_change_rotates_current_session_and_revokes_others(client, app):
     name = 'selfpw_revoke'
     uid = _insert_user(name, 'oldpass123')
     assert _login(client, name, 'oldpass123').status_code == 200
+    old_token = client.cookies.get('session')
+    assert old_token
 
     other = TestClient(app)
     try:
         assert _login(other, name, 'oldpass123').status_code == 200
-        current_row = _row_id(client.cookies.get('session'))
-        assert sorted(_session_ids(uid)) == sorted([current_row, _row_id(other.cookies.get('session'))])
+        other_token = other.cookies.get('session')
+        assert sorted(_session_ids(uid)) == sorted([_row_id(old_token), _row_id(other_token)])
 
         resp = client.post(
             '/api/set_password',
@@ -116,12 +120,23 @@ def test_password_change_revokes_other_sessions_keeps_current(client, app):
         )
         assert resp.status_code == 200, resp.text
 
-        # Своя вкладка жива: смену пароля не должен оплачивать разлогом тот,
-        # кто её и сделал.
+        # Своя вкладка жива, но с НОВЫМ токеном: смену пароля не должен
+        # оплачивать разлогом тот, кто её и сделал.
+        new_token = client.cookies.get('session')
+        assert new_token and new_token != old_token, 'смена пароля обязана выдать новый токен'
         assert client.get('/api/auth_status').json()['authenticated'] is True
-        # Чужая сессия погашена — ровно ради этого случая пароль и меняют.
+
+        # Копия старой cookie мертва: ровно ради этого случая пароль и меняют.
+        stale = TestClient(app)
+        try:
+            stale.cookies.set('session', old_token)
+            assert stale.get('/api/auth_status').json()['authenticated'] is False
+        finally:
+            stale.close()
+
+        # Чужая сессия погашена, от текущей осталась ровно одна строка — новая.
         assert other.get('/api/auth_status').json()['authenticated'] is False
-        assert _session_ids(uid) == [current_row], 'должна остаться только текущая строка'
+        assert _session_ids(uid) == [_row_id(new_token)], 'должна остаться только НОВАЯ строка'
     finally:
         other.close()
 

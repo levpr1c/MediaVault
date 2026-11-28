@@ -165,6 +165,130 @@ def setup_token_matches(supplied: str | None) -> bool:
     )
 
 
+# ── Installer identity: кто именно стоит перед сервером ────────────────────
+#
+# Токен — это «я устанавливал сервер». Но токен не единственный способ это
+# доказать, и наивная проверка «пир — это loopback» обманывается прокси на
+# той же машине: его клиенты приходят с адреса 127.0.0.1. Поэтому «локальный»
+# здесь означает ВСЕ ТРИ условия сразу:
+#
+#   1. сокет на loopback;
+#   2. НИ ОДНОГО заголовка, который ставит прокси (иначе перед нами прокси,
+#      а не конечный клиент);
+#   3. Host — loopback-литерал (адрес, по которому обратились именно к этой
+#      машине, а не имя публичного домена, которое прокси подставил).
+#
+# Всё, что не прошло эту проверку, обязано предъявить токен.
+
+#: Заголовки, которые оставляет прокси. Их наличие означает «пир — это прокси,
+#: а за ним может быть кто угодно», поэтому loopback-пир перестаёт быть
+#: доказательством локальности.
+PROXY_EVIDENCE_HEADERS: tuple[str, ...] = (
+    'x-forwarded-for',
+    'x-real-ip',
+    'forwarded',
+    'x-forwarded-host',
+)
+
+#: Host-заголовок, который доказывает обращение к самой машине. Ровно эти
+#: три литерала: `127.0.0.1`, `localhost`, `[::1]`.
+LOOPBACK_HOST_LITERALS: frozenset[str] = frozenset({'127.0.0.1', 'localhost', '::1'})
+
+#: Хост, который подставляет Starlette's TestClient (in-process транспорт).
+#: Сокета за ним нет вообще, поэтому прокси там невозможен, а в production
+#: этот хост не встречается: Granian/Uvicorn всегда пишут реальный адрес
+#: пира, и подделать его извне нельзя.
+IN_PROCESS_TRANSPORT_HOSTS: frozenset[str] = frozenset({'testclient'})
+
+#: Каналы доставки токена (те же, что у `POST /setup`).
+SETUP_TOKEN_FIELD = 'setup_token'
+SETUP_TOKEN_HEADER = 'x-setup-token'
+SETUP_TOKEN_COOKIE = 'setup_token'
+SETUP_TOKEN_QUERY = 'token'
+SETUP_TOKEN_MAX_LEN = 256
+
+
+def has_proxy_evidence(request) -> bool:
+    """Есть ли в запросе следы прокси перед сервером?"""
+    headers = getattr(request, 'headers', None)
+    if headers is None:
+        return False
+    return any(headers.get(name) for name in PROXY_EVIDENCE_HEADERS)
+
+
+def host_is_loopback_literal(value: str | None) -> bool:
+    """`Host` — именно loopback-литерал (порт отбрасывается).
+
+    `127.0.0.1:5050` → да; `localhost:5050` → да; `[::1]:5050` → да;
+    `mediavault.lan:5050` → нет (это публичное имя, за ним может стоять
+    прокси, и клиент чужой).
+    """
+    if not value:
+        return False
+    host = str(value).strip().lower()
+    if not host:
+        return False
+    if host.startswith('['):
+        end = host.find(']')
+        if end == -1:
+            return False
+        literal = host[1:end]
+        rest = host[end + 1:]
+        if rest and not rest.startswith(':'):
+            return False
+    elif ':' in host:
+        literal = host.rsplit(':', 1)[0]
+    else:
+        literal = host
+    return literal in LOOPBACK_HOST_LITERALS
+
+
+def client_is_direct_local(request) -> bool:
+    """Прямое локальное соединение? (сокет + отсутствие прокси + loopback Host)
+
+    `True` означает «этот запрос пришёл с этой машины напрямую», то есть его
+    автор — человек, сидящий за терминалом. Всё остальное (LAN-клиент,
+    прокси, публичный адрес) обязано предъявить токен установки.
+    """
+    client = getattr(request, 'client', None)
+    peer = str(client.host) if client is not None and client.host else ''
+    if has_proxy_evidence(request):
+        # Пир может быть прокси: локальность пира ничего не значит.
+        return False
+    if peer in IN_PROCESS_TRANSPORT_HOSTS:
+        # Транспорт без сокета (тесты): прокси там невозможен.
+        return True
+    try:
+        import ipaddress
+
+        if not ipaddress.ip_address(peer).is_loopback:
+            return False
+    except ValueError:
+        return False
+    return host_is_loopback_literal(getattr(request, 'headers', {}).get('host'))
+
+
+def supplied_setup_token(request, data: dict | None = None) -> str | None:
+    """Токен, который предъявил звонящий (тело / заголовок / cookie / query)."""
+    candidates = [
+        (data or {}).get(SETUP_TOKEN_FIELD) if isinstance(data, dict) else None,
+        request.headers.get(SETUP_TOKEN_HEADER),
+        request.cookies.get(SETUP_TOKEN_COOKIE),
+        request.query_params.get(SETUP_TOKEN_QUERY),
+    ]
+    for value in candidates:
+        if value:
+            text_value = str(value).strip()
+            if text_value:
+                return text_value[:SETUP_TOKEN_MAX_LEN]
+    return None
+
+
+def setup_token_proven(request, data: dict | None = None) -> bool:
+    """Предъявлен ли верный токен установки?"""
+    return setup_token_matches(supplied_setup_token(request, data))
+
+
 def clear_setup_token() -> None:
     """Remove the token once it has no more work to do (account exists)."""
     path = _setup_token_path()

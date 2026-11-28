@@ -17,15 +17,17 @@ from qrcode.image.svg import SvgPathImage
 from sqlalchemy import text
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .. import session_server as _session_server
 from .. import state as _state
-from ..auth import _has_users, _has_users_sync, require_auth
+from ..auth import (USERS_ABSENT, USERS_UNKNOWN, _installer_proven, _users_state,
+                    _users_state_sync, require_auth)
 from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..schemas import (AuthStatusResponse, LoginResponse, OkResult, RecoveryCodesResponse,
                        TwoFASetupResponse, TwoFAStatusResponse)
 from ..services.totp_replay import CLAIM_TOTP_STEP_SQL, matched_step
-from ..session_server import (clear_attempt_count, invalidate_user_sessions, read_attempt_count,
-                              record_attempt)
+from ..session_server import (SESSION_COOKIE, clear_attempt_count, invalidate_user_sessions,
+                              read_attempt_count, record_attempt)
 from ..state import LOGIN_FAIL_TTL, login_failures, spawn_task
 
 log = get_logger(__name__)
@@ -196,8 +198,18 @@ async def _complete_login(request: Request, user_id: int, username: str, role: s
 @auth_router.get('/api/auth_status', response_model=AuthStatusResponse,
                       response_model_exclude_unset=True)
 async def api_auth_status(request: Request):
-    if not _has_users_sync():
-        return {'authenticated': True, 'password_set': False}
+    """Кто я? (без 401 — этот эндпоинт должен отвечать и анониму)
+
+    В окне нулевых пользователей «аутентифицирован» означает НЕ «я админ»,
+    а «я доказал, что ставлю этот сервер» (токен установки или прямое
+    локальное соединение). Всем остальным — `authenticated: false`, и API
+    для них закрыт 503 `setup_required`.
+    """
+    state = _users_state_sync()
+    if state == USERS_UNKNOWN:
+        return JSONResponse(status_code=503, content={'error': 'auth_unavailable'})
+    if state == USERS_ABSENT:
+        return {'authenticated': _installer_proven(request), 'password_set': False}
     authenticated = bool(request.session.get('authenticated'))
     role: str | None = None
     permissions: dict[str, object] | None = None
@@ -234,11 +246,17 @@ async def api_auth_status(request: Request):
 @auth_router.post('/api/login', response_model=LoginResponse,
                       response_model_exclude_unset=True)
 async def api_login(request: Request):
+    # Cross-site POST отсекается МИДЛВАР'ОМ (csrf.py, SAME_ORIGIN_PATHS) —
+    # до разбора тела, то есть до чтения учётных данных. Здесь мы уже точно
+    # знаем, что запрос свой.
+    state = await _users_state()
+    if state == USERS_UNKNOWN:
+        return JSONResponse(status_code=503, content={'error': 'auth_unavailable'})
+    if state == USERS_ABSENT:
+        return JSONResponse(status_code=400, content={'error': 'no_users'})
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
-    if not await _has_users():
-        return JSONResponse(status_code=400, content={'error': 'no_users'})
     username = data.get('username', '').strip().lower()
     password = data.get('password', '')
     ip = _client_ip(request)
@@ -282,8 +300,31 @@ async def api_login(request: Request):
 
 @auth_router.post('/api/logout', response_model=OkResult)
 async def api_logout(request: Request):
+    """Выход. Успех означает: строка сессии УДАЛЕНА, токен мёртв.
+
+    Раньше маршрут чистил словарь и возвращал `{'ok': True}`, а строку
+    удалял middleware уже ПОСЛЕ ответа: при отказе БД cookie оставалась
+    живой, а клиент получал «вышли» и ни о чём не подозревал. Теперь
+    удаление авторитетно и happens здесь; при отказе — 500 `logout_failed`,
+    cookie гасится в любом случае, но «токен мёртв» мы больше не обещаем.
+    """
     user_id = request.session.get('user_id')
+    row_id = getattr(request.session, 'row_id', None)
     request.session.clear()
+    if row_id:
+        try:
+            await _session_server.delete_session_row(row_id)
+        except Exception as exc:
+            log.error(
+                'logout: session row was NOT deleted — the token is still alive',
+                exc=exc,
+                user_id=user_id,
+            )
+            resp = JSONResponse(status_code=500, content={'error': 'logout_failed'})
+            # Cookie гасится в любом случае: клиент не должен остаться с
+            # cookie, за которой стоит живая сессия.
+            resp.delete_cookie(SESSION_COOKIE, path='/')
+            return resp
     if user_id is not None:
         _state.active_users.discard(user_id)
         if not _state.active_users:
@@ -332,11 +373,17 @@ async def api_set_password(request: Request, user: dict = Depends(require_auth))
         await session.commit()
     # Смена пароля обязана погасить ЧУЖИЕ сессии: украденная cookie иначе живёт
     # до конца TTL (сутки) и переживает ровно ту меру, которую принимают при
-    # утечке. Свою строку оставляем — иначе пользователь вылетает из вкладки,
-    # в которой только что менял пароль (`row_id` — SHA-256 от своей cookie).
+    # утечке.
     await invalidate_user_sessions(
         request.session['user_id'], keep_row_id=request.session.row_id
     )
+    # …и ОБОЗНАЧИТЬ СВОЮ. Раньше текущая строка переживала смену пароля с ТЕМ
+    # ЖЕ токеном: скопированная cookie продолжала работать до конца TTL —
+    # ровно тот случай, ради которого пароль и меняют. Теперь своя сессия
+    # получает НОВЫЙ токен (новая cookie в ответе), а старая строка удаляется
+    # middleware'ом при сохранении ответа, то есть ДО того, как клиент
+    # увидит 200. Старая cookie после этого мертва.
+    request.session.rotate()
     return {'ok': True}
 
 
@@ -448,6 +495,7 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
         return JSONResponse(status_code=400, content={'error': 'no data'})
     code = data.get('code', '')
     user_id = request.session['user_id']
+    now = time.time()
     async with get_async_session() as session:
         row = (
             await session.execute(
@@ -462,13 +510,34 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
         secret = row[0]
         if not secret:
             return JSONResponse(status_code=400, content={'error': 'setup_required'})
-        if not pyotp.TOTP(secret).verify(code, valid_window=1):
+        # Replay guard тот же, что у входа: код обязан принадлежать шагу,
+        # который этот пользователь ещё не тратил. Раньше здесь стоял
+        # `pyotp.verify()` (без учёта шага) и `totp_last_step = NULL`, то есть
+        # код, которым только что ПОДТВЕРДИЛИ регистрацию, принимался на
+        # входе — второй фактор не был вторым фактором.
+        step = matched_step(pyotp.TOTP(secret), code, now=now)
+        claimed = False
+        if step is not None:
+            result = await session.execute(
+                text(CLAIM_TOTP_STEP_SQL), {'step': step, 'id': user_id}
+            )
+            claimed = result.rowcount == 1
+        if not claimed:
+            log.warning(
+                'totp_code_rejected',
+                user_id=user_id,
+                reason='replay' if step is not None else 'no_step_match',
+                step=step,
+                context='2fa_enable',
+            )
             return JSONResponse(status_code=401, content={'error': 'invalid_code'})
         codes = _generate_recovery_codes()
+        # `totp_last_step` НЕ обнуляется: занятый шаг должен пережить
+        # регистрацию, иначе код регистрации снова станет годным для входа.
         await session.execute(
             text(
-                'UPDATE users SET totp_enabled = 1, recovery_codes = :codes, '
-                'totp_last_step = NULL WHERE id = :id'
+                'UPDATE users SET totp_enabled = 1, recovery_codes = :codes '
+                'WHERE id = :id'
             ),
             {'codes': _hash_recovery_codes(codes), 'id': user_id},
         )
@@ -476,6 +545,10 @@ async def api_2fa_enable(request: Request, user: dict = Depends(require_auth)):
     # Новая регистрация 2FA начинает с чистого бюджета: иначе остаток от
     # прежнего секрета (или от чужого подбора) блокировал бы свежие коды.
     await clear_attempt_count(TOTP_ATTEMPT_KIND, user_id)
+    # Включение второго фактора — смена режима аккаунта: ЧУЖИЕ сессии гаснут
+    # (украденная cookie не должна пережить включение 2FA). Текущая сессия
+    # ОСТАЁТСЯ живой: она только что доказала и пароль, и код.
+    await invalidate_user_sessions(user_id, keep_row_id=request.session.row_id)
     return {'ok': True, 'recovery_codes': codes}
 
 

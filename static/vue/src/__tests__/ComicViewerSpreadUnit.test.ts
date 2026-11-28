@@ -29,8 +29,16 @@ function block(selector: string): string {
 }
 
 /** The body of a media query. */
-function media(query: string): string {
-  const m = SRC.match(new RegExp('@media\\s*\\(' + query + '[^)]*\\)\\s*\\{([\\s\\S]*?)\\n\\}'))
+/**
+ * The body of one `@media` block, by its FULL condition list.
+ *
+ * The phone gate is `(max-width: 599.98px), (max-height: 599.98px)` — the same
+ * question `shared/viewer/immersive.ts` asks in JS, so a phone held in
+ * landscape gets the phone rules too. The condition is therefore a LIST, and
+ * the helper takes the whole list (the old form could not cross the first `)`).
+ */
+function media(condition: string): string {
+  const m = SRC.match(new RegExp('@media\\s*' + condition + '\\s*\\{([\\s\\S]*?)\\n\\}'))
   return m ? m[1]! : ''
 }
 
@@ -311,7 +319,7 @@ describe('the keyboard map', () => {
 
 describe('the phone rules', () => {
   it('44px targets, a lane that fits 390px, and the safe-area insets', () => {
-    const phone = media('max-width:\\s*599\\.98px')
+    const phone = media('\\(max-width:\\s*599\\.98px\\), \\(max-height:\\s*599\\.98px\\)')
     expect(phone).toBeTruthy()
     expect(phone).toMatch(/\.cv-tool-btn\s*\{[^}]*width:\s*44px/)
     expect(phone).toMatch(/\.cv-tool-group--zoom\s*\{\s*display:\s*none/)

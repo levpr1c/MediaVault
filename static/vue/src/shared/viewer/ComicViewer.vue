@@ -28,7 +28,7 @@
  * POST /api/comics/get как [{page_number, path}], а сами файлы сервит
  * GET /api/media?path=… (SSRF-защищённый SafeFileResponse).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhBookOpen,
@@ -49,6 +49,7 @@ import {
 import type { ComicPage } from './types'
 import { useReaderMode } from '../../composables/useReaderMode'
 import { useReaderZoom } from '../../composables/useReaderZoom'
+import { usePhoneViewport } from './immersive'
 import { isSfwMasked, revealFile } from '../sfw'
 import SfwPlate from '../sfw/SfwPlate.vue'
 
@@ -86,6 +87,160 @@ const {
   openZoom, openZoomFor, closeZoom, zoomIn, zoomOut,
   onZoomDown, onZoomMove, onZoomUp, onZoomWheel,
 } = useReaderZoom({ currentPageData, isVideoPage, pageUrl })
+
+/* ─── THE READER OWNS THE SCREEN (2026-11-29) ─────────────────────────────────
+ * The owner's phone, verbatim: «Тут вообще бы убрать панельку снизу, мб сделать
+ * так ЧТОБЫ САЙТ ВООБЩЕ НА ВЕСЬ ЭКРАН ОТКРЫЛСЯ.» — then, once he had found the
+ * fullscreen control himself («а нет, кнопка открытия есть»): he is NOT asking for
+ * a NEW affordance. He is asking for the READING SURFACE to be the screen.
+ *
+ * So the bottom bar is RETRACTED, not deleted: it is still in the DOM, it still
+ * carries every control (including the fullscreen one, exactly where it was),
+ * and it comes back on a deliberate gesture. What changes on a phone is the
+ * DEFAULT: the page owns the screen, the bar is summoned.
+ *
+ * ── THE GESTURE: AN EDGE SWIPE, NOT A TAP ────────────────────────────────────
+ * The obvious candidate — «tap the page centre» — is TAKEN: the page's own
+ * click opens the zoom lens (`onPageActivate`), and a tap that sometimes zooms
+ * and sometimes summons chrome is worse than no gesture at all. So the gesture
+ * is an EDGE SWIPE:
+ *
+ *   · swipe UP from the bottom edge  → the bar comes back;
+ *   · swipe DOWN from the top edge    → the bar goes away again.
+ *
+ * Why this one and not the alternatives:
+ *   · it is VERTICAL and EDGE-ANCHORED, so it can never be read as the
+ *     horizontal page turn — the horizontal travel is gated out explicitly
+ *     (`SWIPE_MAX_DX`), so a sideways flick stays a page turn;
+ *   · it is a DRAG, so it cannot collide with the tap that opens the lens;
+ *   · it is thumb-reachable on a phone and it is the platform's own idiom for
+ *     a bottom-edge affordance;
+ *   · a permanent handle would put chrome back over the page — the exact thing
+ *     the owner asked to remove.
+ *
+ * The one place it is NOT available is the webtoon column (`scroll`): there the
+ * column owns vertical gestures, and the bar is also the only way OUT of the
+ * column (the mode switcher lives in it), so that bar stays up.
+ */
+const phone = usePhoneViewport()
+
+/** The bottom bar's own state. Hidden by default on a phone; a desktop keeps it. */
+const chromeVisible = ref(!phone.value)
+
+/**
+ * The bar as the reader actually shows it. The column keeps it (see above);
+ * everywhere else it follows the gesture.
+ */
+const chromeShown = computed(() => mode.value === 'scroll' || chromeVisible.value)
+
+/* ─── THE FIRST-USE HINT ──────────────────────────────────────────────────────
+ * A gesture nobody knows is a gesture nobody uses. The hint teaches it ONCE —
+ * one byte in `localStorage`, the same shape `shared/sfw` uses — and it leaves
+ * the moment the bar it teaches is on screen, because at that point it has
+ * done its job. It never repeats: the byte is written the first time the hint
+ * is shown, not when it is dismissed. */
+const CHROME_HINT_KEY = 'mv.reader.chrome.hint'
+const hintVisible = ref(false)
+let hintTimer: ReturnType<typeof setTimeout> | null = null
+
+function hintAlreadySeen(): boolean {
+  try {
+    return localStorage.getItem(CHROME_HINT_KEY) === '1'
+  } catch {
+    // Private mode / storage disabled: assume the hint was seen, so a reader
+    // in that browser is not nagged on every page.
+    return true
+  }
+}
+
+function maybeShowHint(): void {
+  if (!phone.value) return
+  if (hintAlreadySeen()) return
+  try {
+    localStorage.setItem(CHROME_HINT_KEY, '1')
+  } catch {
+    /* storage disabled — the hint still shows, it just shows again next time */
+  }
+  hintVisible.value = true
+  if (hintTimer !== null) clearTimeout(hintTimer)
+  hintTimer = setTimeout(() => {
+    hintVisible.value = false
+    hintTimer = null
+  }, 5200)
+}
+
+watch(phone, (isPhone) => {
+  chromeVisible.value = !isPhone
+  if (isPhone) maybeShowHint()
+}, { immediate: true })
+
+/* The hint has done its job the moment the bar it teaches is on screen. */
+watch(chromeShown, (shown) => {
+  if (shown) hintVisible.value = false
+})
+
+/* ─── THE EDGE SWIPE ─────────────────────────────────────────────────────────
+ * Pointer Events, not Touch Events: one code path for finger, pen and mouse,
+ * and the gesture can be exercised by a test without a touch device. The
+ * press is watched on the reader's own root (the reading surface); the release
+ * is watched on the window, because a drag that ends outside the reader is
+ * still a drag. */
+const EDGE_BAND_PX = 28
+const SWIPE_MIN_PX = 48
+const SWIPE_MAX_DX = 40
+
+interface EdgeStart {
+  x: number
+  y: number
+  edge: 'top' | 'bottom'
+}
+
+let edgeStart: EdgeStart | null = null
+
+/** The chrome, the lens and the help sheet answer for themselves. */
+function isChromeTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el || typeof el.closest !== 'function') return false
+  return el.closest('.cv-toolbar, .cv-zoom-overlay, .cv-help') !== null
+}
+
+function onEdgePointerDown(e: PointerEvent): void {
+  edgeStart = null
+  if (!phone.value) return
+  if (zoomOpen.value || helpOpen.value) return
+  if (isChromeTarget(e.target)) return
+  const el = rootRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.height <= 0) return
+  if (e.clientY - rect.top <= EDGE_BAND_PX) {
+    edgeStart = { x: e.clientX, y: e.clientY, edge: 'top' }
+  } else if (rect.bottom - e.clientY <= EDGE_BAND_PX) {
+    edgeStart = { x: e.clientX, y: e.clientY, edge: 'bottom' }
+  }
+}
+
+function onEdgePointerUp(e: PointerEvent): void {
+  const start = edgeStart
+  edgeStart = null
+  if (!start || !phone.value) return
+  // The column owns vertical gestures — see the block above.
+  if (mode.value === 'scroll') return
+  const dx = e.clientX - start.x
+  const dy = e.clientY - start.y
+  // A sideways flick is a page turn, never an edge swipe.
+  if (Math.abs(dx) > SWIPE_MAX_DX) return
+  if (start.edge === 'bottom' && dy <= -SWIPE_MIN_PX) {
+    chromeVisible.value = true
+  } else if (start.edge === 'top' && dy >= SWIPE_MIN_PX) {
+    chromeVisible.value = false
+  }
+}
+
+/** The browser took the pointer over (a scroll, a native gesture): forget it. */
+function onEdgePointerCancel(): void {
+  edgeStart = null
+}
 
 /* ─── Зум — на РАЗВОРОТ, а не на страницу ────────────────────────────────────
  * A spread is one picture in two halves, so the magnifier has to enlarge that
@@ -313,6 +468,11 @@ function onKeydown(e: KeyboardEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('fullscreenchange', syncFullscreen)
+  // The release is watched on the WINDOW: a drag that ends outside the reader
+  // is still the reader's drag, and a drag the browser took over (a scroll)
+  // ends in `pointercancel` and must forget its start.
+  window.addEventListener('pointerup', onEdgePointerUp)
+  window.addEventListener('pointercancel', onEdgePointerCancel)
   // The reader can be re-mounted while the page is ALREADY fullscreen (the host
   // re-renders on `ready`), and `fullscreenchange` has fired by then.
   syncFullscreen()
@@ -320,6 +480,12 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('fullscreenchange', syncFullscreen)
+  window.removeEventListener('pointerup', onEdgePointerUp)
+  window.removeEventListener('pointercancel', onEdgePointerCancel)
+  if (hintTimer !== null) {
+    clearTimeout(hintTimer)
+    hintTimer = null
+  }
   if (zoomOpen.value) document.body.style.overflow = ''
 })
 </script>
@@ -331,6 +497,9 @@ onUnmounted(() => {
     :class="`cv-mode-${mode}`"
     :data-sfw-mask="sfwMasked ? 'true' : 'false'"
     :data-fullscreen="isFullscreen ? 'true' : 'false'"
+    :data-cv-immersive="phone ? 'true' : 'false'"
+    :data-cv-chrome="chromeShown ? 'shown' : 'hidden'"
+    @pointerdown="onEdgePointerDown"
   >
     <div class="cv-stage" @scroll.passive="onStageScroll">
       <!-- ── Навигация (lightbox + spread) ── -->
@@ -675,6 +844,19 @@ onUnmounted(() => {
       </div>
     </div>
 
+    <!-- ── The first-use hint ──
+         It teaches the ONE gesture that brings the bar back, it sits just above
+         the bar's resting place (so the bar never lands on top of it), and it
+         leaves the moment the bar appears — `watch(chromeShown)` — because at
+         that point it has done its job. It is `pointer-events: none`: it is a
+         sentence, not a control, and it must never eat a tap meant for the
+         page. -->
+    <Transition name="cv-hint">
+      <p v-if="hintVisible" class="cv-hint" role="status" data-testid="cv-hint">
+        {{ t('mv.viewer.chromeHint', 'Swipe up from the bottom edge for the controls') }}
+      </p>
+    </Transition>
+
     <!-- ── Справка по клавишам ──
          The lightbox's sheet in the reader's material: 12px card, kbd chips, a
          header with its own close. It sits above the toolbar (10000 > 9999) and
@@ -759,6 +941,16 @@ onUnmounted(() => {
   background: var(--v2c-bg, #0f1119);
   color: var(--v2c-on-surface, #e2e3ee);
   overflow: hidden;
+  /* THE READER TRAPS THE SCROLL (2026-11-29).
+     `overscroll-behavior` applies to EVERY scroll container, including one that
+     does not overflow — so the reader, which never scrolls in the paged modes,
+     still swallows the gesture instead of chaining it to the page behind it
+     (the route's column, the catalogue under the modal). The guide's rule for
+     a modal is the same one here: containment belongs on the surface itself
+     AND on its backdrop, and it is progressive enhancement — a browser that
+     only honours it on overflowing containers still chains nothing worse than
+     before. */
+  overscroll-behavior: contain;
 }
 
 /* ─── Полный экран ───
@@ -821,6 +1013,9 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  /* The stage is the scroll container of the column mode, so it is the one that
+     must not chain a gesture to the page behind the reader. */
+  overscroll-behavior: contain;
 }
 
 .cv-mode-scroll .cv-stage {
@@ -858,6 +1053,16 @@ onUnmounted(() => {
     rgba(0, 0, 0, 0.52) 100%
   );
   overflow: hidden;
+}
+
+/* THE PAGE TAKES THE SPACE BACK (2026-11-29).
+   The 66px the plate reserves at the bottom is the STRIP's footprint, so a page
+   can never slide under the controls. With the strip retracted that footprint
+   belongs to the page again — this is the difference between "the reader owns
+   the screen" and "the reader owns the screen minus the bar". */
+.cv-root[data-cv-chrome='hidden'] .cv-lightbox,
+.cv-root[data-cv-chrome='hidden'] .cv-spread {
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
 .cv-page-img {
@@ -1170,9 +1375,70 @@ onUnmounted(() => {
   box-shadow:
     0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
     0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
-  animation: cvToolbarIn 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  /* THE STRIP SLIDES; IT IS NEVER REMOVED. The toolbar stays in the DOM (the
+     first-frame suite pins that) and every control on it — the fullscreen one
+     included — keeps its place. The transition is what turns the attribute
+     change into a movement; the entrance animation below is declared on the
+     SHOWN state only, so a reader that opens on a phone does not play a
+     300ms "the toolbar arrives" on a bar that is supposed to be away. */
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
   /* The strip is chrome: it never scrolls with a webtoon column. */
   pointer-events: auto;
+}
+
+/* THE RETRACTED STRIP (2026-11-29). It slides BELOW the bottom edge, out of
+   the way and out of reach: `pointer-events: none` is what lets the edge
+   swipe reach the page underneath it (the strip is `position: absolute` over
+   the stage, so a press on it would never reach the reader's own surface). */
+.cv-root[data-cv-chrome='hidden'] .cv-toolbar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, calc(100% + 20px + env(safe-area-inset-bottom, 0px)));
+}
+
+/* The entrance belongs to the visible state, so it plays when the bar is
+   summoned (and the jump it starts from is invisible: the bar is at opacity 0
+   at that instant, so it fades in while it rises). */
+.cv-root[data-cv-chrome='shown'] .cv-toolbar {
+  animation: cvToolbarIn 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ─── The first-use hint ───
+   A sentence, not a control: `pointer-events: none` so it can never eat a tap
+   meant for the page, and it sits ABOVE the strip's resting place so the two
+   never overlap. Its own material is the strip's — the same 88% surface, the
+   same accent hairline — so it reads as part of the chrome it teaches. */
+.cv-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 9997;
+  max-width: min(320px, calc(100% - 32px));
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  color: var(--v2c-on-surface, #e2e3ee);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
+.cv-hint-enter-active,
+.cv-hint-leave-active {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.cv-hint-enter-from,
+.cv-hint-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
 }
 
 @keyframes cvToolbarIn {
@@ -1495,8 +1761,17 @@ onUnmounted(() => {
    phone — it only acts on the lens, and the lens has two entries of its own (tap
    the page, or `+`), so nothing becomes unreachable. The download anchor leaves
    too, because a phone already saves an image by long-pressing it, and adding
-   that third 44px target is what would have pushed the lane over. */
-@media (max-width: 599.98px) {
+   that third 44px target is what would have pushed the lane over.
+
+   THE BREAKPOINT IS THE READER'S, NOT THE WIDTH'S (2026-11-29): it is the same
+   question `shared/viewer/immersive.ts` asks in JS — the 599.98px width OR a
+   viewport too short to be a desktop window — so a phone held in LANDSCAPE
+   (844x390) gets the same 44px targets as a phone held in portrait. A
+   width-only question answered «desktop» there, and the owner got a strip of
+   30px buttons on a 390px-tall screen (measured: the strip came out 463x44
+   with 30px controls). The two must agree, so the literal is the same one the
+   shared module exports. */
+@media (max-width: 599.98px), (max-height: 599.98px) {
   .cv-toolbar {
     gap: 4px;
     padding: 4px 6px;
@@ -1538,9 +1813,18 @@ onUnmounted(() => {
   }
 
   /* The page's own breathing room is smaller than the desktop plate's, and the
-     bottom inset still reserves the toolbar. */
-  .cv-lightbox {
-    padding: 8px 8px calc(66px + env(safe-area-inset-bottom, 0px));
+     bottom inset still reserves the toolbar. The SAFE AREA joins it on every
+     edge now: on a phone the reader is drawn edge to edge, so the notch, the
+     rounded corners and the home indicator are the page's problem, not the
+     browser chrome's — `env()` is 0 wherever there is no inset, so nothing
+     moves on a desktop. */
+  .cv-lightbox,
+  .cv-spread {
+    padding:
+      max(8px, env(safe-area-inset-top, 0px))
+      max(8px, env(safe-area-inset-right, 0px))
+      calc(66px + env(safe-area-inset-bottom, 0px))
+      max(8px, env(safe-area-inset-left, 0px));
   }
 
   .cv-zoom-close {
@@ -1591,7 +1875,10 @@ onUnmounted(() => {
   .cv-nav,
   .cv-tool-btn,
   .cv-page-shimmer,
-  .cv-spin {
+  .cv-spin,
+  .cv-hint,
+  .cv-hint-enter-active,
+  .cv-hint-leave-active {
     animation: none !important;
     transition: none !important;
   }

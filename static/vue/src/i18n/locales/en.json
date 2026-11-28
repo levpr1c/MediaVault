@@ -836,7 +836,8 @@
       "scroll": "Scroll mode",
       "spread": "Spread mode",
       "zoomIn": "Zoom in",
-      "zoomOut": "Zoom out"
+      "zoomOut": "Zoom out",
+      "chromeHint": "Swipe up from the bottom edge for the controls"
     },
     "modal": {
       "close": "Close",

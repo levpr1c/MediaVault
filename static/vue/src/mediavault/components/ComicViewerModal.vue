@@ -215,11 +215,22 @@ watch(
 </template>
 
 <style scoped>
-/* ─── Подложка ─── */
+/* ─── Подложка ───
+   THE APP HEADER MUST NOT PAINT OVER THE READER (2026-11-29).
+   `AppHeader` is `position: relative; z-index: 250` (`shared/AppHeader.vue:502`),
+   and this backdrop was 100 — so the SITE header won, and it won exactly where
+   the reader's own header is. Measured on a phone (390x844, Firefox against the
+   live server): `elementFromPoint` at the modal's close button returned the
+   app header's SVG, and at the modal's title the app header's brand icon — the
+   CLOSE BUTTON WAS UNREACHABLE for the whole session, and the title was
+   unreadable. The modal is teleported to `<body>`, so both live in the root
+   stacking context and the numbers decide: the backdrop has to clear 250.
+   (250 is the header; the toast host is 10002 and the reader's own help sheet
+   is 10000, so 300 is clear of both.) */
 .cmv-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: 300;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -389,8 +400,20 @@ watch(
    below the gallery's own 599.98px breakpoint the panel drops its radius, its
    border and its insets and the reader fills the viewport; the header stays (it is
    the only way back out), with 44px targets. Same breakpoint as `GallerySidebar`'s
-   drawer and `MobileChrome`. */
-@media (max-width: 599.98px) {
+   drawer and `MobileChrome`.
+
+   `100dvh` and not `100%` (2026-11-29): `100%` of a `position: fixed` backdrop is
+   the LAYOUT viewport — the tall one, with the mobile URL bar counted in — so the
+   panel reached past the visible screen. The dynamic viewport height is the one
+   the user is actually looking at, and the reader's own plate keeps the safe-area
+   insets on top of it (see `shared/viewer/ComicViewer.vue`).
+
+   The breakpoint is the READER'S question, not the width's: the same one
+   `shared/viewer/immersive.ts` asks in JS (the 599.98px width OR a viewport too
+   short to be a desktop window), so a phone held in landscape (844x390) gets the
+   full-bleed panel and the 44px targets instead of a centred window with 30px
+   buttons. */
+@media (max-width: 599.98px), (max-height: 599.98px) {
   .cmv-backdrop {
     align-items: stretch;
     justify-content: stretch;
@@ -398,14 +421,15 @@ watch(
 
   :deep(.cmv-panel) {
     width: 100%;
-    height: 100%;
+    height: 100dvh;
     border-radius: 0;
     border: 0;
   }
 
   .cmv-header {
     min-height: 44px;
-    padding: 0 4px 0 12px;
+    /* The notch belongs to the header, not to the page under it. */
+    padding: env(safe-area-inset-top, 0px) 4px 0 12px;
   }
 
   .cmv-btn {

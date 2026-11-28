@@ -20,11 +20,16 @@ from .. import state as _state
 from ..auth import _auth_required, require_admin, require_auth
 from ..config import load_settings, save_settings
 from ..database import _has_non_meta_tags, get_async_session
-from ..static_cache import app_extra_css
-from ..logging_setup import get_logger
 from ..i18n import LOCALE
-from ..schemas import (CredentialBackendResponse, CredentialStatusResponse, FilesWithoutTagsResponse,
-                       FindOriginalsResponse, OkResult, SettingsUpdateResult)
+from ..logging_setup import get_logger
+from ..schemas import (
+    CredentialBackendResponse,
+    CredentialStatusResponse,
+    FilesWithoutTagsResponse,
+    FindOriginalsResponse,
+    OkResult,
+    SettingsUpdateResult,
+)
 from ..services.download_original import download_and_store_original
 from ..services.settings_ops import (
     _SETUP_DEPLOYMENT_MODES,
@@ -33,6 +38,12 @@ from ..services.settings_ops import (
     apply_settings_update,
     normalize_effects_level,
 )
+from ..services.setup_ops import (
+    SETUP_STATUS_BUSY,
+    SETUP_STATUS_CREATED,
+    create_first_god,
+)
+from ..static_cache import app_extra_css
 from ..tasks.find_originals import find_sample_originals_task
 from .admin import require_permission
 
@@ -74,16 +85,39 @@ async def setup_submit(request: Request):
 
     Единственное легальное место создания god-роли: пишем напрямую в users
     (тот же ORM/session-путь, что и admin-эндпоинты, но без god-guard'а).
+
+    Три инварианта (2026-11-28, живой отчёт владельца: полный рескан держал
+    write-лок, INSERT ждал 30 с и падал 500-й, админа пришлось вставлять
+    руками):
+
+    * **Занятая БД — не 500.** `services/setup_ops.create_first_god` делает
+      3 попытки по 20 с busy-wait с паузами 2/5 с (≈67 с worst case). Если не
+      вышло — честный 503 `database_busy` («скан идёт, повторите»), и никакой
+      строки в `users` при этом нет.
+    * **Двойной submit не создаёт второго админа.** Проверка «таблица пуста»
+      и INSERT — один statement (`WHERE NOT EXISTS`), поэтому две вкладки не
+      могут обе увидеть пустую таблицу; проигравший получает redirect, а не
+      ошибку.
+    * **Ответ не врёт.** Ровно один смысл у каждого кода: 200/redirect —
+      аккаунт существует; 503 — не существует; 400 — невалидный ввод.
     """
     from ..auth import _has_users, _invalidate_users_cache
     if await _has_users():
-        return JSONResponse(status_code=404, content={'error': 'already_setup'})
-    data = await request.json()
-    if data is None:
-        return JSONResponse(status_code=400, content={'error': 'no data'})
+        # Не 404: «уже настроено» — нормальный исход второго submit'а
+        # (двойной клик, вторая вкладка), а не ошибка. Middleware в обычном
+        # случае уводит сюда же раньше; это defense-in-depth.
+        return RedirectResponse('/login', status_code=303)
+    # Тело контролирует клиент: битый JSON и не-объект — 400, не 500. `null`
+    # в username/password НЕ должен становиться строкой 'None' (str(None)).
+    try:
+        data = await request.json()
+    except ValueError:
+        return JSONResponse(status_code=400, content={'error': 'invalid_json'})
+    if not isinstance(data, dict):
+        return JSONResponse(status_code=400, content={'error': 'invalid_input'})
 
-    username = str(data.get('username', '')).strip().lower()
-    password = str(data.get('password', ''))
+    username = str(data.get('username') or '').strip().lower()
+    password = str(data.get('password') or '')
     if not username or len(password) < 8:
         return JSONResponse(status_code=400, content={'error': 'invalid_input'})
     deployment = data.get('deployment', 'personal')
@@ -94,18 +128,28 @@ async def setup_submit(request: Request):
 
     from .admin import preset_permissions
 
-    async with get_async_session() as session:
-        taken = (await session.execute(
-            text('SELECT 1 FROM users WHERE username = :u'), {'u': username})).fetchone()
-        if taken:
-            return JSONResponse(status_code=400, content={'error': 'username_taken'})
-        await session.execute(
-            text('INSERT INTO users (username, password_hash, role, permissions) '
-                 'VALUES (:u, :p, :role, :perms)'),
-            {'u': username, 'p': generate_password_hash(password),
-             'role': 'god', 'perms': preset_permissions('god')},
+    status = await create_first_god(username, generate_password_hash(password),
+                                    preset_permissions('god'))
+    if status == SETUP_STATUS_BUSY:
+        # Аккаунта НЕТ. Говорим именно это, по-человечески, и просим повторить.
+        log.warning('Setup blocked: database locked, god account not created', username=username)
+        return JSONResponse(
+            status_code=503,
+            content={
+                'error': 'database_busy',
+                'message': ('The database is locked by a library scan, so your account '
+                            'was not created. Wait for the scan to finish and submit again.'),
+                'retry_after': 30,
+            },
+            headers={'Retry-After': '30'},
         )
-        await session.commit()
+    # кэш _has_users сбрасываем ДО любых падений ниже: аккаунт уже существует.
+    _invalidate_users_cache()
+    if status != SETUP_STATUS_CREATED:
+        # Проиграли гонку второй вкладке/двойному клику — аккаунт создан не нами,
+        # но он есть; «уже настроено» → туда же, куда и обычный успех.
+        log.info('Setup already completed by another request', username=username)
+        return RedirectResponse('/login', status_code=303)
 
     s = load_settings()
     s['deployment'] = deployment
@@ -140,19 +184,24 @@ async def setup_submit(request: Request):
                 val = str(site_data.get(f) or '').strip()
                 if val:
                     s['credentials'].setdefault(site, {})[f] = val
-    save_settings(s)
-    # In-place sync ОБОИХ словарей (см. settings_ops): rebind роняет
-    # from-import ссылки в admin/dedup/tags/scan (симптом: 'no media_dir'
-    # сразу после setup без рестарта сервера).
-    fresh = load_settings()
-    _state.settings.clear()
-    _state.settings.update(fresh)
-    app_settings = request.app.state.settings
-    if isinstance(app_settings, dict):
-        app_settings.clear()
-        app_settings.update(fresh)
+    # Аккаунт УЖЕ создан и закоммичен, поэтому сбой сохранения настроек не
+    # должен превращаться в 500: ответ «аккаунт создан» остаётся правдой, а
+    # повтор запроса увёл бы на redirect и настройки не сохранились бы никогда.
+    try:
+        save_settings(s)
+        # In-place sync ОБОИХ словарей (см. settings_ops): rebind роняет
+        # from-import ссылки в admin/dedup/tags/scan (симптом: 'no media_dir'
+        # сразу после setup без рестарта сервера).
+        fresh = load_settings()
+        _state.settings.clear()
+        _state.settings.update(fresh)
+        app_settings = request.app.state.settings
+        if isinstance(app_settings, dict):
+            app_settings.clear()
+            app_settings.update(fresh)
+    except Exception as e:  # noqa: BLE001 — see comment above; the account is already committed
+        log.error('Setup: settings not saved after account creation', error=e)
 
-    _invalidate_users_cache()
     log.info('Setup complete: GOD account created', username=username, deployment=deployment)
     resp = JSONResponse({'ok': True, 'redirect': '/login'})
     if lang in ('en', 'ru'):

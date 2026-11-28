@@ -15,7 +15,6 @@ import {
   PhPawPrint,
   PhPuzzlePiece,
   PhFlower,
-  PhHardDrives,
 } from '@phosphor-icons/vue'
 
 /** Card thumbnail size preset */
@@ -32,8 +31,8 @@ export interface CsSourceDef {
   checked: boolean
   icon: typeof PhGlobe
   /** i18n key for the pill's text, when the label is a WORD rather than a site
-   *  name. A site name is a proper noun and is never translated; «Library» is
-   *  not, so it resolves through `mv.search.library` in the reader's language. */
+   *  name. A site name is a proper noun and is never translated, so no source
+   *  uses this today; the reader reads `label` verbatim. */
   labelKey?: string
 }
 
@@ -64,20 +63,6 @@ export interface CsSourceDef {
 // a radial shape (Globe/Image/Camera/PaintBrush/PawPrint/Book/Lightning).
 
 export const STATIC_SOURCES: CsSourceDef[] = [
-  // THE LIBRARY IS A SOURCE TOO, and it sits first because it is the only one
-  // that holds the reader's OWN files. It answers `video` and `photo` — the two
-  // META tags (`config.META_TAGS`) no site and no tag list can serve: the server
-  // maps them to `type = 'video'` and to the untagged-image predicate
-  // (`services/search_v2.LOCAL_META_QUERIES`). Checked by default: the owner's
-  // complaint was that typing `video` on a phone found nothing, and a pill he
-  // has to discover first would leave that complaint intact.
-  {
-    id: 'library',
-    label: 'Library',
-    checked: true,
-    icon: PhHardDrives,
-    labelKey: 'mv.search.library',
-  },
   { id: 'r34', label: 'Rule34', checked: true, icon: PhGlobe },
   { id: 'dan', label: 'Danbooru', checked: true, icon: PhImage },
   { id: 'nhentai', label: 'NHentai', checked: false, icon: PhBookOpen },

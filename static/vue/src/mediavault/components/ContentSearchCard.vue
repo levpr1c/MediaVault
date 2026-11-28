@@ -183,9 +183,10 @@ function getFileCount(r: CsResultWithSource): number {
     <div class="cs-card-body">
       <div class="cs-card-content">
         <div class="cs-card-name">
-          <!-- The library has no post id: its rows are named by their FILE. Any
-               other source keeps the `#id` it is addressed by. -->
-          {{ item._source === 'library' ? item.name || item.title || item.id : '#' + item.id }}
+          <!-- `#id` is the address every REMOTE source uses. The local-library
+               branch that preferred a file name left with the library source
+               (2026-11-29): this page no longer searches the library at all. -->
+          {{ '#' + item.id }}
           ·
           {{ getSourceLabel(item) }}
         </div>

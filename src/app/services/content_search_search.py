@@ -18,7 +18,6 @@ from ..services.booru_client import BooruClientFactory
 from ..services.content_search_hentaichan import search_hentaichan
 from ..services.content_search_joyreactor import search_joyreactor
 from ..services.content_search_yandere import search_yandere
-from ..services.search_v2 import LOCAL_LIBRARY_SOURCE, search_local_library
 from ..state import spawn_task
 from ..tasks.content_search_jr import _prefetch_jr_pages
 
@@ -81,16 +80,6 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
     requested_sites = sites_param.split(',') if sites_param else []
     standard_sites = [site_map[s] for s in requested_sites if s in site_map]
     booru_sites = [s for s in requested_sites if s in booru_site_map]
-
-    # ── The LOCAL library, in the same fan-out ──────────────────────────────
-    # «library» is not a site: it is the owner's own files, and it is the only
-    # bucket that can answer «video» / «photo», because those two words are
-    # META tags here (see `search_v2.LOCAL_META_QUERIES`). It runs beside the
-    # remote clients and never fails the request — a dead DB reports itself in
-    # this bucket's own `error`, the channel the page already renders per
-    # source. Permission: the endpoint's `search` gate, the same one every
-    # other bucket here answers to.
-    local_requested = LOCAL_LIBRARY_SOURCE in requested_sites
 
     results = {}
     total = 0
@@ -295,17 +284,6 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
             results['yandere'] = {'results': [], 'total': 0, 'has_more': False}
             log.debug('[ContentSearch] yandere ERROR', error=e)
 
-    # ── The local library bucket ──
-    if local_requested:
-        results[LOCAL_LIBRARY_SOURCE] = await search_local_library(q, page)
-        total += results[LOCAL_LIBRARY_SOURCE].get('total', 0)
-        log.debug(
-            '[ContentSearch] library: results',
-            kind=results[LOCAL_LIBRARY_SOURCE].get('kind', ''),
-            count=len(results[LOCAL_LIBRARY_SOURCE].get('results', [])),
-            total=results[LOCAL_LIBRARY_SOURCE].get('total', 0),
-        )
-
     # ── Background prefetch of JoyReactor gallery pages ──
     jr_data = results.get('joyreactor', {})
     jr_results_list = jr_data.get('results', [])
@@ -436,16 +414,6 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
             count=len(site_data.get('results', [])),
             total=site_data.get('total', 0),
         )
-    # ── Own files first ──
-    # The buckets arrive in fan-out order (every remote site, then the library),
-    # and the client renders the one merged page by bucket order. For the two
-    # answers the library is the POINT of — `video`, `photo` — that put 100 R34
-    # posts above the owner's own 85 videos, which is the complaint the library
-    # bucket was added to fix. The pill order already says "library first", so the
-    # payload says the same.
-    if LOCAL_LIBRARY_SOURCE in results:
-        results = {LOCAL_LIBRARY_SOURCE: results[LOCAL_LIBRARY_SOURCE], **results}
-
     resp = {'results': results, 'total': total, 'cat_colors': cat_colors}
     if nh_key_warning:
         resp['nhentai_warning'] = True

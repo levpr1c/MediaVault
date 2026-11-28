@@ -1,4 +1,4 @@
-"""The LOCAL library source of the search page, and its META-TAG mapping.
+"""The META-TAG mapping (`video` / `photo`) and the local-library search it feeds.
 
 «Я не могу чё-то делать поиск по мета-тегу VIDEO и photo» — the owner's words.
 `video` and `photo` are META tags (`config.META_TAGS`): `photo` is stamped on

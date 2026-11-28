@@ -13,9 +13,10 @@
  *  1. «мне не надо показывать сайдбар» — on a phone the filters panel is a
  *     `<details>` that starts CLOSED; on a desktop it is open and has no
  *     summary at all.
- *  2. `video` / `photo` are searchable — the library pill is selected by
- *     default and travels in `sites=`; the mapping itself is pinned server-side
- *     in `tests/test_search_meta_tags.py`.
+ *  2. The page searches the SITES, never the local vault — there is no Library
+ *     pill in `STATIC_SOURCES` and no idle plate standing in for results.
+ *     (`video` / `photo` are META tags; that mapping now belongs to the
+ *     gallery, and `tests/test_search_meta_tags.py` pins it server-side.)
  *  3. The layout is one row of field + button, 44px targets, and a pager that
  *     shows a readout instead of seven numbers.
  */
@@ -67,7 +68,7 @@ function sourceBarProps(overrides: Record<string, unknown> = {}) {
     pageSize: 30 as const,
     samplesOpen: false,
     samplesLabel: 'Sample',
-    samplesHint: 'Show the sample previews this library keeps',
+    samplesHint: 'Show the sample previews',
     ...overrides,
   }
 }
@@ -221,7 +222,7 @@ describe('the phone layout is one row of controls, not a wall of chips', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════════════
- * 3. The search itself: the library pill, and one request per gesture
+ * 3. The search itself: one request per gesture, sites only
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 interface FetchRecorder {
@@ -245,7 +246,7 @@ function mountSearch(): VueWrapper {
   return mount(ContentSearch, { attachTo: document.body, global: { stubs: { teleport: true } } })
 }
 
-describe('the library is a source, and it is on by default', () => {
+describe('the search asks the sites, and only the sites', () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({
       matches: false,
@@ -263,30 +264,6 @@ describe('the library is a source, and it is on by default', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.innerHTML = ''
-  })
-
-  it('sits first, is checked, and carries the i18n key for its word', () => {
-    const first = STATIC_SOURCES[0]!
-    expect(first.id).toBe('library')
-    expect(first.checked).toBe(true)
-    expect(first.labelKey).toBe('mv.search.library')
-  })
-
-  it('travels in sites= so a typed `video` reaches the server, not the client', async () => {
-    const recorder = stubApi()
-    const wrapper = mountSearch()
-    await flushPromises()
-
-    await wrapper.find('.cs-input').setValue('video')
-    await wrapper.find('.cs-search-btn').trigger('click')
-    await flushPromises()
-
-    const search = recorder.calls.find((u) => u.includes('/api/content-mgmt/search?'))
-    expect(search, 'no search request was made').toBeTruthy()
-    const sites = /sites=([^&]*)/.exec(decodeURIComponent(search!))?.[1]?.split(',') ?? []
-    expect(sites).toContain('library')
-
-    wrapper.unmount()
   })
 
   it('the button searches exactly ONCE (the form must not submit on top of it)', async () => {
@@ -319,16 +296,6 @@ describe('the library is a source, and it is on by default', () => {
     await input.trigger('keydown', { key: 'Enter' })
     await flushPromises()
     expect(recorder.calls.filter((u) => u.includes('/api/content-mgmt/search?')).length).toBe(1)
-
-    wrapper.unmount()
-  })
-
-  it('the results area is never blank before the first search', async () => {
-    stubApi()
-    const wrapper = mountSearch()
-    await flushPromises()
-
-    expect(wrapper.find('[data-testid="cs-idle"]').exists()).toBe(true)
 
     wrapper.unmount()
   })

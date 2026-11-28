@@ -113,14 +113,10 @@ function pill(wrapper: VueWrapper, label: string): ReturnType<VueWrapper['find']
 }
 
 /**
- * Leave ONLY HentaiChan selected. Library, Rule34 and Danbooru start checked, so
- * they are clicked off first — with no query typed yet, `toggleSource` does not
- * search. The library pill is off here on purpose: it is a source that always
- * ANSWERS (with the owner's own files), so leaving it on would make "every
- * selected source failed" untrue — and that sentence is what this file pins.
+ * Leave ONLY HentaiChan selected. Rule34 and Danbooru start checked, so they are
+ * clicked off first — with no query typed yet, `toggleSource` does not search.
  */
 async function selectOnlyHentaichan(wrapper: VueWrapper): Promise<void> {
-  await pill(wrapper, 'Library').trigger('click')
   await pill(wrapper, 'Rule34').trigger('click')
   await pill(wrapper, 'Danbooru').trigger('click')
   await pill(wrapper, 'HentaiChan').trigger('click')

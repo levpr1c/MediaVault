@@ -14,7 +14,7 @@ import tempfile
 import time
 from typing import cast
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
@@ -23,7 +23,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import FileResponse
 
 from .. import state as _state
-from ..auth import _invalidate_users_cache, require_admin
+from ..auth import _invalidate_users_cache, require_admin, require_auth
 from ..config import _DB_PATH, _ensure_db_dir
 from ..config import load_settings as _load_settings
 from ..config import save_settings as _save_settings
@@ -39,6 +39,47 @@ from ..tasks.scan import quick_scan as _quick_scan
 log = get_logger(__name__)
 
 db_mgmt_router = APIRouter()
+
+
+# ── Гейт GOD (codex-security HIGH, 2026-11-29) ────────────────────────────
+#
+# `require_admin` принимает И `admin`, И `god`. Для большинства роутов это
+# правильно, но экспорт/импорт БД — не операция над данными, а операция над
+# УЧЁТНЫМИ записями:
+#   * экспорт отдаёт файл, в котором лежит таблица `users` (хеши паролей,
+#     TOTP-секреты, recovery-коды) и таблица `sessions` (готовые токены);
+#   * импорт УСТАНАВЛИВАЕТ этот файл как живой, и `_invalidate_users_cache()`
+#     делает привезённую `users` авторитетной — роли, права и хеши.
+#
+# То есть `admin` мог экспортировать credential-таблицу, а импортом сделать
+# себя god. Ровно эту границу и держит роль `god`, поэтому оба роута теперь
+# за ЯВНОЙ проверкой роли, а не за `require_admin`.
+#
+# Деталь — СТРОКА, не dict: глобальный обработчик делает `str(exc.detail)`
+# (`app/__init__.py:508`), поэтому dict-деталь уехала бы клиенту как
+# `{"error": "{'error': 'forbidden', ...}"}`. Со строкой тело — документированная
+# форма проекта `{"error": "forbidden"}`.
+async def require_god(request: Request) -> dict[str, str | bool]:
+    """Depends: require_auth + роль РОВНО 'god'.
+
+    `god` проходит (роль выдаётся только миграцией/первым аккаунтом), все
+    остальные роли — 403. Ноль пользователей (открытый доступ на личной
+    установке) синтезирует роль `admin`, поэтому экспорт/импорт до
+    `/setup` недоступны — и это правильно: экспортировать нечего, а импортом
+    можно было бы завести себе учётную запись.
+    """
+    user = await require_auth(request)
+    if not user.get('authenticated'):
+        raise HTTPException(status_code=401, detail={'error': 'auth_required'})
+    if user.get('role') != 'god':
+        log.debug(
+            '[Auth] require_god: FORBIDDEN',
+            user=user.get('username'),
+            role=user.get('role'),
+            path=request.url.path,
+        )
+        raise HTTPException(status_code=403, detail='forbidden')
+    return user
 
 
 # ── Routes ────────────────────────────────────────────────────────────────
@@ -57,7 +98,7 @@ def _vacuum_into(target: str) -> None:
 
 
 @db_mgmt_router.get('/api/export_db')
-async def api_export_db(request: Request, user: dict = Depends(require_admin)):
+async def api_export_db(request: Request, user: dict = Depends(require_god)):
     """Send a consistent snapshot of the DB file as a download.
 
     WAL mode is set on every connection (``database._set_sqlite_pragma``), so the
@@ -66,6 +107,10 @@ async def api_export_db(request: Request, user: dict = Depends(require_admin)):
     ``FileResponse(_DB_PATH)``. Snapshot through ``VACUUM INTO`` — the same
     mechanism ``services/backup.py`` uses, and the reason its docstring warns
     about exactly this — and stream the snapshot.
+
+    ГЕЙТ: только ``god`` (``require_god``). Снимок содержит таблицу ``users``
+    (хеши паролей, TOTP-секреты) и ``sessions`` (готовые токены), поэтому
+    это credential-экспорт, а не «скачать базу».
     """
     if not os.path.exists(_DB_PATH):
         return JSONResponse(status_code=400, content={'error': 'no database'})
@@ -153,8 +198,262 @@ def _remove_db_sidecars() -> None:
             os.remove(_DB_PATH + side)
 
 
-async def _swap_db_file(tmp: str, backup_path: str) -> None:
-    """Quiesce БД, меняет файлы, валидирует, откатывается при failure."""
+# ── Аутентификационное состояние: импорт = ДАННЫЕ, а не доступ ────────────
+#
+# (codex-security HIGH, 2026-11-29)
+#
+# Что было: `_validate_db_file` проверяла только magic-заголовок SQLite и
+# наличие `files`/`alembic_version`, а `_swap_db_file` устанавливала
+# привезённый файл как живой. Таблица `users` приезжала вместе с файлом и
+# становилась АВТОРИТЕТНОЙ: `_invalidate_users_cache()` после свопа делал её
+# источником ролей, прав и хешей паролей. `admin` (не god) мог экспортировать
+# эту таблицу и импортом сделать себя god — то есть обойти границу, ради
+# которой роль `god` и существует.
+#
+# Что теперь — две НЕЗАВИСИМЫЕ меры (и это важно: гейт по роли и проверка
+# содержимого — разные вещи, гейт можно обойти правкой файла, проверку — нет):
+#
+#   1. ОТКАЗ (400) — привезённый файл не может изменить множество богов и не
+#      может добавить аккаунты. Проверяется ДО свопа, файл не трогается.
+#   2. СОХРАНЕНИЕ — после свопа живые `users`/`sessions` возвращаются в файл
+#      БД целиком (схема + индексы + строки). Привезённые учётные данные,
+#      TOTP-секреты, recovery-коды и сессии не становятся авторитетными НИКОГДА:
+#      импортируются данные библиотеки, а не доступ к ней.
+#
+# Правило (1) сформулировано как «сравнение с живым», а не как «сравнение с
+# файлом»: экспорт→импорт одного и того же файла обязан проходить (это
+# штатный round-trip), поэтому сверяются МНОЖЕСТВА, а не строки.
+_AUTH_TABLES = ('users', 'sessions')
+
+
+def _read_auth_state(db_path: str) -> dict:
+    """Снимок таблиц `users`/`sessions` из файла БД: схема, индексы, строки.
+
+    Пустой словарь — если файла нет: тогда и сохранять нечего.
+    """
+    if not os.path.exists(db_path):
+        return {}
+    state: dict = {}
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        for table in _AUTH_TABLES:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                (table,),
+            ).fetchone()
+            if not row or not row[0]:
+                state[table] = None
+                continue
+            cur = conn.execute(f'SELECT * FROM "{table}"')
+            columns = [d[0] for d in cur.description]
+            indexes = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='index' "
+                    "AND tbl_name=? AND sql IS NOT NULL",
+                    (table,),
+                ).fetchall()
+            ]
+            state[table] = {
+                'sql': row[0],
+                'columns': columns,
+                'rows': cur.fetchall(),
+                'indexes': indexes,
+            }
+    finally:
+        conn.close()
+    return state
+
+
+def _column_index(columns: list[str], name: str) -> int | None:
+    try:
+        return columns.index(name)
+    except ValueError:
+        return None
+
+
+def _usernames(state: dict) -> set[str]:
+    users = state.get('users')
+    if not users:
+        return set()
+    idx = _column_index(users['columns'], 'username')
+    if idx is None:
+        return set()
+    return {row[idx] for row in users['rows'] if row[idx]}
+
+
+def _god_usernames(state: dict) -> set[str]:
+    """Имена аккаунтов с ролью `god`."""
+    users = state.get('users')
+    if not users:
+        return set()
+    role_idx = _column_index(users['columns'], 'role')
+    name_idx = _column_index(users['columns'], 'username')
+    if role_idx is None or name_idx is None:
+        return set()
+    return {row[name_idx] for row in users['rows'] if (row[role_idx] or '') == 'god'}
+
+
+def _demoted_gods(state: dict, live: dict) -> set[str]:
+    """Живые боги, которых привезённый файл понижает до другой роли.
+
+    Обратная сторона «множество богов не изменилось»: файл, где `alice` —
+    уже не god, тоже менял бы идентичность бога, если бы его принимали.
+    """
+    imported_users = state.get('users')
+    live_users = live.get('users')
+    if not imported_users or not live_users:
+        return set()
+    imported_role = _column_index(imported_users['columns'], 'role')
+    imported_name = _column_index(imported_users['columns'], 'username')
+    live_role = _column_index(live_users['columns'], 'role')
+    live_name = _column_index(live_users['columns'], 'username')
+    if None in (imported_role, imported_name, live_role, live_name):
+        return set()
+    live_gods = {
+        row[live_name]
+        for row in live_users['rows']
+        if (row[live_role] or '') == 'god'
+    }
+    demoted = set()
+    for row in imported_users['rows']:
+        if row[imported_name] in live_gods and (row[imported_role] or '') != 'god':
+            demoted.add(row[imported_name])
+    return demoted
+
+
+def _god_user_ids(state: dict) -> set[int]:
+    users = state.get('users')
+    if not users:
+        return set()
+    id_idx = _column_index(users['columns'], 'id')
+    role_idx = _column_index(users['columns'], 'role')
+    if id_idx is None or role_idx is None:
+        return set()
+    return {row[id_idx] for row in users['rows'] if (row[role_idx] or '') == 'god'}
+
+
+def _session_claims_foreign_god(state: dict, live: dict) -> bool:
+    """True, если привезённая сессия заявляет роль `god` не для живого бога.
+
+    Сессионная строка — это готовый токен с payload'ом (`data`), и в payload'е
+    лежит `role`. Приезжающая сессия с `role='god'` — это manufactured-сессия,
+    и она тем более неприемлема, что её `user_id` указывает не на бога.
+
+    Свои сессии (те, чей id есть в ЖИВОЙ таблице `sessions`) пропускаются:
+    строка сессии обязана пережить удаление пользователя (на это и сделан
+    `sessions.user_id` без FK), поэтому в живой базе честно лежат сессии
+    удалённых аккаунтов — и их повторный приезд в экспорте это норма, а не
+    нарушение. Кроме того, привезённые сессии НЕ ПРИНИМАЮТСЯ в любом случае
+    (после свопа возвращаются живые) — этот отказ ловит именно
+    manufactured-сессию, которой в живой базе нет.
+    """
+    sessions = state.get('sessions')
+    if not sessions:
+        return False
+    data_idx = _column_index(sessions['columns'], 'data')
+    id_idx = _column_index(sessions['columns'], 'id')
+    uid_idx = _column_index(sessions['columns'], 'user_id')
+    if data_idx is None:
+        return False
+    live_sessions = live.get('sessions')
+    live_ids: set[str] = set()
+    if live_sessions:
+        live_id_idx = _column_index(live_sessions['columns'], 'id')
+        if live_id_idx is not None:
+            live_ids = {row[live_id_idx] for row in live_sessions['rows']}
+    god_ids = _god_user_ids(live)
+    for row in sessions['rows']:
+        if id_idx is not None and row[id_idx] in live_ids:
+            continue  # это одна из наших сессий
+        try:
+            data = json.loads(row[data_idx] or '{}')
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get('role') != 'god':
+            continue
+        uid = row[uid_idx] if uid_idx is not None else None
+        if uid is None:
+            uid = data.get('user_id')
+        try:
+            uid = int(uid)
+        except (TypeError, ValueError):
+            return True
+        if uid not in god_ids:
+            return True
+    return False
+
+
+def _check_imported_auth_state(imported: dict, live: dict) -> tuple[bool, str]:
+    """Отказывает импорту, который изменил бы богов или добавил аккаунты.
+
+    Возвращает ``(ok, error_code)``; ``error_code`` — snake_case код, который
+    уходит клиенту в ``{'error': <code>}`` (форма проекта).
+
+    Правило про богов — «привезённый файл НЕ ВЫДАЁТ бога и НЕ СНИМАЕТ его»,
+    а не «множества совпадают»: экспорт недельной давности (где бога ещё не
+    было) — законный импорт библиотеки, и живой бог всё равно остаётся богом
+    (живые `users` возвращаются после свопа). Совпадение множеств было бы
+    строже не по делу и ломало бы круговую выгрузку/загрузку одного файла.
+    """
+    imported_users = imported.get('users')
+    if imported_users and imported_users['rows']:
+        # 1. Новый бог (второй бог или повышение обычного аккаунта) — отказ.
+        if _god_usernames(imported) - _god_usernames(live):
+            return False, 'import_changes_god_accounts'
+        # 2. Понижение живого бога — тоже смена идентичности бога.
+        if _demoted_gods(imported, live):
+            return False, 'import_changes_god_accounts'
+        # 3. Новых аккаунтов быть не должно: учётные записи — не данные.
+        extra = _usernames(imported) - _usernames(live)
+        if extra:
+            return False, 'import_adds_accounts'
+    # 4. Сессия, заявляющая бога, которого нет среди живых богов, — отказ.
+    if _session_claims_foreign_god(imported, live):
+        return False, 'import_changes_god_accounts'
+    return True, ''
+
+
+def _restore_auth_state(db_path: str, state: dict) -> None:
+    """Возвращает живые `users`/`sessions` в файл БД (схема + индексы + строки).
+
+    Приведённый файл может содержать СВОЮ `users` — она выбрасывается целиком,
+    вместе с её схемой: живая схема authoritative (в ней, например, TOTP-колонки,
+    которых в старом файле может не быть). Восстановление идёт под тем же
+    `_db_gate.write()`, что и своп, поэтому читатель никогда не увидит файл
+    без таблицы `users`.
+    """
+    if not state:
+        return
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        for table in _AUTH_TABLES:
+            snap = state.get(table)
+            if not snap:
+                continue
+            conn.execute(f'DROP TABLE IF EXISTS "{table}"')
+            conn.execute(snap['sql'])
+            for index_sql in snap['indexes']:
+                conn.execute(index_sql)
+            if snap['rows']:
+                marks = ','.join('?' * len(snap['columns']))
+                quoted = ','.join(f'"{c}"' for c in snap['columns'])
+                conn.executemany(
+                    f'INSERT INTO "{table}" ({quoted}) VALUES ({marks})',
+                    snap['rows'],
+                )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+async def _swap_db_file(tmp: str, backup_path: str, auth_state: dict | None = None) -> None:
+    """Quiesce БД, меняет файлы, валидирует, откатывается при failure.
+
+    ``auth_state`` — снимок живых `users`/`sessions`: после свопа они
+    возвращаются в файл (см. ``_restore_auth_state``). Откат при ошибке
+    восстанавливает и файл, и (через backup) учётные записи.
+    """
     async with _db_gate.write():
         await async_engine.dispose()
         # belt: при gate reader'ы уже 0, но ловим in-flight checkedout-сессии
@@ -170,6 +469,8 @@ async def _swap_db_file(tmp: str, backup_path: str) -> None:
             ok, err = await asyncio.to_thread(_validate_db_file, _DB_PATH, os.path.getsize(_DB_PATH))
             if not ok:
                 raise RuntimeError(f'post-swap validation failed: {err}')
+            if auth_state:
+                await asyncio.to_thread(_restore_auth_state, _DB_PATH, auth_state)
         except asyncio.CancelledError:
             _remove_db_sidecars()
             os.replace(backup_path, _DB_PATH)
@@ -186,8 +487,21 @@ async def _swap_db_file(tmp: str, backup_path: str) -> None:
 
 
 @db_mgmt_router.post('/api/import_db', response_model=ImportDbResult)
-async def api_import_db(file: UploadFile = File(...), user: dict = Depends(require_admin)):
-    """Replace the DB with an uploaded file (validated, backed up, swap-safe)."""
+async def api_import_db(file: UploadFile = File(...), user: dict = Depends(require_god)):
+    """Replace the DB with an uploaded file (validated, backed up, swap-safe).
+
+    ГЕЙТ: только ``god`` (``require_god``) — импорт устанавливает файл, в
+    котором может лежать таблица ``users``, то есть это операция над доступом,
+    а не над данными.
+
+    АУТЕНТИФИКАЦИОННОЕ СОСТОЯНИЕ НЕ ИМПОРТИРУЕТСЯ (независимо от гейта):
+      * привезённый файл, который объявляет другое множество богов, добавляет
+        аккаунты или заявляет сессию с ролью ``god`` — ОТКАЗ (400), файл не
+        трогается;
+      * живые ``users``/``sessions`` возвращаются в файл БД после свопа, так
+        что привезённые хеши паролей, TOTP-секреты и сессии не становятся
+        авторитетными никогда.
+    """
     if not file.filename:
         return JSONResponse(status_code=400, content={'error': 'empty filename'})
     if _state.db_import_in_progress:
@@ -219,11 +533,23 @@ async def api_import_db(file: UploadFile = File(...), user: dict = Depends(requi
 
         await _run_alembic_upgrade_on(tmp)
 
+        # ── Проверка привезённого аутентификационного состояния (ДО свопа) ──
+        live_auth = await asyncio.to_thread(_read_auth_state, _DB_PATH)
+        imported_auth = await asyncio.to_thread(_read_auth_state, tmp)
+        ok, err = _check_imported_auth_state(imported_auth, live_auth)
+        if not ok:
+            log.warning(
+                'import_db rejected: auth state would change',
+                reason=err,
+                user=user.get('username', ''),
+            )
+            raise ValueError(err)
+
         backup_path = await asyncio.to_thread(create_import_backup)
         if not backup_path:
             raise RuntimeError('failed to create pre-import backup')
 
-        await _swap_db_file(tmp, backup_path)
+        await _swap_db_file(tmp, backup_path, live_auth)
         tmp = None  # consumed by swap
 
         _invalidate_users_cache()

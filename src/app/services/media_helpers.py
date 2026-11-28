@@ -8,7 +8,8 @@ compute_md5, _md5_from_filename,
 compute_dhash, get_image_dimensions, get_file_type, get_aspect_ratio_tag,
 _video_has_audio_sync, video_has_audio, _video_dimensions_sync,
 _ensure_scan_results_table, _mark_tags_found, _mark_tags_not_found, _list_dir_sync,
-_UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_SORT_ORDERS, file_info, pick_folder
+_UNTAGGED_SQL, _GALLERY_PER_PAGE_CAP, _GALLERY_PAGE_CAP, _GALLERY_SORT_ORDERS,
+file_info, pick_folder
 """
 
 import asyncio
@@ -590,6 +591,11 @@ _TAGGED_SQL = "EXISTS (" + _TAG_SURVIVES_SQL + ")"
 
 # ── /api/gallery pagination + search contract ──
 _GALLERY_PER_PAGE_CAP = 200
+#: Потолок номера страницы. Смещение = (page-1)*per_page, поэтому страница
+#: за пределом капа давала бы либо пустой ответ, либо OverflowError от
+#: sqlite3 (то есть 500). Живая библиотека — 2832 строки, то есть ~15
+#: страниц по 200; кап на три порядка выше потолка.
+_GALLERY_PAGE_CAP = 1_000_000
 _GALLERY_SORT_ORDERS: dict[str, str] = {
     'name': 'name COLLATE NOCASE ASC',
     'newest': 'mtime DESC',

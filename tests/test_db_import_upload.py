@@ -7,6 +7,10 @@ attempt returned 400 {'error': 'no file'} even with a real file attached.
 
 Regression: POST a real multipart file (a copy of the live test DB) and
 expect the file to be RECOGNIZED (not a 400 'no file').
+
+The caller is a `god`: since 2026-11-29 the import is god-only
+(`db_mgmt.require_god`), because the imported file becomes the live DB and may
+carry a `users` table.
 """
 
 import contextlib
@@ -15,10 +19,34 @@ import shutil
 import sqlite3
 import tempfile
 
+import pytest
+from werkzeug.security import generate_password_hash
+
 from app.config import _DB_PATH
 
+_GOD_USER = 'dbimpup_god'
+_GOD_PASS = 'dbimpupgod123'
 
-def test_import_db_recognizes_uploaded_file(auth_client):
+
+@pytest.fixture
+def god_client(client):
+    """A client authenticated as the `god` role (import is god-only)."""
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute(
+            'INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            [_GOD_USER, generate_password_hash(_GOD_PASS), 'god'],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    client.post('/api/logout')
+    resp = client.post('/api/login', json={'username': _GOD_USER, 'password': _GOD_PASS})
+    assert resp.status_code == 200, f'god login failed: {resp.text}'
+    return client
+
+
+def test_import_db_recognizes_uploaded_file(god_client):
     """Uploading a real DB file must not 400 with 'no file'."""
     assert os.path.exists(_DB_PATH), 'test DB must exist (conftest bootstraps it)'
 
@@ -39,7 +67,7 @@ def test_import_db_recognizes_uploaded_file(auth_client):
         # Field name `file` mirrors static/legacy/mediavault/mediavault.js
         # importDB(): fd.append('file', file).
         with open(payload_path, 'rb') as f:
-            resp = auth_client.post(
+            resp = god_client.post(
                 '/api/import_db',
                 files={'file': ('mediavault.db', f, 'application/octet-stream')},
             )

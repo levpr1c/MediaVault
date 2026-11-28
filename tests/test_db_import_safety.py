@@ -3,6 +3,11 @@
 The import flow must reject non-SQLite / truncated uploads without touching
 the live DB, refuse concurrent imports with 409, and produce an unconditional
 pre-import backup on success.
+
+The caller is a `god`: since 2026-11-29 the export/import pair is god-only
+(`db_mgmt.require_god`) — the snapshot carries the `users` table (password
+hashes, TOTP secrets) and the import installs the file as the live DB. An
+`admin` gets a 403 on both routes; see `tests/test_db_export_import_god.py`.
 """
 
 import contextlib
@@ -12,8 +17,32 @@ import shutil
 import sqlite3
 import tempfile
 
+import pytest
+from werkzeug.security import generate_password_hash
+
 from app import state as _state
 from app.config import _DB_PATH
+
+_GOD_USER = 'dbimp_god'
+_GOD_PASS = 'dbimpgod123'
+
+
+@pytest.fixture
+def god_client(client):
+    """A client authenticated as the `god` role (import is god-only)."""
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute(
+            'INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            [_GOD_USER, generate_password_hash(_GOD_PASS), 'god'],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    client.post('/api/logout')
+    resp = client.post('/api/login', json={'username': _GOD_USER, 'password': _GOD_PASS})
+    assert resp.status_code == 200, f'god login failed: {resp.text}'
+    return client
 
 
 def _copy_live_db() -> str:
@@ -36,7 +65,7 @@ def _backup_dir() -> str:
     return os.path.join(os.path.dirname(_DB_PATH), 'db_backup')
 
 
-def test_import_db_rejects_non_sqlite_and_keeps_live_db(auth_client):
+def test_import_db_rejects_non_sqlite_and_keeps_live_db(god_client):
     """Uploading a plain text file must 400 and leave the live DB untouched."""
     inode_before = os.stat(_DB_PATH).st_ino
 
@@ -46,7 +75,7 @@ def test_import_db_rejects_non_sqlite_and_keeps_live_db(auth_client):
         with open(payload, 'wb') as f:
             f.write(b'this is definitely not a sqlite database' * 100)
 
-        resp = _post_import(auth_client, payload)
+        resp = _post_import(god_client, payload)
     finally:
         with contextlib.suppress(OSError):
             os.remove(payload)
@@ -65,7 +94,7 @@ def test_import_db_rejects_non_sqlite_and_keeps_live_db(auth_client):
         conn.close()
 
 
-def test_import_db_rejects_truncated_sqlite(auth_client):
+def test_import_db_rejects_truncated_sqlite(god_client):
     """A truncated SQLite copy (valid magic, broken pages) must be rejected."""
     inode_before = os.stat(_DB_PATH).st_ino
 
@@ -74,7 +103,7 @@ def test_import_db_rejects_truncated_sqlite(auth_client):
         with open(payload, 'r+b') as f:
             f.truncate(2048)
 
-        resp = _post_import(auth_client, payload)
+        resp = _post_import(god_client, payload)
     finally:
         with contextlib.suppress(OSError):
             os.remove(payload)
@@ -83,13 +112,13 @@ def test_import_db_rejects_truncated_sqlite(auth_client):
     assert os.stat(_DB_PATH).st_ino == inode_before, 'live DB must not be replaced'
 
 
-def test_import_db_concurrent_import_returns_409(auth_client):
+def test_import_db_concurrent_import_returns_409(god_client):
     """While an import is flagged in progress, a second one must 409."""
     payload = _copy_live_db()
     try:
         _state.db_import_in_progress = True
         try:
-            resp = _post_import(auth_client, payload)
+            resp = _post_import(god_client, payload)
         finally:
             _state.db_import_in_progress = False
     finally:
@@ -101,11 +130,11 @@ def test_import_db_concurrent_import_returns_409(auth_client):
     assert 'error' in data
 
 
-def test_import_db_valid_upload_creates_preimport_backup(auth_client):
+def test_import_db_valid_upload_creates_preimport_backup(god_client):
     """A valid upload must 200 and create a MediaVaultDataBase-preimport-* backup."""
     payload = _copy_live_db()
     try:
-        resp = _post_import(auth_client, payload)
+        resp = _post_import(god_client, payload)
     finally:
         with contextlib.suppress(OSError):
             os.remove(payload)

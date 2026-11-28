@@ -7,8 +7,8 @@ endpoints that actually hand out the bytes — `/api/gallery`, `/api/media`,
 not protecting data: any authenticated account without `view` could call them
 directly and read the whole library.
 
-The fix is `media_routes.require_library_read()`, which requires ANY of the
-permissions of the pages that render library bytes:
+The first fix was `media_routes.require_library_read()`, which requires ANY of
+the permissions of the pages that render library bytes:
 
     view        gallery SPA, /mediavault (wall, lightbox, backdrops)
     comics      /mediavault/comics: catalog covers + reader pages
@@ -20,6 +20,21 @@ permissions of the pages that render library bytes:
 It is deliberately NOT `view` alone, and `test_tagger_keeps_its_previews`
 pins that: an over-broad fix would break the tagger, the reader and the search
 overlay for a user who legitimately has those pages but not `view`.
+
+Finding 2 (codex-security MEDIUM, 2026-11-29) split that union in two, because
+it answered two different questions at once:
+
+    ENUMERATION (`/api/gallery`) — "list the whole library".
+        Held by the permissions whose page IS a library listing: `view` (the
+        wall), `tag` (the Files tab / tagger), `comics-edit` (the cover
+        picker), `admin`. NOT `search`, NOT `comics`: neither of those pages
+        lists the library — the search page queries SITES, the comics page
+        reads comic pages.
+    BYTES (`/api/media`, `/api/thumbnail`, `/api/fileinfo`) — "read the bytes
+        of one path you already know". Unchanged union of all six.
+
+`/api/fileinfo` is in the BYTES set on purpose: one path in, one file's
+metadata out — it cannot enumerate.
 
 Mutation checks performed (recorded, not assumed):
 
@@ -33,6 +48,10 @@ Mutation checks performed (recorded, not assumed):
   * Each endpoint's `require_library_read()` replaced by `require_auth` in turn
     → that endpoint's `view_false` case answers 200; the parametrised suite
     covers all four, so the four mutations are one per case.
+  * `search` put back into the ENUMERATION set → `test_search_only_cannot_
+    enumerate_the_library` answers 200, red.
+  * `/api/gallery` put back on `require_library_read()` (the union gate) →
+    the same test answers 200, red.
 """
 
 import sqlite3
@@ -50,6 +69,10 @@ _LIBRARY_READ_ENDPOINTS = (
     '/api/thumbnail',
     '/api/fileinfo',
 )
+#: Эндпоинты, которые ОТДАЮТ БАЙТЫ одного известного пути (набор «bytes»).
+_BYTES_ENDPOINTS = ('/api/media', '/api/thumbnail', '/api/fileinfo')
+#: Эндпоинт, который ПЕРЕЧИСЛЯЕТ библиотеку (набор «enumeration»).
+_ENUMERATION_ENDPOINTS = ('/api/gallery',)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -205,6 +228,137 @@ def test_search_overlay_keeps_its_thumbnails(auth_client, library_media):
     resp = auth_client.get('/api/thumbnail', params={'path': _MEDIA_NAME})
 
     assert resp.status_code == 200, f'/api/thumbnail answered {resp.status_code}: {resp.text[:200]}'
+
+
+# ── Finding 2 (codex-security MEDIUM, 2026-11-29): enumeration vs bytes ───
+#
+# `search` и `comics` — права, страницы которых НЕ перечисляют библиотеку:
+# поиск ходит по сайтам (`/api/content-mgmt/search`), комиксы читают страницы
+# комикса (`/api/media`). До правки их аккаунты получали весь список строк
+# `files` из `/api/gallery`.
+
+
+def test_search_only_cannot_enumerate_the_library(auth_client, library_media):
+    """`search` без `view` → 403 на /api/gallery, но его страница работает."""
+    _create_user(auth_client, 'perm_search_enum', 'user', {'search': True})
+    _login_as(auth_client, 'perm_search_enum')
+
+    resp = auth_client.get('/api/gallery')
+
+    assert resp.status_code == 403, f'/api/gallery answered {resp.status_code}'
+    assert resp.json() == {'error': 'forbidden'}
+    # Its OWN surface: the search overlay reads previews of files it knows.
+    own = auth_client.get('/api/thumbnail', params={'path': _MEDIA_NAME})
+    assert own.status_code == 200, f'/api/thumbnail answered {own.status_code}: {own.text[:200]}'
+
+
+def test_comics_only_cannot_enumerate_the_library(auth_client, library_media):
+    """`comics` без `view` → 403 на /api/gallery, но ридер работает."""
+    _create_user(auth_client, 'perm_comics_enum', 'user', {'comics': True})
+    _login_as(auth_client, 'perm_comics_enum')
+
+    resp = auth_client.get('/api/gallery')
+
+    assert resp.status_code == 403, f'/api/gallery answered {resp.status_code}'
+    assert resp.json() == {'error': 'forbidden'}
+    for endpoint in ('/api/media', '/api/thumbnail'):
+        own = auth_client.get(endpoint, params={'path': _MEDIA_NAME})
+        assert own.status_code == 200, f'{endpoint} answered {own.status_code}: {own.text[:200]}'
+
+
+@pytest.mark.parametrize(
+    ('username', 'perms'),
+    [
+        ('perm_enum_view', {'view': True}),
+        ('perm_enum_tag', {'tag': True}),
+        ('perm_enum_comics_edit', {'comics-edit': True}),
+        ('perm_enum_admin', {'admin': True}),
+    ],
+)
+def test_enumeration_rights_keep_the_listing(auth_client, library_media, username, perms):
+    """The pages that ARE library listings keep the listing.
+
+    `view` — the gallery wall; `tag` — the Files tab / tagger; `comics-edit` —
+    the comics editor's cover picker; `admin` — the admin preset. Each of
+    them renders a LIST, so each of them needs `/api/gallery`.
+    """
+    _create_user(auth_client, username, 'user', perms)
+    _login_as(auth_client, username)
+
+    resp = auth_client.get('/api/gallery')
+
+    assert resp.status_code == 200, f'/api/gallery answered {resp.status_code}: {resp.text[:200]}'
+    assert 'files' in resp.json()
+
+
+def test_the_two_permission_sets_are_disjoint_where_they_must_be():
+    """The split itself, as data: what enumerates and what reads bytes.
+
+    A future change that puts `search`/`comics` back into the enumeration set
+    would re-open the finding — this pins the intent in the code, not only in
+    the route wiring.
+    """
+    from app.routes import media as media_routes
+
+    assert 'search' not in media_routes._LIBRARY_ENUMERATE_PERMS
+    assert 'comics' not in media_routes._LIBRARY_ENUMERATE_PERMS
+    # The enumeration set is a SUBSET of the bytes set: listing the library is
+    # never allowed where reading its bytes is not.
+    assert set(media_routes._LIBRARY_ENUMERATE_PERMS) <= set(media_routes._LIBRARY_READ_PERMS)
+    # Every permission that renders library bytes still reads bytes.
+    for perm in ('view', 'comics', 'search', 'tag', 'comics-edit', 'admin'):
+        assert perm in media_routes._LIBRARY_READ_PERMS
+
+
+# ── Finding 3 (codex-security LOW, 2026-11-29): no internal text in errors ──
+
+
+def test_gallery_internal_error_does_not_leak_sql(auth_client, monkeypatch):
+    """A forced DB failure answers a fixed body and logs the full exception."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.services import media_gallery
+
+    secret_sql = 'SELECT path, name FROM files WHERE path = :secret_path'
+
+    class _Boom:
+        async def __aenter__(self):
+            raise OperationalError(secret_sql, {}, Exception('no such table: secret_table'))
+
+        async def __aexit__(self, *_a):
+            return False
+
+    monkeypatch.setattr(media_gallery, 'get_async_session', lambda: _Boom())
+
+    resp = auth_client.get('/api/gallery')
+
+    assert resp.status_code == 500, resp.text
+    assert resp.json() == {'error': 'internal_error'}
+    assert 'secret_table' not in resp.text
+    assert 'SELECT' not in resp.text
+    # The correlation id rides the response as a header so an operator can
+    # find the full traceback in the log.
+    assert resp.headers.get('X-Error-Id')
+
+
+@pytest.mark.parametrize(
+    ('params', 'why'),
+    [
+        ({'page': 'abc'}, 'non-integer page'),
+        ({'page': '-1'}, 'page below 1'),
+        ({'page': '999999999'}, 'page beyond the cap'),
+        ({'from_date': 'abc'}, 'non-integer from_date'),
+        ({'to_date': 'abc'}, 'non-integer to_date'),
+        ({'from_date': '-5'}, 'negative from_date'),
+        ({'from_date': '200', 'to_date': '100'}, 'inverted date range'),
+    ],
+)
+def test_gallery_rejects_out_of_range_input_with_400(auth_client, params, why):
+    """Bad input is a 400, not a 500 and not a silently empty page."""
+    resp = auth_client.get('/api/gallery', params=params)
+
+    assert resp.status_code == 400, f'{why}: answered {resp.status_code} {resp.text[:200]}'
+    assert 'error' in resp.json()
 
 
 # ── Endpoints deliberately left on a different gate ──────────────────────

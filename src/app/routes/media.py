@@ -43,7 +43,7 @@ log = get_logger(__name__)
 
 media_router = APIRouter()
 
-# ── Право на ЧТЕНИЕ БИБЛИОТЕКИ (находка codex-security MEDIUM, 2026-11-28) ──
+# ── Права на библиотеку: ПЕРЕЧИСЛЕНИЕ и БАЙТЫ (codex-security MEDIUM, 2026-11-29) ──
 #
 # Гейт `view` стоял только на HTML-оболочке `/mediavault/gallery`
 # (`routes/pages.py`), а САМИ данные отдавались по `require_auth`. Скрыть UI —
@@ -51,51 +51,92 @@ media_router = APIRouter()
 # мог позвать `/api/gallery`, `/api/media`, `/api/thumbnail` и `/api/fileinfo`
 # напрямую и получить всю библиотеку.
 #
-# Чтение библиотечных байтов — законная операция НЕСКОЛЬКИХ страниц, у каждой
-# из которых своё право, поэтому набор не сводится к `view`; он равен
-# ОБЪЕДИНЕНИЮ прав всех страниц, которые библиотеку рендерят:
+# Первая правка (2026-11-28) закрыла это ОБЪЕДИНЕНИЕМ прав всех страниц, что
+# читают библиотеку. Объединение оказалось слишком широким для ОДНОГО из
+# двух разных вопросов, которые тут задаются:
 #
-#   view        — /mediavault/gallery, /mediavault: стена, лайтбокс, фоны
-#   comics      — /mediavault/comics: обложки каталога (thumbnail) и страницы
-#                 ридера (`ComicViewer`/`useReaderMode` → /api/media)
-#   search      — /mediavault/search: оверлей сэмплов (SearchSamplesOverlay)
-#                 читает /api/thumbnail
-#   tag         — content-mgmt: TagManagerView, вкладка «Файлы», теггер —
-#                 /api/gallery + /api/thumbnail + /api/fileinfo
-#   comics-edit — content-mgmt: ComicsEditorView (пикер обложек → /api/gallery)
-#   admin       — /admin: Dashboard, Samples, Duplicates читают /api/thumbnail;
-#                 право admin и так позволяет выдать себе любое другое
+#   * «показать мне БАЙТЫ файла, который я и так знаю» — чтение одного
+#     известного пути (превью, страница комикса, файл из результатов поиска);
+#   * «перечислить мне ВСЮ библиотеку» — список всех строк `files`.
 #
-# Пользователь, у которого НЕТ ни одного из них, не видит ни одной страницы,
-# которая библиотеку показывает, — ему эти байты не нужны, и он получает 403.
-# Пользователь с явным `view: false`, но с `tag`, по-прежнему видит превью в
-# теггере: страница теггера ему разрешена, и данные следуют за страницей.
-# god обходит гейт (внутри `require_any_permission`), admin-пресет содержит
-# все права, поэтому `/admin` не ломается.
+# Второй вопрос — это и есть ПЕРЕЧИСЛЕНИЕ, и оно не нужен ни одной странице,
+# кроме тех, что сами являются списком библиотеки:
+#
+#   view        — /mediavault/gallery: стена (всё дерево, 15 страниц по 200)
+#   tag         — content-mgmt: вкладка «Файлы» и теггер (`/api/gallery`)
+#   comics-edit — content-mgmt: ComicsEditorView, пикер обложек (`/api/gallery`)
+#   admin       — пресет admin содержит `view`, но право `admin` в наборе
+#                 оставлено явно: роль админа управляет всей установкой
+#
+# НЕ перечисляют:
+#   search      — /mediavault/search ищет по САЙТАМ (`/api/content-mgmt/search`),
+#                 а его оверлей читает ПРЕВЬЮ известных файлов (`/api/thumbnail`).
+#                 Списка библиотеки эта страница не рисует.
+#   comics      — /mediavault/comics читает страницы комикса (`/api/media`,
+#                 `/api/thumbnail`), каталог — из `/api/comics/*`. Списка
+#                 библиотеки эта страница тоже не рисует.
+#
+# Именно эти два права и давали отчёт: аккаунт только с `search` получал
+# ВСЮ библиотеку из `/api/gallery` (2832 строки с путями и тегами), хотя его
+# страница показывает только превью конкретных файлов.
+#
+# Чтение байтов по ИЗВЕСТНОМУ пути остаётся у всех шести прав: это и есть
+# работа этих страниц, и путь каждая из них знает из своих же данных.
+_LIBRARY_ENUMERATE_PERMS = ('view', 'tag', 'comics-edit', 'admin')
 _LIBRARY_READ_PERMS = ('view', 'comics', 'search', 'tag', 'comics-edit', 'admin')
 
 
-def require_library_read():
-    """Depends: require_auth + ЛЮБОЕ право страницы, рендерящей библиотеку.
+def _forbidden_to_detail(dep_name: str):
+    """Обёртка Depends-фабрики, выравнивающая ТЕЛО 403 до `{'error': 'forbidden'}`.
 
-    Обёртка вокруг `require_any_permission` ТОЛЬКО чтобы выровнять тело 403:
-    глобальный обработчик делает `str(exc.detail)` (`app/__init__.py:508`),
+    Глобальный обработчик делает `str(exc.detail)` (`app/__init__.py:508`),
     поэтому dict-деталь FastAPI уехала бы клиенту как
     `{"error": "{'error': 'forbidden', ...}"}`. Строковая деталь даёт
     документированную форму `{"error": "forbidden"}` — и это осознанно 403, а
     не редирект на логин: пользователь аутентифицирован, ему запрещено право.
     """
-    check = require_any_permission(*_LIBRARY_READ_PERMS)
 
-    async def _dep(request: Request) -> dict:
-        try:
-            return await check(request)
-        except HTTPException as exc:
-            if exc.status_code == 403:
-                raise HTTPException(status_code=403, detail='forbidden') from exc
-            raise
+    def _wrap(check):
+        async def _dep(request: Request) -> dict:
+            try:
+                return await check(request)
+            except HTTPException as exc:
+                if exc.status_code == 403:
+                    log.debug(
+                        'library gate: FORBIDDEN',
+                        gate=dep_name,
+                        path=request.url.path,
+                    )
+                    raise HTTPException(status_code=403, detail='forbidden') from exc
+                raise
 
-    return _dep
+        return _dep
+
+    return _wrap
+
+
+def require_library_enumerate():
+    """Depends: require_auth + право ПЕРЕЧИСЛИТЬ библиотеку.
+
+    Список строк `files` целиком (`/api/gallery`). Держат те, чья страница
+    САМА является списком библиотеки: стена галереи (`view`), вкладка «Файлы» и
+    теггер (`tag`), пикер обложек редактора комиксов (`comics-edit`), админ.
+    """
+    return _forbidden_to_detail('enumerate')(
+        require_any_permission(*_LIBRARY_ENUMERATE_PERMS)
+    )
+
+
+def require_library_read():
+    """Depends: require_auth + ЛЮБОЕ право страницы, читающей байты библиотеки.
+
+    Чтение ОДНОГО известного пути: `/api/media`, `/api/thumbnail`,
+    `/api/fileinfo`. Набор — объединение прав всех страниц, которые библиотеку
+    рендерят (см. комментарий выше).
+    """
+    return _forbidden_to_detail('read')(
+        require_any_permission(*_LIBRARY_READ_PERMS)
+    )
 
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
@@ -506,15 +547,25 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
 
 
 @media_router.get('/api/gallery', response_model=GalleryResponse)
-async def api_gallery(request: Request, user: dict = Depends(require_library_read())):
+async def api_gallery(request: Request, user: dict = Depends(require_library_enumerate())):
     """Return files from DB with pagination for MediaVault gallery.
 
+    ГЕЙТ: ``require_library_enumerate()`` — ПЕРЕЧИСЛЕНИЕ библиотеки, а не
+    чтение байтов. Держат ``view`` (стена галереи), ``tag`` (вкладка «Файлы» и
+    теггер), ``comics-edit`` (пикер обложек редактора комиксов) и ``admin``.
+    ``search`` и ``comics`` — не держат: их страницы библиотеку не
+    перечисляют (см. комментарий над наборами прав выше).
+
     Query params:
-        page: 1-based page number (default 1); <1 или не-integer → 400.
+        page: 1-based page number (default 1); <1, не-integer или выше
+            `_GALLERY_PAGE_CAP` → 400.
         per_page: элементов на страницу; >200 клампится до 200 (документированный
             выбор вместо 400). ``per_page=0`` (и отрицательные) сохраняют LEGACY
             fetch-all поведение — DEPRECATED, поддерживается до переезда фронта
             на серверную пагинацию (plan task 7).
+        from_date / to_date: unix-секунды (mtime). Не-целое, отрицательное или
+            from_date > to_date → 400 (раньше — 500 с текстом исключения или
+            молча пустая страница).
         q: case-insensitive подстрока по name ИЛИ tags (паритет со старым
             клиентским предикатом TagManagerView.applyFilters()).
         untagged: 'true'/'1'/'yes' → только строки без реальных тегов, т.е.
@@ -726,7 +777,10 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
 
     Same auth (`require_library_read`, the union of the permissions of every page
     that renders library bytes), same containment (`_safe_media_path`,
-    `allow_restricted=True`), same vault gate. If the blurred variant cannot be
+    `allow_restricted=True`), same vault gate. `require_library_read` is the
+    BYTES set: one known path in, that file's bytes out — unlike
+    `/api/gallery`, which is the ENUMERATION set and answers with the whole
+    `files` table. If the blurred variant cannot be
     produced the handler falls through to the ordinary thumbnail — and if THAT
     fails there is no third step any more. It used to serve the untouched
     original for images / 404 for video; the original came out of a bare
@@ -810,7 +864,16 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
 
 @media_router.get('/api/fileinfo', response_model=FileInfoResponse)
 async def api_fileinfo(request: Request, user: dict = Depends(require_library_read())):
-    """File info: size, dimensions, DB tags."""
+    """File info: size, dimensions, DB tags.
+
+    ГЕЙТ: ``require_library_read()`` — чтение ОДНОГО известного пути, а не
+    перечисление: за один запрос приходит ровно один файл, списка тут нет и
+    быть не может. ``/api/gallery`` — единственный эндпоинт, который отдаёт
+    перечисление, и он за ``require_library_enumerate()``.
+
+    Держат ``tag`` (теггер и ручной tagfetch читают теги файла через него) и
+    остальные, кто читает байты.
+    """
     settings = _get_settings()
     raw_path = request.query_params.get('path', '')
     media_dir = settings.get('media_dir', '')

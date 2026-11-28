@@ -4,6 +4,8 @@
 """
 
 import os
+import traceback
+import uuid
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -14,6 +16,7 @@ from ..database import _has_non_meta_tags, get_async_session
 from ..logging_setup import get_logger
 from .content_kind import effective_kind
 from .media_helpers import (
+    _GALLERY_PAGE_CAP,
     _GALLERY_PER_PAGE_CAP,
     _GALLERY_SORT_ORDERS,
     _TAGGED_SQL,
@@ -37,6 +40,24 @@ _GALLERY_SELECT = (
     'SELECT path, name, tags, type, width, height, mtime, source_site, content_rating,'
     ' content_kind FROM files'
 )
+
+
+def _parse_epoch(raw: str | None, name: str) -> tuple[int | None, str | None]:
+    """`from_date`/`to_date` → unix-секунды. ``(value, error)``.
+
+    Не-целое и отрицательное — ошибка ЗАПРОСА (400), а не исключение внутри
+    запроса: раньше `int('abc')` ронял всю выборку в 500 с текстом исключения,
+    а отрицательная дата молча давала пустую страницу.
+    """
+    if raw is None or raw == '':
+        return None, None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None, f'{name} must be an integer'
+    if value < 0:
+        return None, f'{name} must be >= 0'
+    return value, None
 
 
 async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse:
@@ -103,16 +124,26 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
             return JSONResponse(status_code=400, content={'error': 'page must be an integer'})
         if page < 1:
             return JSONResponse(status_code=400, content={'error': 'page must be >= 1'})
+        if page > _GALLERY_PAGE_CAP:
+            # Страница дальше капа не существует: смещение ушло бы за пределы
+            # разумного (и раньше — вOverflowError от sqlite3, то есть в 500).
+            return JSONResponse(status_code=400, content={'error': 'page out of range'})
         try:
             per_page = int(request.query_params.get('per_page') or '0')
         except ValueError:
             return JSONResponse(status_code=400, content={'error': 'per_page must be an integer'})
         # >200 — clamp (задокументировано в докстринге); <0 ведёт себя как 0 (legacy fetch-all)
         per_page = min(per_page, _GALLERY_PER_PAGE_CAP)
-        from_date_str = request.query_params.get('from_date')
-        to_date_str = request.query_params.get('to_date')
-        from_date = int(from_date_str) if from_date_str else None
-        to_date = int(to_date_str) if to_date_str else None
+        from_date, err = _parse_epoch(request.query_params.get('from_date'), 'from_date')
+        if err:
+            return JSONResponse(status_code=400, content={'error': err})
+        to_date, err = _parse_epoch(request.query_params.get('to_date'), 'to_date')
+        if err:
+            return JSONResponse(status_code=400, content={'error': err})
+        if from_date is not None and to_date is not None and from_date > to_date:
+            # Раньше такой запрос молча отдавал пустую страницу — выглядело как
+            # «в базе нет файлов за период», а на самом деле период пустой.
+            return JSONResponse(status_code=400, content={'error': 'from_date must be <= to_date'})
         folder = request.query_params.get('folder')
         folders_str = request.query_params.get('folders')
         # Асинхронный доступ через Core text() с ЯВНЫМ списком колонок — НЕ
@@ -301,6 +332,21 @@ async def query_gallery(request: Request, settings: dict) -> dict | JSONResponse
                 'site_counts': site_counts,
                 'current_site': site or 'all'
             }
-    except Exception as e:
-        log.error('api_gallery', error=e)
-        return JSONResponse(status_code=500, content={'error': str(e)})
+    except Exception as exc:
+        # Внутренняя ошибка НЕ уезжает к клиенту текстом: текст исключения
+        # SQLAlchemy — это SQL-запрос с параметрами (пути файлов, теги, имена
+        # колонок), то есть внутренняя карта установки. Клиент получает
+        # фиксированное тело, а полная ошибка — в лог с correlation id, по
+        # которому её можно найти в логах.
+        error_id = uuid.uuid4().hex[:12]
+        log.error(
+            'api_gallery: internal error',
+            error_id=error_id,
+            exc=exc,
+            format_exc=traceback.format_exc(),
+        )
+        return JSONResponse(
+            status_code=500,
+            content={'error': 'internal_error'},
+            headers={'X-Error-Id': error_id},
+        )

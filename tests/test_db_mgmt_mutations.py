@@ -22,6 +22,7 @@ import sqlite3
 import tempfile
 
 import pytest
+from werkzeug.security import generate_password_hash
 
 from app import state as _state
 from app.config import _DB_PATH
@@ -33,6 +34,13 @@ from app.services.db_index import meta_only_tags
 
 # Seeded rows use this prefix so they cannot collide with another suite's data.
 _PREFIX = 'dbmut/'
+
+#: Экспорт/импорт БД — операция для роли `god` (codex-security HIGH,
+#: 2026-11-29): снимок содержит таблицу `users` с хешами паролей и
+#: TOTP-секретами, а импорт устанавливает файл как живой. Поэтому тесты,
+#: которые зовут эти два роута, логинятся богом, а не админом.
+_GOD_USER = 'dbmut_god'
+_GOD_PASS = 'dbmutgod123'
 
 # Every table the unscoped clear_* DELETEs touch. Snapshot + restore these.
 _WIPED_TABLES = (
@@ -178,6 +186,24 @@ def primed_tag_cache():
     tag_read_cache.clear()
     _state.api_cache.pop('dbmut', None)
     _state.md5_cache.pop('dbmut', None)
+
+
+@pytest.fixture
+def god_client(client):
+    """A client authenticated as the `god` role (export/import are god-only)."""
+    conn = sqlite3.connect(_DB_PATH)
+    try:
+        conn.execute(
+            'INSERT OR IGNORE INTO users (username, password_hash, role) VALUES (?, ?, ?)',
+            [_GOD_USER, generate_password_hash(_GOD_PASS), 'god'],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    client.post('/api/logout')
+    resp = client.post('/api/login', json={'username': _GOD_USER, 'password': _GOD_PASS})
+    assert resp.status_code == 200, f'god login failed: {resp.text}'
+    return client
 
 
 # ── meta_only_tags: the pure CSV filter clear_tags is built on ────────────
@@ -497,12 +523,15 @@ def test_regen_stream_consumes_token_once(auth_client):
 # ── GET /api/export_db — WAL data loss ───────────────────────────────────
 
 
-def test_export_db_snapshot_includes_rows_still_only_in_wal(auth_client):
+def test_export_db_snapshot_includes_rows_still_only_in_wal(god_client):
     """WAL is on for every connection (database._set_sqlite_pragma).
 
     FileResponse(_DB_PATH) streamed the main file alone, which is missing every
     transaction not yet checkpointed out of -wal — an export that silently
     drops recent writes. The endpoint now streams a VACUUM INTO snapshot.
+
+    The caller is a `god`: the snapshot carries the `users` table, so the
+    export is a credential export (see `db_mgmt.require_god`).
     """
     path = _seed_files([('walprobe.jpg', 'photo')])[0]
 
@@ -524,7 +553,7 @@ def test_export_db_snapshot_includes_rows_still_only_in_wal(auth_client):
         with contextlib.suppress(OSError):
             os.remove(raw_copy)
 
-    resp = auth_client.get('/api/export_db')
+    resp = god_client.get('/api/export_db')
     assert resp.status_code == 200, resp.text
     assert resp.headers['content-type'] == 'application/octet-stream'
 
@@ -546,10 +575,10 @@ def test_export_db_snapshot_includes_rows_still_only_in_wal(auth_client):
             os.remove(snapshot)
 
 
-def test_export_db_removes_its_snapshot_tempdir(auth_client):
+def test_export_db_removes_its_snapshot_tempdir(god_client):
     """A per-request VACUUM INTO must not leak a directory into /tmp."""
     before = set(os.listdir(tempfile.gettempdir()))
-    resp = auth_client.get('/api/export_db')
+    resp = god_client.get('/api/export_db')
     assert resp.status_code == 200
     assert resp.content[:16] == b'SQLite format 3\x00'
     leaked = {d for d in set(os.listdir(tempfile.gettempdir())) - before if d.startswith('mediavault-export-')}

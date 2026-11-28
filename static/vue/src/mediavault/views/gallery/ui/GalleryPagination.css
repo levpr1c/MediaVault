@@ -86,6 +86,32 @@
    its own: its corners are the silhouette's 13px top corners (`RADIUS`) and the
    notch's 14px bottom ones (`CORNER`).
 */
+.gv-pagination[data-placement='below-wall'],
+.gv-pagination[data-placement='above-wall-phone'] {
+  /*
+     ── TWO SEAMS WEAR THIS CARD, AND THEY ARE THE TWO STANDALONE ONES ──────────
+     The phone's top bar (`above-wall-phone`) is the third placement: it is mounted in
+     `.gv-main` because below 600px the chrome — and with it the notch this seam
+     normally borrows its surface from — does not exist. A bar drawn on nothing is
+     unreadable, so it wears the SAME card the foot bar wears, from ONE grouped rule
+     rather than from a second copy of the glass.
+
+     What is NOT shared is the gap above it: the foot bar's 16px is the owner's spacing
+     request below, and the phone's bar needs only the base rule's 12px beneath it. */
+  width: auto;
+  align-self: center;
+  /* Item 2 — the pill is the size of the switcher. `3px 10px` is the switcher's own
+     inset (see the ABOVE seam's card below); it was `6px 10px`, which made this bar
+     6px taller than the one it mirrors. */
+  padding: 3px 10px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+}
+
 .gv-pagination[data-placement='below-wall'] {
   /*
      THE OWNER'S SPACING REQUEST, and the only asymmetry the file has left.
@@ -106,18 +132,6 @@
      by arithmetic rather than by eye.
   */
   margin-top: 16px;
-  /* Item 2 — the pill is the size of the switcher. `3px 10px` is the switcher's own
-     inset (see the ABOVE seam's card below); it was `6px 10px`, which made this bar
-     6px taller than the one it mirrors. */
-  width: auto;
-  align-self: center;
-  padding: 3px 10px;
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--v2c-surface) 88%, transparent);
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  box-shadow:
-    0 1px 2px var(--v2c-shadow),
-    0 4px 8px var(--v2c-shadow);
 }
 
 /*
@@ -204,6 +218,10 @@
    width — only whether it is on screen — so both seam instances stay interchangeable.
 */
 .gv-pagination__compact {
+  /* The clipping containing block for `.gv-pagination__status`: the status is out of
+     flow, and without a positioned ancestor it would anchor to the initial containing
+     block instead of to this pill. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -220,12 +238,88 @@
   white-space: nowrap;
 }
 
+/* ---------- the compact form's children (2026-11-29) ----------
+   `⟨ 7 / 42 ⟩` used to be two spans. The `7` is now a numeric FIELD (a page choice),
+   `/ 42` stayed a span, and the sentence that used to be announced by the badge moved
+   into a clipped status span — see the SFC's compact-form comment for why each one is
+   where it is. These three rules are the whole of it: no new colour, no new radius, no
+   new surface. The badge's fill and its 8px are the badge's own, untouched below. */
+
+/* `/ 42`, beside the field. `aria-hidden` in the markup — it is the visual total, and
+   the total is also inside the field's accessible name. */
+.gv-pagination__compact-total {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The announcement, kept out of view with the same clip the step labels use: a form
+   control announces nothing when its value changes, so the sentence has its own
+   element. */
+.gv-pagination__status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The page CHOICE, inside the badge it replaced. Same fill, same 8px, same 600
+   weight — the only new thing is that the number can be typed over.
+
+   It is `type="text"` with `inputmode="numeric"` rather than `type="number"`: a number
+   input draws spinners (two controls that are not the reader's next step) in every
+   desktop browser, and its `value` is `''` for anything the browser cannot parse, so
+   "what did they type" becomes unanswerable. Digits-only is enforced in the component.
+
+   ── EVERY PLATFORM DEFAULT IS RESET ON PURPOSE ────────────────────────────────
+   `appearance: none` (and its `-webkit-` spelling) kills the UA's bevel/inset;
+   `border: 0` and `padding: 0 6px` put the digit where the badge's digit was;
+   `text-align: center` keeps a one-digit page centred rather than left-aligned. The
+   field therefore wears ONE control style, which is the row's, exactly as the badge
+   did — a UA-styled input beside three hand-styled buttons is the «четвёртый стиль»
+   this file has been fighting since the surface work.
+
+   `width: 44px` is two digits plus the inset, and `min-width: 0` is what stops a
+   long value from stretching the row: `onInput` caps the draft at 3 characters, so
+   the widest real value is `999`.
+
+   The phone block below raises this to 44px of height. Its TYPE is 16px in the base
+   rule rather than only there, because the zoom it prevents is not a phone
+   limitation: iOS zooms on focus for ANY field under 16px, and a 768px iPad is in
+   the compact state too. 16px is the documented threshold under which iOS Safari
+   zooms the whole page when a field takes focus, and a pager that zooms the gallery
+   is a defect, not a preference. */
 .gv-pagination__compact-page {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 40px;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
   color: var(--v2c-on-primary-container);
   background: var(--v2c-primary, #6366f1);
-  border-radius: 8px;
+  font-family: inherit;
+  font-size: 16px;
   font-weight: 600;
-  padding: 3px 6px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: text;
+}
+
+.gv-pagination__compact-page:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 2px;
+}
+
+/* A disabled field greys its own text in some UAs and not others, so the busy state
+   is stated — the same opacity the steps' own `:disabled` rule uses below. */
+.gv-pagination__compact-page:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 /* ---------- the step buttons ----------
@@ -547,6 +641,53 @@
     padding: 0;
     overflow: visible;
     clip-path: none;
+  }
+
+  /* ── THE LONG-STEP PAIR LEAVES HERE, AND THAT IS THE DESKTOP CONTRACT ────────
+     Above this line the number row lists every page in the window, so a 10-page
+     jump is a second way to reach a page that is already one click away. Keeping
+     them would be a change to the desktop strip, which the owner did not ask for
+     and which the ported reference does not have.
+
+     `display: none`, not `visibility: hidden`: those two buttons leave the tab
+     order at the width where their function is redundant, exactly as the numbers do
+     at the other end of the breakpoint. The button is still in the template at every
+     width — one component, one markup tree, and CSS is the only thing that differs. */
+  .gv-pagination__jump {
+    display: none;
+  }
+}
+
+/* ── THE PHONE: 44px TARGETS, AND NOT A PIXEL OF HORIZONTAL SCROLL ────────────
+   `(max-width: 599.98px)` is the literal `GallerySidebar.css` switches its drawer on
+   and the one `useGalleryMobileView` owns in JS — below it the desktop chrome is not
+   mounted at all, so this is the width where a finger is the only pointer.
+
+   WCAG 2.5.5 asks for 44×44 on touch. The row is four step buttons, the picker and
+   the `/ 42` total, and the budget is measured: at 390px `.gv-main`'s 16px gutters
+   leave 358, the card's `3px 10px` inset leaves 338, and the row is
+   `4 × 40 + 44 + 24 + 5 × 6 = 258` at these sizes — 80px of slack, so nothing has to
+   shrink and nothing can scroll. At 360px the same arithmetic leaves 308 and 50px of
+   slack.
+
+   The step buttons grow in HEIGHT only: their width is the chevron plus `12px` of
+   inset, which is 40px and already inside the 44px target's circle. A 44px square
+   would cost 16px of row width for a target that is no easier to hit.
+
+   The FIELD gets the same 44px. Its 16px of type is in the base rule rather than
+   here, because the iOS zoom it prevents applies at every width below `860px` — a
+   768px iPad is in this same compact state. */
+@media (max-width: 599.98px) {
+  .gv-pagination__step {
+    min-height: 44px;
+  }
+
+  .gv-pagination__compact-page {
+    height: 44px;
+  }
+
+  .gv-pagination__compact {
+    gap: 6px;
   }
 }
 

@@ -195,9 +195,13 @@ describe('gallery ui/: no hardcoded font stack survives the port (Guard A)', () 
       acc[d.file] = (acc[d.file] ?? 0) + 1
       return acc
     }, {})
+    // `GalleryPagination.css` went 1 → 2 on 2026-11-29: the compact `7` badge became
+    // a `<select>` (the owner's «место под КОНКРЕТНЫЙ ВЫБОР СТРАНИЦЫ»), and a form
+    // control is a form control — it needs the same `inherit` the `.gv-btn` pills do,
+    // or the picker alone would render in the platform's UI font.
     expect(perFile, 'the form-control rules that must stay `inherit`').toEqual({
       'GalleryEmptyState.css': 1,
-      'GalleryPagination.css': 1,
+      'GalleryPagination.css': 2,
       'GallerySidebarSearch.vue': 1,
       'SettingsToolbar.css': 1,
     })

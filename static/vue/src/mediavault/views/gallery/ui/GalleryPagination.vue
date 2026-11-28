@@ -1,11 +1,34 @@
 <script setup lang="ts">
-// Pagination — rendered TWICE, once above the wall and once below it.
+// Pagination — rendered up to THREE times from one component: the chrome's top seam,
+// the bar below the wall, and (on a phone, where the chrome is not mounted at all)
+// a standalone bar at the top of the wall.
 //
-// ── ONE COMPONENT, TWO INSTANCES, ONE STATE ───────────────────────────────────
-// Both instances read the same store getters and call the same `setPage`, so they
+// ── ONE COMPONENT, SEVERAL INSTANCES, ONE STATE ───────────────────────────────
+// Every instance reads the same store getters and calls the same `setPage`, so they
 // cannot disagree about the current page or the window. There is no local copy of
 // anything: a second holder here is exactly the split brain the reference's density
 // guard (`GalleryView.vue:47-54`) exists to prevent.
+//
+// ── THE THIRD PLACEMENT, AND WHY IT IS NOT A SECOND COMPONENT ────────────────
+// The owner, 2026-11-29: «сверху страницы (в самом начале) тоже нету пагинации, а
+// это удобно очень». Above 600px that seam already exists — it is drawn inside the
+// chrome silhouette's notch. BELOW 600px `GalleryChrome` is not mounted at all
+// (`GalleryView.vue`, `v-if="!phone"`), so the only pager a phone had was the one at
+// the FOOT of the wall. `above-wall-phone` is that missing seam: the same component,
+// the same store, mounted in `.gv-main` directly above `GalleryGrid` when `phone`.
+//
+// It is a placement and not a boolean because three things differ and all three are
+// placement facts rather than flags: the `data-slot` it publishes (still
+// `pagination-above`, so a phone and a desktop answer the same probe), the surface it
+// wears (it is NOT on the silhouette, so it wears the same standalone card the below
+// seam wears — see the stylesheet), and whether a page change scrolls the wall (the
+// notch instance must not, because it is only reachable while already on screen; this
+// one may, and does, exactly as the below instance does).
+//
+// It is deliberately NOT sticky. The chrome's behaviour — away on the way down, back
+// on the first upward pixel — belongs to the bar, and a second sticky pager under a
+// sticky bar is two things fighting for the same 8px. The reader asked for a pager AT
+// THE START of the page, not for one that follows them.
 //
 // The WINDOW is not reimplemented. `store.pageEntries` already wraps
 // `paginationWindow` (`gallery.ts:213-215`), and that function is the line-for-line
@@ -63,7 +86,48 @@
 // untouched — this is the removal of a duplicate control, not a redesign of the
 // setting.
 
-import { computed } from 'vue'
+// ── THE COMPACT FORM IS A CONTROL NOW, NOT A READOUT ─────────────────────────
+// The owner, same message: «Тут можно побольше шагов сделать и место под КОНКРЕТНЫЙ
+// ВЫБОР СТРАНИЦЫ». On a phone the bar was `‹ 2 / 46 ›`: one page per tap, and no way
+// to reach page 30 except by pressing `›` twenty-eight times.
+//
+// Two things were added, and the shapes were chosen against a 390px budget (the
+// `gv-main` padding leaves 358px, the card's inset 338px):
+//
+//   * STEP SIZE. A pair of double chevrons, one at each end of the row, moving
+//     `PAGE_STEP` pages. This is the literal reading of «побольше шагов» — bigger
+//     steps — and it is the only one of the three candidates that costs no extra
+//     surface: no long-press, no menu, no second row. Both clamp through
+//     `store.setPage`, so from page 3 a 10-page jump lands on 1 rather than 0.
+//   * A SPECIFIC PAGE. The `2` badge became a numeric FIELD — digits only, committed
+//     on `change` (Enter, or the blur that ends an edit) — with the `/ 46` total kept
+//     beside it. Three shapes were weighed and the reasons are measured:
+//     (a) `<select>` of one option per page: a native wheel on a phone is the
+//     platform's own picker and looks like the obvious answer, but it puts 95 nodes
+//     into every instance and costs happy-dom ~6.7s on the first mount of a 42-page
+//     collection (5 options: 0.9s; `GalleryPageUrl`'s first row went 0.7s → 6.8s while
+//     the select was in place). A pager that makes every suite pay seconds for a list
+//     nobody opens is not the lighter control, it is the heavier one;
+//     (b) number input: spinners in every desktop browser, and `value` is `''` for
+//     anything the browser cannot parse, so "what did they type" has no answer;
+//     (c) text field with `inputmode="numeric"`: one node, the keypad on a phone, and
+//     the two digits that are actually wanted. Chosen.
+//     Its one real risk — iOS zooming the page when a field under 16px takes focus —
+//     is answered where it belongs: `font-size: 16px` in the phone block.
+//
+// The row is `« ‹ [2 / 46] › »` at every width below 860px, and above that the numbers
+// strip is unchanged: the desktop pager already lists every page in its window, so the
+// jump pair is `display: none` there rather than a second way to do the same thing.
+// It is hidden with `display`, not `visibility`, so those two buttons leave the tab
+// order at the width where their function is redundant.
+//
+// The 44px floor for the whole compact row lives in the `(max-width: 599.98px)` block
+// of the stylesheet — the same literal `GallerySidebar.css` switches its drawer on, and
+// the width at which a finger is the only pointer. It is a CSS media query and not a
+// `matchMedia`: this build permits exactly one JS media query and the pager must not
+// be a second.
+
+import { computed, ref, watch } from 'vue'
 
 import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
@@ -73,8 +137,17 @@ import { useGalleryPageUrl } from './use-gallery-page-url'
 
 const props = defineProps<{
   /** Which seam this instance fills. Also the `data-slot` it publishes. */
-  placement: 'above-wall' | 'below-wall'
+  placement: 'above-wall' | 'below-wall' | 'above-wall-phone'
 }>()
+
+/**
+ * How far the double chevrons move. 10 is chosen against the collection rather than
+ * from a spacing ladder: the owner's own screenshot reads `2 / 46`, and a tenth of a
+ * collection is the step that is worth one press without being able to overshoot a
+ * short one. It is not derived from `pageCount` — a step that changed size with the
+ * data would be a different gesture on every filter.
+ */
+const PAGE_STEP = 10
 
 const store = useGalleryStore()
 const busy = galleryTransitionBusy
@@ -93,10 +166,69 @@ const pageUrl = useGalleryPageUrl()
  * `data-slot="pagination-below"`. One component filling two seams cannot hard-code
  * either, so the slot name is DERIVED from the placement — a mapping, not a second
  * source of truth, and the placement itself is what `data-placement` publishes.
+ *
+ * The phone's top bar and the chrome's notch are the SAME seam, so they publish the
+ * same `data-slot`: a probe asking "is there a pager above the wall" gets one answer
+ * at both form factors, and the second answer is the absence of the other instance
+ * (the chrome is unmounted below 600px, so only one of them can ever be in the DOM).
  */
 const slotName = computed<'pagination-above' | 'pagination-below'>(() =>
-  props.placement === 'above-wall' ? 'pagination-above' : 'pagination-below',
+  props.placement === 'below-wall' ? 'pagination-below' : 'pagination-above',
 )
+
+/**
+ * The page number the reader is typing, as text.
+ *
+ * A `watch`-seeded mirror of `store.page` rather than a `v-model` on the store: the
+ * field is a text box while it is focused, and writing every keystroke into the page
+ * would navigate on the first digit of `17` — a jump to 1, then to 17, which is two
+ * wall rebuilds and two history entries for one intention.
+ */
+const draft = ref('1')
+
+watch(
+  () => store.page,
+  (page) => {
+    draft.value = String(page)
+  },
+  { immediate: true },
+)
+
+/** The field's own name — the position, which is what it chooses. */
+const pickerLabel = computed<string>(() =>
+  t('mv.gallery.pagerPageOf', { page: store.page, pages: store.pageCount }),
+)
+
+/**
+ * Digits only, and at most what a page count can hold. `type="text"` +
+ * `inputmode="numeric"` is deliberate: `type="number"` draws spinners in every desktop
+ * browser (two controls that are not the reader's next step) and a wheel on some
+ * platforms, and its `value` is `''` for anything the browser cannot parse — which
+ * makes "what did they type" unanswerable.
+ */
+function onInput(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  if (target === null) return
+  draft.value = target.value.replace(/\D/g, '').slice(0, 3)
+}
+
+/**
+ * The commit, on `change` — which is Enter, and the blur that ends an edit. Both are
+ * one gesture to a reader ("I am done with this number") and neither of them is a
+ * `Go` button that would not fit beside four step buttons at 360px.
+ *
+ * An empty or unparseable field is not an error: it returns to the page the wall is
+ * already on, which is what the field is a mirror of.
+ */
+function commitDraft(): void {
+  const wanted = Number(draft.value)
+  if (!Number.isFinite(wanted) || wanted < 1) {
+    draft.value = String(store.page)
+    return
+  }
+  goTo(Math.min(wanted, store.pageCount))
+  draft.value = String(store.page)
+}
 
 /**
  * The chrome silhouette — toolbar + top pager — is the anchor, NOT the wall.
@@ -154,6 +286,14 @@ const CHROME_SELECTOR = '.gv-chrome, .gvm'
  * this lookup is to find the scroll container above the bar; without the fallback
  * the below-wall pager would silently stop returning to the top of a new page on
  * a phone.
+ *
+ * `above-wall-phone` is NOT `above-wall` here, and that asymmetry is the reason the
+ * third placement is an enum value rather than a flag: the notch instance is only
+ * reachable while it is on screen (it is inside the sticky chrome), so a scroll of its
+ * own would be the «хром всё равно съезжает немного» defect. The phone's bar sits in
+ * flow at the top of the wall and scrolls away with it, so pressing it is exactly the
+ * below-seam gesture — the new page starts under the compact bar — and it takes the
+ * same scroll. On a fresh page the position is already 0 and this is a no-op.
  */
 function scrollGridIntoView(): void {
   if (props.placement === 'above-wall') return
@@ -205,6 +345,47 @@ function step(delta: number): void {
     -->
     <div class="gv-pagination__card">
       <div class="gv-pagination__row">
+        <!--
+          THE LONG STEP, BEFORE `Prev`. A double chevron reads "further in this
+          direction" in every pager that has one, and it is placed outside the single
+          chevron so the row reads `« ‹ [page] › »` — coarse-to-fine on the way in,
+          fine-to-coarse on the way out.
+
+          `display: none` above 860px (the stylesheet's expanded block), so the desktop
+          strip is byte-for-byte what it was. The name is an `aria-label` rather than a
+          visually-hidden word: there is no word for it that is shorter than the number
+          it carries, and `PAGE_STEP` is interpolated so the label cannot promise a
+          different step from the one the click performs.
+
+          `!store.canPrev` and not `store.page - PAGE_STEP < 1`: both buttons clamp, so
+          the honest disabled state is "no page in this direction", the same predicate
+          `Prev`/`Next` already use.
+        -->
+        <button
+          class="gv-btn gv-pagination__step gv-pagination__jump"
+          type="button"
+          data-testid="gallery-page-jump-back"
+          :aria-label="t('mv.gallery.pagerJumpBack', { steps: PAGE_STEP })"
+          :disabled="!store.canPrev || busy"
+          @click="step(-PAGE_STEP)"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M11 18l-6-6 6-6" />
+            <path d="M18 18l-6-6 6-6" />
+          </svg>
+        </button>
+
         <!-- gallery.js:583-584: disabled at the first page, not merely inert. -->
         <button
           class="gv-btn gv-pagination__step"
@@ -238,7 +419,7 @@ function step(delta: number): void {
         </button>
 
         <!--
-          THE COMPACT FORM — `⟨ 7 / 42 ⟩`, the resting state.
+          THE COMPACT FORM — `⟨ 7 / 42 ⟩`, the resting state, AND NOW A CONTROL.
 
           It is rendered at EVERY width and shown by CSS only at the narrow one, which
           keeps the compact/expanded switch out of JavaScript entirely: this build
@@ -247,18 +428,68 @@ function step(delta: number): void {
           and would have put a viewport listener on the click path of every pager
           control in the app, for a difference that is one container's `display`.
 
-          It was `aria-hidden` because the `Page 7 of 42 · 1260 items` readout under
-          this row announced the same sentence at every width, so hiding this one lost
-          nothing. The owner has since asked for that readout to be deleted from BOTH
-          seams, which removed the duplicate and with it the justification: this span is
-          now the ONLY place a screen-reader user is told which page of how many they
-          are on at the narrow width, so it is no longer hidden. Above `--gv-pager-wide`
-          it computes `display: none` and leaves the accessibility tree with it, and the
-          number row carries the position there through `aria-current="page"`.
+          ── THREE CHILDREN, AND EACH ONE HAS A JOB ─────────────────────────────
+          (1) `.gv-pagination__status` is the ANNOUNCEMENT, visually hidden. It is
+          the element that used to be the visible `7` badge, and the badge stopped
+          being plain text when it became an editable field: a live region on a form
+          control announces nothing when its value changes, so the sentence moved into
+          its own clipped span and the sentence stayed. The clip pattern is
+          `.gv-pagination__step-label`'s, which is this file's one way of keeping a
+          name in the tree without a glyph on screen.
+
+          (2) `.gv-pagination__picker` is the CHOICE: a numeric field showing the
+          page, committed on `change` (Enter, or the blur that ends an edit). Digits
+          only, `inputmode="numeric"` so a phone opens its number pad.
+
+          It is a FIELD and not a `<select>` of forty-six options, and the deciding
+          number is measured rather than argued: a select carrying one `<option>` per
+          page costs happy-dom ~6.7s on the first mount of a 42-page collection (5
+          options: 0.9s; `GalleryPageUrl`'s first row was 0.7s before this change and
+          6.8s with the select in place), i.e. every suite that mounts a pager pays
+          seconds for a list it never opens. A field is one node. It is also the
+          lighter gesture on the device this was drawn for: a native select on a phone
+          opens a full-screen wheel for 95 entries, while the field opens the keypad
+          for the two digits that are actually wanted — and the double chevrons beside
+          it already do the coarse work, so typing is the rare, precise case.
+
+          The iOS auto-zoom that a small field normally causes is answered in the
+          stylesheet: `font-size: 16px` in the phone block, which is the documented
+          threshold, and 44px of height with it.
+
+          (3) `.gv-pagination__compact-total` is `/ 42` — decoration for the eye, and
+          `aria-hidden` because `/ 42` read on its own says nothing; the total is
+          inside the field's own name (`mv.gallery.pagerPageOf`).
+
+          Above `--gv-pager-wide` this whole cluster computes `display: none` and
+          leaves the accessibility tree with it, and the number row carries the
+          position there through `aria-current="page"` — unchanged.
+
+          WHERE THE MARKETING IS: none of these three is a new surface. The badge's own
+          fill and the badge's own 8px radius live in the stylesheet exactly where they
+          were; the field is a form control that has to be told it may not wear the
+          platform's clothes, and that is `appearance` plus a reset padding/border in
+          that file.
         -->
-        <span class="gv-pagination__compact" aria-live="polite">
-          <b class="gv-pagination__compact-page">{{ store.page }}</b>
-          <span>/ {{ store.pageCount }}</span>
+        <span class="gv-pagination__compact">
+          <span class="gv-pagination__status" aria-live="polite">{{
+            t('mv.gallery.mobilePage', { page: store.page, pages: store.pageCount })
+          }}</span>
+
+          <input
+            class="gv-pagination__compact-page"
+            data-testid="gallery-page-picker"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            enterkeyhint="go"
+            :value="draft"
+            :aria-label="pickerLabel"
+            :disabled="busy"
+            @input="onInput"
+            @change="commitDraft"
+          />
+
+          <span class="gv-pagination__compact-total" aria-hidden="true">/ {{ store.pageCount }}</span>
         </span>
 
         <!--
@@ -329,6 +560,32 @@ function step(delta: number): void {
             focusable="false"
           >
             <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
+
+        <!-- THE LONG STEP, AFTER `Next` — the mirror of the one before `Prev`. -->
+        <button
+          class="gv-btn gv-pagination__step gv-pagination__jump"
+          type="button"
+          data-testid="gallery-page-jump-forward"
+          :aria-label="t('mv.gallery.pagerJumpForward', { steps: PAGE_STEP })"
+          :disabled="!store.canNext || busy"
+          @click="step(PAGE_STEP)"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M13 18l6-6-6-6" />
+            <path d="M6 18l6-6-6-6" />
           </svg>
         </button>
       </div>

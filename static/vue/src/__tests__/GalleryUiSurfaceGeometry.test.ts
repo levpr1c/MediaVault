@@ -79,6 +79,26 @@ function surfaceInBothThemes(): boolean {
   )
 }
 
+/**
+ * Body of the rule whose SELECTOR LIST contains `selector` exactly.
+ *
+ * `cssBlock()` requires the whole selector list to equal its argument followed by `{`,
+ * which cannot see a grouped rule — and the standalone pager glass is grouped since
+ * 2026-11-29 (the foot bar and the phone's top bar wear ONE card). This walks rules
+ * and splits each prelude on commas, the same shape `GalleryUiControlPanelTypography`
+ * uses for the pager's paired `:focus-visible` rule.
+ */
+function ruleBody(selector: string, sheet = paginationCss): string {
+  const out: string[] = []
+  for (const match of stripComments(sheet).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const parts = (match[1] as string)
+      .split(',')
+      .map((part) => part.trim())
+    if (parts.includes(selector)) out.push(match[2] as string)
+  }
+  return out.join('\n')
+}
+
 let wrapper: VueWrapper | null = null
 
 /**
@@ -272,13 +292,19 @@ describe('contract snapshot: surface geometry · the pager joined the chrome, an
     expect(declaration(islandRule, 'padding')).toBe('3px 10px')
   })
 
-  it('the below pager is still the floating card, on its own 13px radius', () => {
+  it('the standalone pagers are still the floating card, on its own 13px radius', () => {
     mountView()
     // Mounted half: the pager is really rendered in its `below-wall` slot, so the
     // sheet rows below describe a card the DOM actually contains.
     expect(root().querySelector('.gv-pagination[data-placement="below-wall"]')).not.toBeNull()
-    const below = cssBlock(paginationCss, ".gv-pagination[data-placement='below-wall']")
+    // TWO SEAMS WEAR THIS CARD since 2026-11-29: the bar below the wall and the
+    // phone's bar above it (`above-wall-phone` — below 600px the chrome and its notch
+    // do not exist). They share ONE grouped rule, so this reads the sheet's rule by
+    // its first selector; `cssBlock` requires an exact selector followed by `{` and
+    // cannot see a list.
+    const below = ruleBody(".gv-pagination[data-placement='below-wall']")
     const panel = cssBlock(panelCss, '.gv-panel')
+    expect(below, 'the grouped glass rule is not in the sheet').not.toBe('')
 
     // 13 is the OWNER's number for this card and is deliberately not the siblings':
     // the sidebar card is 14. Asserted as its OWN value, because the list in the
@@ -291,14 +317,19 @@ describe('contract snapshot: surface geometry · the pager joined the chrome, an
     expect(declaration(below, 'box-shadow')).toContain('0 1px 2px var(--v2c-shadow)')
   })
 
-  it('the below pager carries the panel\'s material in ONE copy, and no blur', () => {
+  it('the standalone pagers carry the panel\'s material in ONE copy, and no blur', () => {
     const carriers = [
       ...stripComments(paginationCss).matchAll(/([^{}]+)\{([^{}]*v2c-surface\) 88%[^{}]*)\}/g),
     ]
     expect(carriers).toHaveLength(1)
 
     const selector = (carriers[0] as RegExpMatchArray)[1] as string
-    expect(selector.trim()).toBe(".gv-pagination[data-placement='below-wall']")
+    // The LIST, both members: a copy of the glass that grew a third seam would be a
+    // second answer to "what is a floating pager made of".
+    expect(selector.split(',').map((part) => part.trim())).toEqual([
+      ".gv-pagination[data-placement='below-wall']",
+      ".gv-pagination[data-placement='above-wall-phone']",
+    ])
 
     const body = (carriers[0] as RegExpMatchArray)[2] as string
     const panel = cssBlock(panelCss, '.gv-panel')

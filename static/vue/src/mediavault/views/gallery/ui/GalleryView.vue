@@ -215,6 +215,24 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
         </GalleryChrome>
 
         <!--
+          SLOT pagination above — THE PHONE FORM (2026-11-29).
+          On a phone the chrome is not mounted at all, so the seam `#notch` above
+          fills does not exist and the only pager was the one at the FOOT of the wall.
+          The owner: «сверху страницы (в самом начале) тоже нету пагинации, а это
+          удобно очень». This is that seam, in the same component and off the same
+          store — it publishes `data-slot="pagination-above"` too, so a probe asking
+          "is there a pager above the wall" is answered identically at both form
+          factors (only one of the two can be in the DOM: `v-if` here is the exact
+          negation of the chrome's).
+
+          It is IN FLOW, deliberately: no `sticky`, no `fixed`, no second copy of
+          `MobileChrome`'s auto-hide. It sits at the START of the wall, which is what
+          was asked for — a reader at the top of a page should not have to travel to
+          the foot to move.
+        -->
+        <GalleryPagination v-if="phone" placement="above-wall-phone" />
+
+        <!--
           SLOT wall. GalleryGrid.vue takes no props — the store and
           `useGridLayout` are its only inputs — and publishes `data-slot="wall"`.
           It is the one seam carrying runtime-written attributes as well: the

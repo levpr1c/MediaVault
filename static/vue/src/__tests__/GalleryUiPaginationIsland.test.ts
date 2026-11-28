@@ -308,6 +308,25 @@ function card(placement: 'above-wall' | 'below-wall'): Element {
   return nav(placement).querySelector('.gv-pagination__card')!
 }
 
+/**
+ * `7 / 42` — the compact form's position, as a reader sees it.
+ *
+ * The `7` stopped being a `<b>` on 2026-11-29: it is a `<select>` of every page (the
+ * owner's «место под КОНКРЕТНЫЙ ВЫБОР СТРАНИЦЫ»), so the visible value is the
+ * control's own `value` and the `/ 42` beside it is the sibling span. Reading the
+ * cluster's `textContent` would collect all forty-two `<option>` labels instead — which
+ * is exactly what a live region on that cluster must NOT do, and why the announcement
+ * has its own clipped span.
+ */
+function position(placement: 'above-wall' | 'below-wall'): string {
+  const bar = nav(placement)
+  const picker = bar.querySelector<HTMLSelectElement>('[data-testid="gallery-page-picker"]')!
+  const total = (bar.querySelector('.gv-pagination__compact-total')?.textContent ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return `${picker.value} ${total}`
+}
+
 /* ── 1 · the surface, which is the chrome's and not a fourth treatment ──────── */
 
 describe('pager surface · the below seam wears the glass, the above seam is the glass', () => {
@@ -360,12 +379,20 @@ describe('pager surface · the below seam wears the glass, the above seam is the
     }
   })
 
-  it('names the below seam by ONE rule, so the glass has a single copy in the file', () => {
+  it('names the standalone seams by ONE rule, so the glass has a single copy in the file', () => {
+    // REWRITTEN 2026-11-29. There are two STANDALONE seams now: the bar below the
+    // wall and the phone's bar above it (`above-wall-phone`, mounted by
+    // `GalleryView.vue` because below 600px the chrome — and its notch — does not
+    // exist). They wear the SAME card, from one grouped selector list, and that is
+    // what this row still defends: one copy of the glass, whichever seams wear it.
     const carriers = baseRules.filter(
       (rule) => /background\s*:/.test(rule.body) && /v2c-surface\) 88%/.test(rule.body),
     )
     expect(carriers).toHaveLength(1)
-    expect((carriers[0] as Rule).selector.trim()).toBe(".gv-pagination[data-placement='below-wall']")
+    expect((carriers[0] as Rule).selector.split(',').map((part) => part.trim())).toEqual([
+      ".gv-pagination[data-placement='below-wall']",
+      ".gv-pagination[data-placement='above-wall-phone']",
+    ])
   })
 
   it('is the ONLY surface in the file, and it carries no backdrop-filter', () => {
@@ -375,7 +402,8 @@ describe('pager surface · the below seam wears the glass, the above seam is the
     // carriers of the blur. A future edit that re-adds either fails here.
     const carriers = baseRules.filter((rule) => /background\s*:/.test(rule.body) && /v2c-surface\) 88%/.test(rule.body))
     expect(carriers).toHaveLength(1)
-    expect((carriers[0] as Rule).selector.trim()).toBe(".gv-pagination[data-placement='below-wall']")
+    expect((carriers[0] as Rule).selector).toMatch(/data-placement='below-wall'/)
+    expect((carriers[0] as Rule).selector).toMatch(/data-placement='above-wall-phone'/)
     expect(baseRules.filter((rule) => /backdrop-filter\s*:/.test(rule.body))).toHaveLength(0)
   })
 
@@ -661,15 +689,8 @@ describe('pager · the restyle changed nothing a click does', () => {
     store.setPage(7)
     await view.vm.$nextTick()
 
-    // The readout used to be what "reports the same one" meant. It is gone, so the
-    // one element that states the position in BOTH states is the compact shorthand —
-    // rendered unconditionally and switched by CSS, which is why it can be asserted
-    // here at happy-dom's 1024px window without the row being visible.
-    const readout = (placement: 'above-wall' | 'below-wall'): string =>
-      (nav(placement).querySelector('.gv-pagination__compact')!.textContent ?? '').replace(/\s+/g, ' ').trim()
-
-    expect(readout('above-wall')).toMatch(/^7\s*\/\s*42$/)
-    expect(readout('below-wall')).toBe(readout('above-wall'))
+    expect(position('above-wall')).toBe('7 / 42')
+    expect(position('below-wall')).toBe(position('above-wall'))
 
     // Exactly one accent per seam, which is the contract the compact chip inherits.
     expect(nav('above-wall').querySelectorAll('[aria-current="page"]')).toHaveLength(1)
@@ -677,19 +698,17 @@ describe('pager · the restyle changed nothing a click does', () => {
     expect(nav('above-wall').querySelector('[aria-current="page"]')!.textContent!.trim()).toBe('7')
   })
 
-  it('the compact chip tracks the page it is showing, so it cannot go stale', async () => {
+  it('the compact picker tracks the page it is showing, so it cannot go stale', async () => {
     const view = mountView()
     const store = useGalleryStore()
-    const compact = (): string =>
-      (nav('above-wall').querySelector('.gv-pagination__compact')!.textContent ?? '').replace(/\s+/g, ' ').trim()
 
     store.setPage(1)
     await view.vm.$nextTick()
-    expect(compact()).toMatch(/^1\s*\/\s*42$/)
+    expect(position('above-wall')).toBe('1 / 42')
 
     store.setPage(7)
     await view.vm.$nextTick()
-    expect(compact()).toMatch(/^7\s*\/\s*42$/)
+    expect(position('above-wall')).toBe('7 / 42')
   })
 
   it('Prev and Next still step the store, and are still natively disabled at the ends', async () => {

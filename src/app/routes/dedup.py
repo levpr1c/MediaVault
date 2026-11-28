@@ -8,6 +8,7 @@ import os
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from PIL import Image, ImageOps
 from sqlalchemy import text
 
 from ..auth import require_admin
@@ -34,6 +35,142 @@ def _has_real_tags(tags_str):
     if not tags_str:
         return False
     return any(t.strip() for t in tags_str.split(','))
+
+
+# ── Подтверждение кандидатов по пикселям (владелец, 2026-11-28) ──
+#
+# phash — ГРУБЫЙ ФИЛЬТР КАНДИДАТОВ, а не доказательство. Живой пример: два
+# РАЗНЫХ рисунка (оба вид сзади, но на одном платье на попе, на другом нет),
+# оба 1553x2048, получили один dhash `b2b27071716168e8`, и группа предлагала
+# отправить один из них в корзину.
+#
+# Поэтому каждая группа с >1 файлом подтверждается на пикселях. ВАЖНО: метрика
+# ЛОКАЛЬНАЯ, не средняя по кадру. Разница здесь — один локальный элемент
+# (платье), и средняя ошибка по всему кадру её размывает: у этой пары глобальная
+# MAD на 64x64 равна 3.82 — при пороге 5.0 средняя метрика склеила бы её снова
+# (проверено: mutation-запуск с глобальной MAD валит оба теста на эту пару).
+# Картинки уменьшаются до 64x64 в 8-битную серую, делятся на блоки 8x8 px
+# (8x8 = 64 блока), и сравнивается САМЫЙ ХУДШИЙ блок по MAD (0..255).
+# Платье, появившееся на попе, даёт один-два блока с ошибкой 15-26, тогда как
+# перекодирование не трогает ни один блок сильнее ~3.
+#
+# ЗАМЕР НА ЖИВОМ КОРПУСЕ (2026-11-28, 3017 строк, 1739 страниц комиксов
+# исключены, 5 групп-кандидатов), худший блок:
+#   • побайтово идентичные файлы / эта же картинка, перекодированная JPEG
+#     q40 и уменьшенная до 90% — 0.00 и не выше 0.59 (на синтетике q20 и
+#     scale75 — 2.89, это потолок шума);
+#   • та же арт с цензурной правкой — 9.94;
+#   • пара владельца (платье на попе против обнажённой) — 25.92.
+# Порог 5.0: в 1.7 раза выше измеренного потолка шума (2.89) и чуть ниже
+# геометрической середины между шумом и цензурной парой
+# (sqrt(2.89*9.94) = 5.36). Пару владельца он превышает в 5.2 раза.
+_CONFIRM_GRID = 64
+_CONFIRM_BLOCK = 8
+_CONFIRM_BLOCK_LIMIT = 5.0
+# Потолок декодирований на ОДИН запрос: подтверждение идёт по кандидатам, но
+# если фантастическая БД отдаст сотни файлов с одним phash, лучше не
+# подтвердить группу (не предлагать удаление), чем держать запрос минутами.
+# 600 декодирований — примерно 20 с худшего случая на этой машине; живой
+# корпус сегодня требует 10.
+_CONFIRM_MAX_DECODES = 600
+# Разброс (max-min) серой сетки ниже порога = пустая/почти пустая страница.
+# Такой файл не несёт содержимого, по которому его можно опознать, поэтому в
+# подтверждённые группы он не попадает вовсе. Это и есть правило, которое
+# удерживает белые/чёрные страницы от склейки: блок-метрика на однородном
+# кадре равна нулю ВЕЗДЕ, так что без этого правила две пустые страницы
+# подтвердили бы друг друга.
+_FLAT_SPREAD = 8
+
+
+def _confirm_signature(full_path):
+    """64x64 серая подпись файла или None, если файл не декодируется.
+
+    `draft` просит JPEG-декодер отдать сразу уменьшенную картинку — это
+    главный источник экономии на полноразмерных сканах; для PNG/GIF он
+    безвреден.
+    """
+    try:
+        with Image.open(full_path) as im:
+            im.draft('L', (_CONFIRM_GRID * 4, _CONFIRM_GRID * 4))
+            im = ImageOps.exif_transpose(im).convert('L')
+            small = im.resize((_CONFIRM_GRID, _CONFIRM_GRID), Image.Resampling.BILINEAR)
+            return small.tobytes()
+    except Exception as exc:
+        log.debug('find-duplicates: cannot decode for pixel confirmation', path=full_path, error=exc)
+        return None
+
+
+def _confirm_block_error(a, b):
+    """Худший блок двух подписей: максимум MAD по блокам 8x8 px, шкала 0..255.
+
+    Локальность — суть метрики: один изменившийся элемент кадра (платье,
+    цензурная правка) обязан поднять хотя бы один блок, даже если средняя
+    ошибка по кадру остаётся низкой.
+    """
+    worst = 0.0
+    for by in range(0, _CONFIRM_GRID, _CONFIRM_BLOCK):
+        for bx in range(0, _CONFIRM_GRID, _CONFIRM_BLOCK):
+            total = 0
+            for y in range(by, by + _CONFIRM_BLOCK):
+                base = y * _CONFIRM_GRID
+                for x in range(bx, bx + _CONFIRM_BLOCK):
+                    total += abs(a[base + x] - b[base + x])
+            block = total / (_CONFIRM_BLOCK * _CONFIRM_BLOCK)
+            if block > worst:
+                worst = block
+    return worst
+
+
+def _is_flat(sig):
+    """Пустая/почти пустая страница: по ней нечего подтверждать."""
+    return (max(sig) - min(sig)) < _FLAT_SPREAD
+
+
+def _confirmed_subgroups(items, budget):
+    """Разбить группу-кандидата на подтверждённые подгруппы.
+
+    `items` — список `(file_dict, full_path)`. Возвращает список подгрупп (каждая
+    — список file_dict длиной >1) и остаток бюджета декодирований.
+
+    Файл, который не декодировался или оказался пустым, в результат не попадает:
+    предлагать к удалению файл, который не удалось проверить, нельзя.
+    """
+    sigs = []
+    for f, full in items:
+        if budget <= 0:
+            log.warning('find-duplicates: decode budget exhausted, group not confirmed', group_key=f.get('path'))
+            return [], budget
+        budget -= 1
+        sig = _confirm_signature(full)
+        if sig is None:
+            continue
+        if _is_flat(sig):
+            continue
+        sigs.append((f, sig))
+
+    n = len(sigs)
+    if n < 2:
+        return [], budget
+
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            if _confirm_block_error(sigs[i][1], sigs[j][1]) <= _CONFIRM_BLOCK_LIMIT:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    parent[ri] = rj
+
+    buckets = {}
+    for i in range(n):
+        buckets.setdefault(find(i), []).append(sigs[i][0])
+    return [members for members in buckets.values() if len(members) > 1], budget
 
 
 # ── Удаление дубликатов по имени+размеру. Теги дубля объединяются с оригиналом. ──
@@ -143,6 +280,34 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
             )
         ).fetchall()
 
+        # ── СТРАНИЦЫ КОМИКСОВ В ДЕДУПЛИКАЦИЮ НЕ ВХОДЯТ (владелец, 2026-11-28)
+        #
+        # «Файлы из папки комиксов могут быть как на русском, так и на английском, а
+        # система считает их как бы одинаковыми». Механизм ровно такой: страницы
+        # РАЗНЫХ комиксов с одинаковой картинкой (перевод одной и той же страницы, а
+        # также пустые белые/чёрные страницы) дают один и тот же phash, и группа
+        # предлагала отправить в корзину целую страницу одного из изданий.
+        #
+        # Правило: страница — не дубликат библиотеки, а часть издания. Её адрес
+        # записан в `comic_pages`, поэтому фильтр точный, без эвристик по имени и без
+        # попыток угадать язык: любой файл, который является страницей комикса,
+        # исключается из группировки. Внутри одного издания одинаковых страниц не
+        # бывает по построению, а разные издания сравнивать бессмысленно.
+        comic_page_paths = {
+            str(r[0])
+            for r in (
+                await session.execute(text('SELECT file_path FROM comic_pages'))
+            ).fetchall()
+        }
+        if comic_page_paths:
+            before = len(rows)
+            rows = [r for r in rows if str(r[0]) not in comic_page_paths]
+            if before != len(rows):
+                log.debug(
+                    'find-duplicates: комиксные страницы исключены',
+                    skipped=before - len(rows),
+                )
+
         # Stale records: files in DB no longer on disk → try relocate, else delete
         valid_rows = []
         stale_found = 0
@@ -187,25 +352,48 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                         if compute_count % 50 == 0:
                             await session.commit()
         await session.commit()
-    # Group by phash only (cross-folder by design)
+    # Group by phash only (cross-folder by design). phash — кандидатный фильтр;
+    # каждая группа с >1 файлом ПОДТВЕРЖДАЕТСЯ на пикселях ниже.
     phash_groups = {}
     for path, name, ftype, sz, phash, folder_type, tags, w, h in rows:
         if phash:
-            phash_groups.setdefault(phash, []).append({'path': path, 'name': name, 'size': sz, 'type': ftype, 'folder_type': folder_type, 'tags': tags, 'width': w, 'height': h})
+            phash_groups.setdefault(phash, []).append(
+                {'path': path, 'name': name, 'size': sz, 'type': ftype, 'folder_type': folder_type,
+                 'tags': tags, 'width': w, 'height': h}
+            )
+
+    def _rank_subgroup(flist):
+        for f in flist:
+            f['is_sample'] = _has_sample_prefix(f['name'])
+        flist.sort(key=lambda x: (x['is_sample'], not _has_real_tags(x.get('tags', '')), -x['size']))
+        tag_mask = [_has_real_tags(f.get('tags', '')) for f in flist]
+        any_without = any(not t for t in tag_mask)
+        for i, f in enumerate(flist):
+            f['keeper'] = tag_mask[i] if any_without else (i == 0)
+        return flist
+
     groups = []
+    decode_budget = _CONFIRM_MAX_DECODES
     for phash, flist in phash_groups.items():
-        if len(flist) > 1:
-            for f in flist:
-                f['is_sample'] = _has_sample_prefix(f['name'])
-            flist.sort(key=lambda x: (x['is_sample'], not _has_real_tags(x.get('tags', '')), -x['size']))
-            tag_mask = [_has_real_tags(f.get('tags', '')) for f in flist]
-            any_without = any(not t for t in tag_mask)
-            for i, f in enumerate(flist):
-                if any_without:
-                    f['keeper'] = tag_mask[i]
-                else:
-                    f['keeper'] = (i == 0)
-            groups.append({'key': 'phash:' + phash[:8], 'files': flist, 'type': 'phash'})
+        if len(flist) < 2:
+            continue
+        items = []
+        for f in flist:
+            full = _safe_media_path(f['path'], _settings, allow_restricted=True)
+            if full is None:
+                continue
+            items.append((f, full))
+        if len(items) < 2:
+            continue
+        subgroups, decode_budget = _confirmed_subgroups(items, decode_budget)
+        for idx, members in enumerate(subgroups):
+            key = 'phash:' + phash[:8]
+            if len(subgroups) > 1:
+                # Один phash мог распасться на несколько подтверждённых групп;
+                # ключ — идентификатор группы в UI, поэтому он обязан быть
+                # уникальным (иначе выбор «кого оставить» схлопнется).
+                key = f'{key}:{idx + 1}'
+            groups.append({'key': key, 'files': _rank_subgroup(members), 'type': 'phash'})
     return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count}
 
 

@@ -1,41 +1,40 @@
 /**
- * The two META words the gallery's own search can answer, as PSEUDO-TAGS.
+ * The five META words the gallery's own search can answer, as PSEUDO-TAGS.
  *
  * ── WHY THIS EXISTS AT ALL (owner, 2026-11-29) ──────────────────────────────
  * The owner typed `video` and `photo` into the gallery's tag field and got
- * nothing. Both are META tags in the backend's sense — `META_TAGS`
- * (`src/app/config.py`): `photo` is stamped on every image that carries no real
- * tag, and `video` is a media type, not a row in the tag tables at all. The
- * sidebar's own vocabulary is built by `countTags`, which drops META tags by
- * `isRenderableTag` precisely because a `photo` pill on 96% of the cards says
- * nothing — so the two words a reader is most likely to try were the two the
- * menu could never offer.
+ * nothing. Both are META tags in the backend's sense — `META_TAGS` in
+ * `src/app/config.py`, five words — and the gate that keeps them out of the
+ * sidebar's vocabulary (`countTags` drops `META_TAGS`, because a `photo` pill on
+ * 96% of the cards says nothing) was also keeping them out of this menu, so no
+ * reader could select ANY of the five at all.
  *
- * They belong HERE, on the wall's filter, and not on the content-search page:
- * the gallery already holds the whole collection in memory
- * (`core/data/media.ts:14-21`), so answering these two costs no request and
- * keeps the reader on the screen they are already looking at.
+ * They belong HERE, on the wall's filter, and not on the content-search page: the
+ * gallery already holds the whole collection in memory
+ * (`core/data/media.ts:14-21`), so answering them costs no request and keeps the
+ * reader on the screen they are already looking at.
  *
- * ── WHY TWO, AND ONLY TWO ───────────────────────────────────────────────────
- * `META_TAGS` has five members: `sound`, `animated`, `photo`, `video`, `gif`.
- * Only these two are answerable from the ROW as the payload delivers it —
- * `type` and `fetched` (`core/types.ts:50`, `:58`). The other three live inside
- * the `tags` CSV and were never renderable here; a reader who types `gif` still
- * gets the same empty menu they got before this module existed. Offering them
- * would mean publishing vocabulary the wall could not honestly filter on.
+ * ── ALL FIVE, EACH FROM ITS OWN MEANS ───────────────────────────────────────
+ * `META_TAGS = {'sound', 'animated', 'photo', 'video', 'gif'}` — and each word
+ * asks a question the ROW can answer for itself, without a second copy of the
+ * backend's list and without inventing vocabulary:
  *
- * ── THE PREDICATES ARE THE BACKEND'S, NOT NEW ONES ──────────────────────────
- *  • `video` → `type === 'video'`. `type` is the media discriminator
- *    (`media_helpers.py:239-247`); there is no `kind` column on the file row.
- *  • `photo` → an IMAGE with no non-meta tag. `fetched` is
- *    `_has_non_meta_tags` computed server-side for every row
- *    (`media_gallery.py:167`), so this is the exact inverse of the store's own
- *    `isTagged` on the image half of the corpus — the same flag the «Tagged»
- *    toggle reads, never a second copy of the meta-tag list.
+ *  • `video`    → `type === 'video'`. `type` is the media discriminator
+ *                 (`media_helpers.py:239-247`); there is no `kind` column here.
+ *  • `photo`    → an IMAGE with no non-META tag. `fetched` is
+ *                 `_has_non_meta_tags` computed server-side per row
+ *                 (`media_gallery.py:167`), so this is the exact inverse of the
+ *                 store's own `isTagged` on the image half of the corpus.
+ *  • `gif`      → the PATH ends in `.gif`, case-insensitively. Measured live:
+ *                 21 files. The extension is the only place this is said — an
+ *                 image whose tags merely mention `gif` is not one (pinned in the
+ *                 suite).
+ *  • `animated` → the row's `tags` CSV carries `animated` as a WHOLE element.
+ *  • `sound`    → the same, for `sound`.
  *
- * Both are also EXACTLY the two server-side predicates the endpoint already
- * accepts (`?type=` and `?tagged=0`), which is why they can be answered client-
- * side without inventing a meaning: the wall and the server would agree.
+ * The last two compare whole comma-separated elements, never substrings:
+ * `animated_gif` is a different tag and answers `animated` not at all — which is
+ * the same whole-segment rule `carriesAllTags` applies to a real chip.
  *
  * ── PURE, LIKE EVERYTHING ELSE IN `core/` ───────────────────────────────────
  * No DOM, no Vue, no timers, no store access: the store's `carriesAllTags`
@@ -46,24 +45,25 @@
 import type { GalleryFile } from './types'
 
 /** The pseudo-tag keys, as they are typed, stored and filtered. */
-export type MetaTagKey = 'video' | 'photo'
+export type MetaTagKey = 'video' | 'photo' | 'gif' | 'animated' | 'sound'
 
 /**
- * Ordered as the menu would read them if both ever matched at once (it cannot:
- * the match is on the WHOLE needle), and exported so a test can enumerate the
- * vocabulary instead of hard-coding it twice.
+ * The whole vocabulary — `src/app/config.py`'s `META_TAGS`, transcribed. Only
+ * one word can ever match a needle at a time (the match is on the WHOLE word),
+ * so the order is cosmetic; exported so a test can enumerate it instead of
+ * hard-coding the list twice.
  */
-export const META_TAG_KEYS: readonly MetaTagKey[] = ['video', 'photo']
+export const META_TAG_KEYS: readonly MetaTagKey[] = ['video', 'photo', 'gif', 'animated', 'sound']
 
 /**
  * The pseudo-tag a typed needle names, or `null`.
  *
  * EXACT WORD, case-insensitive, trimmed. NOT a prefix and NOT a plural: the
  * project has no tag aliases (`services/tag_resolver.py` was deleted because
- * nothing consumed it), so `vid`, `videos` and `photos` are words this gallery
- * does not know rather than words it silently reinterprets. A reader who types
- * `videos` still sees every real tag starting with it, which is the same answer
- * the menu gives for any other unknown word.
+ * nothing consumed it), so `vid`, `videos`, `gifs` and `anim` are words this
+ * gallery does not know rather than words it silently reinterprets. A reader who
+ * types one of them still sees every real tag starting with it, which is the
+ * same answer the menu gives for any other unknown word.
  */
 export function metaTagKeyOf(value: string): MetaTagKey | null {
   const needle = value.trim().toLowerCase()
@@ -72,6 +72,22 @@ export function metaTagKeyOf(value: string): MetaTagKey | null {
   }
   return null
 }
+
+/** `tags` is a CSV column, never JSON — split, trim, lower-case, drop blanks. */
+function tagSegments(tags: string): string[] {
+  return tags
+    .split(',')
+    .map((tag) => tag.trim().toLowerCase())
+    .filter((tag) => tag !== '')
+}
+
+/** A WHOLE element of the CSV, never a substring — see the header. */
+function hasTagSegment(item: GalleryFile, name: string): boolean {
+  return tagSegments(item.tags).includes(name)
+}
+
+/** The `.gif` extension, case-insensitively; nothing else claims the word. */
+const GIF_SUFFIX = '.gif'
 
 /** Does this row survive selecting `key`? The one predicate, shared by the store and the counts. */
 export function matchesMetaTag(key: MetaTagKey, item: GalleryFile): boolean {
@@ -82,16 +98,23 @@ export function matchesMetaTag(key: MetaTagKey, item: GalleryFile): boolean {
       // `fetched` is a boolean for every mapped row (`core/data/media.ts:185`
       // narrows it with `=== true`), so the negation cannot read as «unknown».
       return item.type === 'image' && !item.fetched
+    case 'gif':
+      return item.path.toLowerCase().endsWith(GIF_SUFFIX)
+    case 'animated':
+      return hasTagSegment(item, 'animated')
+    case 'sound':
+      return hasTagSegment(item, 'sound')
   }
 }
 
 /**
- * How many loaded rows `key` would keep — the number printed beside the menu
+ * How many of `items` `key` would keep — the number printed beside the menu
  * entry, so a pick is never a leap of faith.
  *
- * Over `store.items`, which is the whole library rather than the current page:
- * a count that moved when the reader turned a page would be a different number
- * wearing the same label (the rule `countTags` is held to).
+ * The CALLER picks the population, and both callers pass the whole library
+ * (`store.items`) for the reason the sidebar's tag counts do: a count that
+ * re-ranked itself as the reader filtered would be a different number wearing
+ * the same label, and a tag chip's own count never moves either.
  */
 export function countMetaTag(items: readonly GalleryFile[], key: MetaTagKey): number {
   let total = 0

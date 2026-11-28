@@ -45,15 +45,20 @@ import { setSelection } from '@/shared/tagSelect'
 import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
 
 /* ── fixtures ───────────────────────────────────────────────────────────────
-   Counts are distinct and the intersections are deliberate:
+   Counts are distinct and every META word has its own population:
 
-     video            = 3   (clip_a, clip_b, clip_c)
-     photo            = 3   (raw_a, raw_b, raw_c)     ← images, `fetched: false`
-     landscape        = 3   (clip_a, shot_a, shot_b)
-     video ∩ landscape= 1   (clip_a)                  ← the AND case
+     video     = 3   clip_a, clip_b, clip_c          (`type === 'video'`)
+     photo     = 3   raw_a, raw_b, raw_c             (image, `fetched: false`)
+     gif       = 2   loop_a.gif, loop_b.GIF          (path extension, any case)
+     animated  = 1   anim_a.jpg                      (whole CSV element)
+     sound     = 1   sound_a.jpg                     (whole CSV element)
+     landscape = 3   clip_a, shot_a, shot_b
+     video ∩ landscape = 1 (clip_a)                  ← the AND case
 
-   `raw_b` carries the META tag `photo` and nothing else, which is exactly what
-   `_has_non_meta_tags` answers `false` for — the live corpus's shape. */
+   The two negative fixtures matter as much as the positive ones: `tagged_gif.jpg`
+   carries a tag literally called `gif` and is NOT in the extension set, and
+   `anim_b.jpg` carries `animated_gif`, which is a different tag and must not
+   answer `animated` — the substring the mutation check removes. */
 
 function row(name: string, tags: string, type: MediaType, fetched: boolean): GalleryFile {
   return {
@@ -79,6 +84,12 @@ const CORPUS: readonly GalleryFile[] = [
   row('raw_b.jpg', 'photo', 'image', false),
   row('raw_c.jpg', '', 'image', false),
   row('port_a.jpg', 'portrait', 'image', true),
+  row('loop_a.gif', 'diagram', 'image', true),
+  row('loop_b.GIF', 'diagram', 'image', true),
+  row('anim_a.jpg', 'animated,diagram', 'image', true),
+  row('anim_b.jpg', 'animated_gif,diagram', 'image', true),
+  row('sound_a.jpg', 'sound,diagram', 'image', true),
+  row('tagged_gif.jpg', 'gif,diagram', 'image', true),
 ]
 
 const PHONE_QUERY = '(max-width: 599.98px)'
@@ -186,8 +197,8 @@ afterEach(() => {
  * 1 · THE VOCABULARY — what a META word is, and what it is not
  * ═══════════════════════════════════════════════════════════════════ */
 describe('the META vocabulary', () => {
-  it('is exactly `video` and `photo`', () => {
-    expect([...META_TAG_KEYS].sort()).toEqual(['photo', 'video'])
+  it('is exactly the five `META_TAGS` words', () => {
+    expect([...META_TAG_KEYS].sort()).toEqual(['animated', 'gif', 'photo', 'sound', 'video'])
   })
 
   it('matches the exact word, trimmed and case-insensitive', () => {
@@ -195,6 +206,9 @@ describe('the META vocabulary', () => {
     expect(metaTagKeyOf('VIDEO')).toBe('video')
     expect(metaTagKeyOf('  photo ')).toBe('photo')
     expect(metaTagKeyOf('Photo')).toBe('photo')
+    expect(metaTagKeyOf('Gif')).toBe('gif')
+    expect(metaTagKeyOf('ANIMATED')).toBe('animated')
+    expect(metaTagKeyOf(' sound')).toBe('sound')
   })
 
   it('accepts NO prefix and NO plural — this project has no tag aliases', () => {
@@ -202,25 +216,33 @@ describe('the META vocabulary', () => {
     // deleted because nothing functional used them; re-inventing one here would
     // be exactly the alias layer the project dropped. A reader who types one of
     // these still sees every real tag starting with it.
-    for (const word of ['vid', 'videos', 'phot', 'photos', 'photo_', 'video_']) {
+    for (const word of ['vid', 'videos', 'phot', 'photos', 'gifs', 'animateds', 'sounds', 'anim', 'so']) {
       expect(metaTagKeyOf(word), `${word} must not be reinterpreted`).toBeNull()
     }
   })
 
-  it('answers `video` from the row type and `photo` from an untagged image', () => {
-    const video = row('v.mp4', '', 'video', false)
-    const taggedImage = row('t.jpg', 'landscape', 'image', true)
-    const untaggedImage = row('u.jpg', 'photo', 'image', false)
+  it('answers each word from its own field — five words, five different sets', () => {
+    const namesFor = (key: Parameters<typeof matchesMetaTag>[0]) =>
+      CORPUS.filter((file) => matchesMetaTag(key, file)).map((file) => file.name)
 
-    expect(matchesMetaTag('video', video)).toBe(true)
-    expect(matchesMetaTag('video', taggedImage)).toBe(false)
-    expect(matchesMetaTag('photo', taggedImage)).toBe(false)
-    expect(matchesMetaTag('photo', untaggedImage)).toBe(true)
-    // A video is never a `photo`, tagged or not — the two sets are disjoint.
-    expect(matchesMetaTag('photo', video)).toBe(false)
+    expect(namesFor('video')).toEqual(['clip_a.mp4', 'clip_b.mp4', 'clip_c.mp4'])
+    expect(namesFor('photo')).toEqual(['raw_a.jpg', 'raw_b.jpg', 'raw_c.jpg'])
+    // The PATH's extension, in any case — and a row whose tags merely say `gif`
+    // is not one.
+    expect(namesFor('gif')).toEqual(['loop_a.gif', 'loop_b.GIF'])
+    // A WHOLE CSV element: `animated_gif` is a different tag.
+    expect(namesFor('animated')).toEqual(['anim_a.jpg'])
+    expect(namesFor('sound')).toEqual(['sound_a.jpg'])
 
+    expect(new Set(META_TAG_KEYS.map((key) => namesFor(key).join('|'))).size).toBe(5)
+  })
+
+  it('counts the same way the predicate filters', () => {
     expect(countMetaTag(CORPUS, 'video')).toBe(3)
     expect(countMetaTag(CORPUS, 'photo')).toBe(3)
+    expect(countMetaTag(CORPUS, 'gif')).toBe(2)
+    expect(countMetaTag(CORPUS, 'animated')).toBe(1)
+    expect(countMetaTag(CORPUS, 'sound')).toBe(1)
   })
 })
 
@@ -274,10 +296,40 @@ describe('the menu offers the META words', () => {
     expect(metaOptions()[0]!.attributes('data-tag')).toBe('video')
   })
 
-  it('counts the rows the pick would leave, not the raw library', async () => {
-    // The wall's default folder axis is «not a comic», so a comic-source row is
-    // in `items` and NOT in the set a pick can keep. A count taken over the
-    // library would print 4 here and hand the reader 3.
+  it('offers all five words, each with its own count over the library', async () => {
+    mountSearch()
+    const expected: readonly (readonly [string, string])[] = [
+      ['video', '3'],
+      ['photo', '3'],
+      ['gif', '2'],
+      ['animated', '1'],
+      ['sound', '1'],
+    ]
+    for (const [word, count] of expected) {
+      await type(word)
+      expect(metaOptions(), `${word} must offer exactly one META row`).toHaveLength(1)
+      expect(metaOptions()[0]!.attributes('data-tag')).toBe(word)
+      expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe(count)
+      await type('')
+    }
+  })
+
+  it('a word with no rows of its own still opens its own row, at 0', async () => {
+    mountSearch()
+    gallery().$patch({ items: CORPUS.filter((file) => file.type === 'image') })
+    await wrapper?.vm.$nextTick()
+
+    await type('video')
+    expect(metaOptions()).toHaveLength(1)
+    expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe('0')
+  })
+
+  it('counts over the LIBRARY, like the tag counts beside it — not over the current filter', async () => {
+    // ONE BASIS FOR THE WHOLE MENU (owner, 2026-11-29). The earlier version took
+    // this number from `store.filtered`; that made two counters in one list answer
+    // two questions. It is a tag chip's basis now: the library's number, even when
+    // the folder axis means the wall will keep fewer. The gap is stated in the
+    // component's own comment rather than hidden by a moving count.
     mountSearch()
     gallery().$patch({
       items: [
@@ -288,8 +340,10 @@ describe('the menu offers the META words', () => {
     await wrapper?.vm.$nextTick()
 
     await type('photo')
-    expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe('3')
+    expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe('4')
 
+    // The wall's default folder axis («not a comic») keeps three of those four,
+    // which is the honest gap this test records instead of papering over.
     await pickMeta()
     expect(gallery().filtered).toHaveLength(3)
   })
@@ -351,7 +405,7 @@ describe('selecting a META word filters the wall', () => {
     }
   })
 
-  it('appears as a chip, and the chip clears it the way a tag chip does', async () => {
+  it('appears as a chip, marked as NOT a tag for the eye and for the reader', async () => {
     mountSearch()
     await type('video')
     await pickMeta()
@@ -360,9 +414,37 @@ describe('selecting a META word filters the wall', () => {
     const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
     expect(chip.attributes('data-meta')).toBe('true')
     expect(chip.attributes('title')).toBe('all video files')
+    // Three marks, and none of them is a colour the reader has to learn: its own
+    // glyph, the panel's word for the kind, and an `aria-label` that says it too
+    // (the glyph and the kind are `aria-hidden`/text, so the label is what a
+    // screen reader gets when it lands on the chip).
+    expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(true)
+    expect(chip.find('svg.gsb-chip-meta-icon').attributes('aria-hidden')).toBe('true')
+    expect(chip.find('.gsb-chip-kind').text()).toBe('Not a tag')
+    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBe('video — not a tag')
     // The basket is the one visible statement of what is filtering, so the box is
     // left empty by the pick — same contract as a tag suggestion.
     expect(input().value).toBe('')
+  })
+
+  it('a TAG chip carries none of those marks, so the two are distinguishable in one row', async () => {
+    mountSearch()
+    await type('landscape')
+    await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
+    await wrapper?.vm.$nextTick()
+
+    const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
+    expect(chip.attributes('data-meta')).toBeUndefined()
+    expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
+    expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
+    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
+    expect(chip.text()).toBe('landscape')
+  })
+
+  it('the chip clears it the way a tag chip does', async () => {
+    mountSearch()
+    await type('video')
+    await pickMeta()
 
     await wrapper!.get('[data-testid="sidebar-filter-remove"]').trigger('click')
     await wrapper?.vm.$nextTick()

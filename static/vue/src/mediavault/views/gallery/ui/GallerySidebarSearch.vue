@@ -68,19 +68,25 @@
 //
 // ── THE META GROUP (owner, 2026-11-29) ───────────────────────────────────────
 // The owner typed `video` and `photo` into this field and got nothing. Both are
-// META tags — `photo` is stamped on every image that carries no real tag, and
-// `video` is a media type rather than a row in the tag tables — so the very gate
-// that keeps them out of the sidebar's chips (`countTags` drops `META_TAGS`) was
-// also keeping the two words a reader is most likely to try out of this menu.
+// META tags — `META_TAGS` in `src/app/config.py` names five — and the gate that
+// keeps them out of the sidebar's chips (`countTags` drops `META_TAGS`, because a
+// `photo` pill on 96% of the cards says nothing) was also keeping every one of
+// the five out of this menu, i.e. none of them was selectable anywhere.
 //
-// They are offered here, in one row under their own heading, and they enter the
-// filter through the SAME `store.toggleTag` every other pick uses: the key lands
-// in `selectedTags`, so the chip, the persistence, «Clear all», the pager, the
-// empty state and the AND with real tags are the machinery that already exists
-// instead of a second path beside it. `core/meta-tags.ts` owns what each key
-// means and the store's predicate reads it, so the wall answers `video` exactly
-// as it answers a tag — which is also why nothing downstream has to know that
-// two of the keys in the basket are not tags.
+// They are offered here, one row at a time under their own heading, and they
+// enter the filter through the SAME `store.toggleTag` every other pick uses: the
+// key lands in `selectedTags`, so the chip, the persistence, «Clear all», the
+// pager, the empty state and the AND with real tags are the machinery that
+// already exists instead of a second path beside it. `core/meta-tags.ts` owns what
+// each of the five means, each from the row's own fields, and the store's
+// predicate reads it — which is also why nothing downstream has to know that some
+// of the keys in the basket are not tags.
+//
+// THE CHIP SAYS SO TOO. A tag chip is a word on a wash; a META chip carries its
+// own glyph, the panel's word for the kind («Not a tag») and an `aria-label` that
+// repeats it, because a chip in this row is the only thing left on screen once
+// the menu has closed and `photo` alone cannot explain that it means «images with
+// no tags».
 //
 // EXACT WORD, trimmed, case-insensitive (`metaTagKeyOf`). NOT a prefix and NOT a
 // plural: tag aliases were deleted from this project because nothing consumed
@@ -88,8 +94,15 @@
 // the visible statement that the row is not a tag, and each row's `aria-label`
 // says it in words for a reader who never sees the heading.
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { PhMagnifyingGlass } from '@phosphor-icons/vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import {
+  PhFilmSlate,
+  PhFilmStrip,
+  PhGif,
+  PhImage,
+  PhMagnifyingGlass,
+  PhSpeakerHigh,
+} from '@phosphor-icons/vue'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { countMetaTag, metaTagKeyOf, type MetaTagKey } from '../core/meta-tags'
 import { t } from './gallery-i18n'
@@ -99,6 +112,21 @@ import {
   tagSuggestions,
   type SidebarChip,
 } from './use-gallery-sidebar-groups'
+
+/**
+ * One glyph per META word — the chip's half of «this is not a tag».
+ *
+ * Word-specific rather than one generic badge because the five words are five
+ * different questions (a media type, an extension, two tags, and «no tags at
+ * all»); a single funnel icon would be a mark the reader has to be taught.
+ */
+const META_ICONS: Readonly<Record<MetaTagKey, Component>> = {
+  video: PhFilmSlate,
+  photo: PhImage,
+  gif: PhGif,
+  animated: PhFilmStrip,
+  sound: PhSpeakerHigh,
+}
 
 /** Search debounce, in milliseconds. */
 const SEARCH_DEBOUNCE_MS = 300
@@ -121,23 +149,28 @@ const libraryCounts = computed<ReadonlyMap<string, number>>(() => countTags(stor
 const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(libraryCounts.value, draft.value))
 
 /**
- * How many rows each META word would keep, for the number printed beside it.
+ * How many rows each META word would keep — over `store.items`, the WHOLE
+ * library, exactly like the tag counts beside it in the same menu.
  *
- * OVER `store.filtered`, NOT `store.items`, and the difference is not pedantic:
- * the wall's default folder axis is «everything that is not a comic», so a
- * library-wide count of `photo` reads 2192 while the pick can only keep the 504
- * that survive that axis. A row whose count is 4× the set the pick divides is
- * exactly the «the number describes a different set» defect this build records
- * against `fetched` — so the count is taken over the array the pager divides.
+ * ONE BASIS FOR THE WHOLE MENU. An earlier pass took these over `store.filtered`
+ * so the number matched the rows a pick actually leaves; that was the wrong
+ * trade, because it made two counters in one list answer two questions — a tag's
+ * count never re-ranks itself as the reader filters, and neither may a META
+ * word's. The cost is named rather than hidden: with the default folder axis
+ * («everything that is not a comic») `photo` advertises 2192 and the wall will
+ * keep 504, because 1688 of those rows are comic pages. The reader is told what
+ * the LIBRARY holds, which is the same claim the `photo (2192)` chip in a tag
+ * group would make.
  *
- * It follows the CURRENT filter, which is the honest reading of «how many rows
- * this pick would leave»: with `video` already chosen, `photo` shows 0 because
- * no row is both. (`countTags` above stays library-wide on purpose — a tag chip
- * is vocabulary, and its count must not re-rank itself as the reader picks.)
+ * Both keys are counted once per collection change rather than once per
+ * keystroke, so the menu costs a lookup on the typing path.
  */
 const metaCounts = computed<Readonly<Record<MetaTagKey, number>>>(() => ({
-  video: countMetaTag(store.filtered, 'video'),
-  photo: countMetaTag(store.filtered, 'photo'),
+  video: countMetaTag(store.items, 'video'),
+  photo: countMetaTag(store.items, 'photo'),
+  gif: countMetaTag(store.items, 'gif'),
+  animated: countMetaTag(store.items, 'animated'),
+  sound: countMetaTag(store.items, 'sound'),
 }))
 
 /**
@@ -211,13 +244,32 @@ function optionTitle(row: SuggestionRow): string | undefined {
 }
 
 /** The chips. A projection, never a copy that is written to. */
-const selectedChips = computed<readonly { tag: string; label: string; hint: string | undefined }[]>(() =>
+const selectedChips = computed<
+  readonly {
+    tag: string
+    label: string
+    hint: string | undefined
+    icon: Component | undefined
+    kind: string | undefined
+    ariaLabel: string | undefined
+  }[]
+>(() =>
   store.selectedTags.map((tag) => {
     const meta = metaTagKeyOf(tag)
     // The LABEL stays `tagDisplayName`'s answer for every key, pseudo-tag or
     // not — one spelling of a chip in this panel, and `video` / `photo` are
-    // already words. The hint is the tooltip that says which rows it keeps.
-    return { tag, label: tagDisplayName(tag), hint: meta === null ? undefined : metaHint(meta) }
+    // already words. Everything else in the row is what makes a META chip
+    // VISIBLY not a tag: its own glyph, the panel's word for the kind, an
+    // `aria-label` that says the same in words, and the hint as the tooltip.
+    return {
+      tag,
+      label: tagDisplayName(tag),
+      hint: meta === null ? undefined : metaHint(meta),
+      icon: meta === null ? undefined : META_ICONS[meta],
+      kind: meta === null ? undefined : t('mv.gallery.metaGroup'),
+      ariaLabel:
+        meta === null ? undefined : t('mv.gallery.metaChipLabel', { label: tagDisplayName(tag) }),
+    }
   }),
 )
 
@@ -558,10 +610,32 @@ onBeforeUnmount(cancelPending)
         class="gsb-chip"
         data-testid="sidebar-filter-chip"
         :data-tag="chip.tag"
-        :data-meta="chip.hint === undefined ? undefined : 'true'"
+        :data-meta="chip.kind === undefined ? undefined : 'true'"
         :title="chip.hint"
       >
-        <span class="gsb-chip-label">{{ chip.label }}</span>
+        <!--
+          THE META MARK. A tag chip is a word on a wash and nothing else; a META
+          chip carries its own glyph and the panel's word for the kind, so the
+          row says «this is a library field, not one of my tags» without a colour
+          the reader has to learn. Both are `aria-hidden` — the accessible name
+          is the `aria-label` on the label span, which says it in words.
+        -->
+        <component
+          :is="chip.icon"
+          v-if="chip.icon"
+          class="gsb-chip-meta-icon"
+          :size="11"
+          weight="bold"
+          aria-hidden="true"
+          focusable="false"
+        />
+        <span
+          class="gsb-chip-label"
+          :aria-label="chip.ariaLabel"
+        >{{ chip.label }}<span
+          v-if="chip.kind !== undefined"
+          class="gsb-chip-kind"
+        >{{ chip.kind }}</span></span>
         <button
           class="gsb-chip-x"
           type="button"
@@ -888,6 +962,24 @@ onBeforeUnmount(cancelPending)
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* ---------- the META chip's two marks ----------
+   The glyph sits on the label's own baseline row and takes its colour from the
+   chip, so it cannot become a second accent in a 260px panel. The kind is the
+   panel's word for «this is not a tag», at 10px against the chip's 12px: a
+   qualifier, not a second label. */
+.gsb-chip-meta-icon {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.gsb-chip-kind {
+  margin-left: 4px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.55;
 }
 
 .gsb-chip-x {

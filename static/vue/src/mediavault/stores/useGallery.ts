@@ -228,14 +228,19 @@ function matchesQuery(item: GalleryFile, needle: string): boolean {
  * One selected key, against one row.
  *
  * TWO KINDS OF KEY, ONE PREDICATE — and that is the whole design of the META
- * search (owner, 2026-11-29). `video` and `photo` are META words the reader
- * types into the same field as a tag, so they travel through `selectedTags`
+ * search (owner, 2026-11-29). `META_TAGS` names five words (`video`, `photo`,
+ * `gif`, `animated`, `sound`) that a reader types into the same field as a tag,
+ * so they travel through `selectedTags`
  * like any other key: they become a chip, they survive the persisted settings
  * round-trip exactly as a tag does, they clear with «Clear all», and they AND
  * with real tags. Teaching THIS
  * function about them is what makes all of that true without a second filter
  * anywhere — `filtered`, the pager and the empty state keep describing the set
  * they actually divide, because they were never told a pseudo-tag exists.
+ *
+ * The row answers each word from its own fields — `type`, `fetched`, the path's
+ * extension, the `tags` CSV (`core/meta-tags.ts`) — never from a copy of the
+ * backend's meta-tag list.
  *
  * The row answers them from its own `type` / `fetched` (`core/meta-tags.ts`),
  * never from a copy of the backend's meta-tag list.

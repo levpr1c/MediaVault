@@ -921,10 +921,14 @@
       "metaGroup": "Не тег",
       "metaHint": {
         "video": "все видеофайлы",
-        "photo": "изображения без тегов"
+        "photo": "изображения без тегов",
+        "gif": "файлы с расширением .gif",
+        "animated": "строки с тегом animated",
+        "sound": "строки с тегом sound"
       },
       "metaOptionLabel": "{label} — {hint} ({count}), не тег",
       "metaOptionFilteredLabel": "{label} — {hint} ({count}), не тег, уже в фильтре",
+      "metaChipLabel": "{label} — не тег",
       "filterRemove": "Убрать фильтр «{label}»",
       "clearAll": "Сбросить всё",
       "clearAllTags": "Сбросить все фильтры тегов ({count})",

@@ -921,10 +921,14 @@
       "metaGroup": "Not a tag",
       "metaHint": {
         "video": "all video files",
-        "photo": "images without tags"
+        "photo": "images without tags",
+        "gif": "files with a .gif extension",
+        "animated": "rows tagged animated",
+        "sound": "rows tagged sound"
       },
       "metaOptionLabel": "{label} — {hint} ({count}), not a tag",
       "metaOptionFilteredLabel": "{label} — {hint} ({count}), not a tag, already filtering",
+      "metaChipLabel": "{label} — not a tag",
       "filterRemove": "Remove tag filter {label}",
       "clearAll": "Clear all",
       "clearAllTags": "Clear all tag filters ({count})",

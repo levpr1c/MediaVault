@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import i18n from '../i18n'
 import DuplicatesModal from '../admin/components/DuplicatesModal.vue'
+import { atRuleBody, cssBlock, declaration } from './galleryCss'
 
 interface MockResponse {
   ok: boolean
@@ -288,5 +289,153 @@ describe('DuplicatesModal', () => {
     const groupsBlock = sfc.match(/\.dp-groups\s*\{([^}]*)\}/)?.[1] ?? ''
     expect(groupsBlock).not.toContain('max-height')
     expect(groupsBlock).not.toContain('overflow-y')
+  })
+
+  // ── the side panel (owner, 2026-11-28: «можно вот эту инфу сбоку делать») ────
+  //
+  // The tally that produced this section: one live card carried 27 chips and the
+  // next group two cards of 102 each; the tag block alone made a card 1.6–2.5×
+  // its twin, so the group could not be read in one screen. The list moved into a
+  // panel beside the cards, the card kept a two-chip teaser.
+
+  it('(k) puts the long metadata in a side panel that opens on the keeper', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+
+    // One panel per group, and it sits inside that group (beside `.dp-files`),
+    // so it scrolls and sticks with the cards it describes.
+    expect(wrapper.findAll('.dp-panel')).toHaveLength(2)
+    const first = wrapper.findAll('.dp-group')[0]
+    expect(first.find('.dp-files').exists()).toBe(true)
+    const panel = first.find('.dp-panel')
+
+    expect(panel.attributes('data-dup-panel-for')).toBe('Gallery/a.jpg')
+    // THE ECHO: the panel names the card it describes before anything else, so
+    // "which file is this about?" is never a guess.
+    expect(panel.find('.dp-panel-name').text()).toBe('a.jpg')
+    expect(panel.find('.dp-panel-path').attributes('title')).toBe('Gallery/a.jpg')
+    expect(panel.findAll('.dp-tag').map((tag) => tag.text())).toEqual(['tag1', 'tag2'])
+    expect(panel.text()).toContain('2.9 MiB')
+    expect(panel.text()).toContain('Keeper')
+
+    // The described card is marked, and only that one.
+    expect(first.findAll('.dp-file')[0].classes()).toContain('dp-file-detailed')
+    expect(first.findAll('.dp-file')[1].classes()).not.toContain('dp-file-detailed')
+
+    // The second group's panel is its own (its keeper has no tags at all).
+    const second = wrapper.findAll('.dp-group')[1].find('.dp-panel')
+    expect(second.attributes('data-dup-panel-for')).toBe('Gallery/c.jpg')
+    expect(second.text()).toContain('no tags')
+  })
+
+  it('(l) the panel follows the card under the pointer', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+
+    const group = wrapper.findAll('.dp-group')[0]
+    await group.findAll('.dp-file')[1].trigger('pointerenter')
+    await flushPromises()
+
+    const panel = group.find('.dp-panel')
+    expect(panel.attributes('data-dup-panel-for')).toBe('Downloads/b.jpg')
+    expect(panel.find('.dp-panel-name').text()).toBe('b.jpg')
+    expect(panel.findAll('.dp-tag').map((tag) => tag.text())).toEqual(['photo'])
+    expect(group.findAll('.dp-file')[1].classes()).toContain('dp-file-detailed')
+
+    // Pointing at one group's card must not move another group's panel.
+    expect(
+      wrapper.findAll('.dp-group')[1].find('.dp-panel').attributes('data-dup-panel-for'),
+    ).toBe('Gallery/c.jpg')
+  })
+
+  it('(m) the panel follows keyboard focus, so Tab reads the same details', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+
+    const group = wrapper.findAll('.dp-group')[0]
+    // Focus lands on the card's radio (the card itself is not focusable); the
+    // handler is `focusin`, which is what a real Tab produces on the article.
+    await group.findAll('.dp-file')[1].trigger('focusin')
+    await flushPromises()
+
+    const panel = group.find('.dp-panel')
+    expect(panel.attributes('data-dup-panel-for')).toBe('Downloads/b.jpg')
+    expect(panel.find('.dp-panel-name').text()).toBe('b.jpg')
+  })
+
+  it('(n) a card keeps a two-chip teaser; the whole list lives in the panel', async () => {
+    stubFetch([
+      {
+        key: 'phash:dddd4444',
+        files: [
+          file({
+            path: 'Gallery/tagged.jpg',
+            keeper: true,
+            tags: 'one,two,three,four,five,six',
+          }),
+          file({ path: 'Gallery/plain.jpg' }),
+        ],
+      },
+    ])
+    const wrapper = await openModal()
+
+    const card = wrapper.findAll('.dp-file')[0]
+    expect(card.findAll('.dp-chip').map((chip) => chip.text())).toEqual(['one', 'two'])
+    expect(card.find('.dp-more').text()).toBe('+4')
+    // Nothing else from the list is in the card: that is what makes the cards a
+    // uniform height instead of one tall card beside one short one.
+    expect(card.findAll('.dp-tag')).toHaveLength(0)
+
+    expect(wrapper.find('.dp-panel').findAll('.dp-tag').map((tag) => tag.text())).toEqual([
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+      'six',
+    ])
+  })
+
+  it('(o) moving the keeper moves the panel with it', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+
+    const group = wrapper.findAll('.dp-group')[0]
+    await group.findAll('input[type="radio"]')[1].setValue(true)
+    await flushPromises()
+
+    // The radio and the panel cannot disagree about which file is being looked at.
+    expect(group.find('.dp-panel').attributes('data-dup-panel-for')).toBe('Downloads/b.jpg')
+  })
+
+  it('(p) the panel is a column beside the cards and a block under them when narrow', async () => {
+    const sfc = readFileSync(
+      join(__dirname, '..', 'admin', 'components', 'DuplicatesModal.vue'),
+      'utf8',
+    )
+
+    const body = cssBlock(sfc, '.dp-group-body')
+    expect(declaration(body, 'grid-template-columns')).toBe('minmax(0, 1fr) 300px')
+    expect(declaration(body, 'align-items')).toBe('start')
+
+    // Sticky, with `align-self: start` — without that the item is stretched to the
+    // row height and `position: sticky` has nothing to move.
+    const panel = cssBlock(sfc, '.dp-panel')
+    expect(declaration(panel, 'position')).toBe('sticky')
+    expect(declaration(panel, 'top')).toBe('0')
+    expect(declaration(panel, 'align-self')).toBe('start')
+
+    // Narrow: not a column, but one block UNDER the same cards that keeps the
+    // same selection — not a drop, and not a per-card expand.
+    const narrow = atRuleBody(sfc, '@media (max-width: 620px)')
+    expect(narrow, 'no narrow layout block').not.toBe('')
+    expect(cssBlock(narrow, '.dp-group-body')).toContain('minmax(0, 1fr)')
+    expect(declaration(cssBlock(narrow, '.dp-panel'), 'position')).toBe('static')
+
+    // Uniform cards: the row stretches them to one height and the two lines that
+    // could still differ (name, path) are clamped, so the panel is the only place
+    // a long value is printed in full.
+    expect(cssBlock(sfc, '.dp-files')).not.toContain('align-items: start')
+    expect(sfc).toMatch(/\.dp-file \.dp-name,\s*\.dp-file \.dp-path \{[^}]*-webkit-line-clamp: 2/)
   })
 })

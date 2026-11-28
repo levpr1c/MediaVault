@@ -90,4 +90,27 @@ describe('ContentMgmtApp — роутер и навигация', () => {
       expect(wrapper.find(`a[href="${dead}"]`).exists(), `${dead} не должен рендериться`).toBe(false)
     }
   })
+
+  it('текущий маршрут помечен aria-current, а не собственным классом-пилюлей', async () => {
+    router = createContentMgmtRouter(createMemoryHistory())
+    await router.push('/tags')
+    await router.isReady()
+    wrapper = mount(ContentMgmtApp, {
+      global: { plugins: [i18n, router], stubs: { RouterView: routerViewStub } },
+    })
+
+    // Тот же механизм, что у RouterLink: `aria-current="page"` на активном
+    // маршруте и ничего больше. Классов `--active` / `--pill` у пунктов нет —
+    // стиль читает атрибут, поэтому разметка и состояние не могут разойтись.
+    const items = wrapper.findAll('.cm-nav-item')
+    expect(items.length).toBe(NAV_PATHS.length * 2)
+
+    const current = wrapper.findAll('.cm-nav-item[aria-current="page"]')
+    expect(current.length).toBe(2) // хедер + сайдбар
+    for (const link of current) {
+      expect(link.attributes('href')).toBe('/tags')
+    }
+    expect(current[0]!.classes()).not.toContain('cm-nav-item--active')
+    expect(current[0]!.classes()).not.toContain('cm-nav-item--pill')
+  })
 })

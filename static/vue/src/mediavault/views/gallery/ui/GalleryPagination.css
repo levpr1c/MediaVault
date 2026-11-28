@@ -242,8 +242,7 @@
    `⟨ 7 / 42 ⟩` used to be two spans. The `7` is now a numeric FIELD (a page choice),
    `/ 42` stayed a span, and the sentence that used to be announced by the badge moved
    into a clipped status span — see the SFC's compact-form comment for why each one is
-   where it is. These three rules are the whole of it: no new colour, no new radius, no
-   new surface. The badge's fill and its 8px are the badge's own, untouched below. */
+   where it is. */
 
 /* `/ 42`, beside the field. `aria-hidden` in the markup — it is the visual total, and
    the total is also inside the field's accessible name. */
@@ -264,8 +263,67 @@
   white-space: nowrap;
 }
 
-/* The page CHOICE, inside the badge it replaced. Same fill, same 8px, same 600
-   weight — the only new thing is that the number can be typed over.
+/* ---------- the page FIELD (2026-11-29, second pass) ----------
+   `⟨ 7 / 42 ⟩` used to be two spans, and the `7` became a field on 2026-11-29. It
+   worked, and the owner still could not see it («может имеет поле, В КОТОРОЕ Я МОГУ
+   ВВЕСТИ ЦИФРУ»), because the first pass dressed it in the badge's own clothes: a
+   solid `--v2c-primary` plate with no edge — the exact shape of the page chip it
+   replaced. A pill nobody types into is not a field.
+
+   ── THE CLOTHES ARE THE SEARCH FIELD'S, NOT A NEW ONES ───────────────────────
+   `.cs-input` (`ContentSearchSearchBar.vue:247-269`) is this build's only other text
+   field, and these four declarations are its, value for value: `1px solid
+   var(--input-border)`, `border-radius: 8px`, `background: var(--input-bg)`, and a
+   focus state of `border-color: var(--v2c-primary)` plus a `0 0 0 2px` mix at 22%.
+   So the pager's field is the same object as the search box one view over, rather
+   than a fifth control style — and it is visible at REST, which a phone requires,
+   because a hairline that arrives on hover or on focus is a hairline a phone never
+   draws. Both tokens are declared in `:root` AND in `[data-theme="light"]`, so no
+   fallback literal is needed and the two themes cannot fork.
+   8px is `--radius-sm`, the entry `.cs-input` and `.gv-btn` both take.
+
+   The box is a `<label>` in the markup, so the `p.` / `стр.` prefix inside it is part
+   of the tap target: the word focuses the number, which is one more place a finger
+   can land instead of a 34px box to aim at.
+*/
+.gv-pagination__field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--input-bg);
+  cursor: text;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+/* The caret's neighbour and the field's only word. `aria-hidden` in the markup,
+   because the accessible name (`mv.gallery.pagerFieldLabel`) already says "page".
+   `pointer-events: none` keeps the label the one hit area, so a press on the word
+   focuses the input rather than selecting the word. */
+.gv-pagination__field-hint {
+  color: var(--v2c-on-surface-variant);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ── FOCUS: the box says it, the way `.cs-input` says it ───────────────────────
+   The ring is OUTSIDE the digits and on the box, so it reads as one control being
+   active rather than as a rectangle drawn inside another rectangle. `:focus-within`
+   and not `:focus-visible` on the wrapper: the border colour is also what a mouse
+   press shows, which is the point — this is the state that says "type here". */
+.gv-pagination__field:focus-within {
+  border-color: var(--v2c-primary, #6366f1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+}
+
+/* The page CHOICE, as digits. Two controls, one rule: the compact field and the
+   strip field are the same input mounted twice (see the SFC's `ONE draft` note).
 
    It is `type="text"` with `inputmode="numeric"` rather than `type="number"`: a number
    input draws spinners (two controls that are not the reader's next step) in every
@@ -274,52 +332,77 @@
 
    ── EVERY PLATFORM DEFAULT IS RESET ON PURPOSE ────────────────────────────────
    `appearance: none` (and its `-webkit-` spelling) kills the UA's bevel/inset;
-   `border: 0` and `padding: 0 6px` put the digit where the badge's digit was;
-   `text-align: center` keeps a one-digit page centred rather than left-aligned. The
-   field therefore wears ONE control style, which is the row's, exactly as the badge
-   did — a UA-styled input beside three hand-styled buttons is the «четвёртый стиль»
-   this file has been fighting since the surface work.
+   `border: 0` and `padding: 0` put the digits where the badge's digit was, inside the
+   box above; `outline: none` hands the ring to that box, exactly as `.cs-input` does;
+   `text-align: center` keeps a one-digit page centred rather than left-aligned.
 
-   `width: 44px` is two digits plus the inset, and `min-width: 0` is what stops a
-   long value from stretching the row: `onInput` caps the draft at 3 characters, so
-   the widest real value is `999`.
+   `caret-color` is the third cue and the cheapest: a badge has no caret, and the
+   moment the box is touched the accent bar is what says a number is being typed.
 
-   The phone block below raises this to 44px of height. Its TYPE is 16px in the base
-   rule rather than only there, because the zoom it prevents is not a phone
-   limitation: iOS zooms on focus for ANY field under 16px, and a 768px iPad is in
-   the compact state too. 16px is the documented threshold under which iOS Safari
-   zooms the whole page when a field takes focus, and a pager that zooms the gallery
-   is a defect, not a preference. */
-.gv-pagination__compact-page {
+   `width: 34px` is two digits plus the inset (the digits are 16px semibold tabular),
+   and `min-width: 0` is what stops a long value from stretching the row: `onInput`
+   caps the draft at 3 characters, so the widest real value is `999`.
+
+   `height: 100%` fills the box rather than setting a second height, so the phone
+   block's 44px is one number on one rule.
+
+   Its TYPE is 16px in the base rule and not only in the phone block, because the zoom
+   it prevents is not a phone limitation: iOS zooms on focus for ANY field under 16px,
+   and a 768px iPad is in the compact state too. */
+.gv-pagination__compact-page,
+.gv-pagination__strip-page {
   appearance: none;
   -webkit-appearance: none;
-  width: 40px;
+  width: 34px;
   min-width: 0;
-  height: 24px;
+  height: 100%;
   margin: 0;
-  padding: 0 6px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
-  color: var(--v2c-on-primary-container);
-  background: var(--v2c-primary, #6366f1);
+  background: transparent;
+  color: var(--v2c-on-surface);
+  caret-color: var(--v2c-primary, #6366f1);
   font-family: inherit;
   font-size: 16px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: center;
+  outline: none;
   cursor: text;
 }
 
-.gv-pagination__compact-page:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
-  outline-offset: 2px;
-}
-
 /* A disabled field greys its own text in some UAs and not others, so the busy state
-   is stated — the same opacity the steps' own `:disabled` rule uses below. */
-.gv-pagination__compact-page:disabled {
+   is stated — the same opacity the steps' own `:disabled` rule uses below. The box is
+   dimmed with it, because the box is what the reader reads. */
+.gv-pagination__compact-page:disabled,
+.gv-pagination__strip-page:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* ── THE STRIP'S FIELD: none at rest, and it arrives WITH the number row ───────
+   The same 860 line as the numbers, not a second one — and that is a MEASURED
+   decision rather than a round number. The notch is sized from this card, so what
+   has to fit is the worst window (`paginationWindow` with `PAGINATION_MAX_VISIBLE =
+   5` and both ellipses: 7 chips + 2 gaps = 246px of numbers) plus `Prev` 70, `Next`
+   72, this field 64 and three 6px gaps = a 470px row, a 490px card, and a notch of
+   522 inside the 552px wall that `.gv-main` has at 860 with the sidebar open — 30px
+   of slack, measured in Firefox 390/860/960/1440. At 940 the card was 420 before this
+   field existed, so the growth is the field and nothing else.
+
+   `display: none`, not `visibility: hidden`: a field nobody can see must not be in
+   the tab order either, or every Tab through the chrome would stop on an invisible
+   box. The markup is unconditional at every width — one component, one tree, and CSS
+   is the only thing that differs. */
+.gv-pagination__strip-field {
+  display: none;
+}
+
+/* The strip's box is the chips' 30px, so the row is one height either side of the
+   field and the notch's measured depth stays a fact about the pager, not about
+   whichever control happens to be in it. */
+.gv-pagination__strip-field.gv-pagination__field {
+  height: 30px;
 }
 
 /* ---------- the step buttons ----------
@@ -503,14 +586,17 @@
        step button already uses for its own hover edge (`:339`) — one vocabulary for
        "an edge is showing", not two.
 
-   `.gv-pagination__compact-page` above is DELIBERATELY still the full-strength
-   primary, and the reason it is a separate decision rather than an oversight: it is a
-   different control at a different width. It is a padded badge inside a `⟨ 7 / 42 ⟩`
-   read-out, where a solid token against bare text is what separates the number from
-   its `/ 42`, and it is the only statement of position a reader has at that width.
-   (Its own pair, `#d6d7ff` on `#6366f1`, measures ≈3.2:1 — under AA for small text.
-   Recorded, not changed: that is the compact state's contrast question, it predates
-   this work, and it was not what the owner photographed.)
+   ── AND THE FIELD IS NO LONGER ONE OF THEM (2026-11-29, second pass) ──────────
+   `.gv-pagination__compact-page` used to be listed here as a deliberate second
+   full-strength fill, with a paragraph arguing that a padded badge inside a
+   `⟨ 7 / 42 ⟩` read-out needs a solid token to separate the number from its `/ 42`.
+   That paragraph is now wrong twice over: the fill made the field read as a BADGE,
+   which is the defect the owner reported («может имеет поле, В КОТОРОЕ Я МОГУ ВВЕСТИ
+   ЦИФРУ»), and its pair `#d6d7ff` on `#6366f1` measured ≈3.2:1 — under AA for small
+   text. It now wears `--input-bg`/`--input-border` with `--v2c-on-surface` digits,
+   i.e. the search field's own pair, which is ~13:1 in the dark theme and carries the
+   edge that makes it editable. The only remaining full-strength `--v2c-primary` fill
+   in this sheet is the sweep bar below.
 
    The MARKER IS THE CHIP, and the bar under it is gone — see the `::after` rules.
 */
@@ -624,8 +710,7 @@
    The literal below is `--gv-pager-wide` written out, because a custom property is
    not resolved in an `@media` condition; the spec asserts the two numbers agree so
    they cannot drift apart silently. */
-@media (min-width: 860px) {
-  .gv-pagination__numbers {
+@media (min-width: 860px) {  .gv-pagination__numbers {
     display: flex;
   }
 
@@ -656,6 +741,19 @@
   .gv-pagination__jump {
     display: none;
   }
+
+  /* ── AND THE STRIP'S OWN PAGE FIELD ARRIVES HERE ─────────────────────────────
+     Not at a second breakpoint: the measurement in the base rule above says the
+     worst window's notch is 522 in a 552px wall at this very line, so 860 can carry
+     it. A separate line at 960 was written first and deleted — it left a 100px band
+     where the reader had a number row and no field, which is the owner's complaint
+     one viewport smaller.
+
+     `inline-flex` on the compound selector, so it beats the class-only `display:
+     none` from the base cascade whichever order the bundler emits them in. */
+  .gv-pagination__strip-field.gv-pagination__field {
+    display: inline-flex;
+  }
 }
 
 /* ── THE PHONE: 44px TARGETS, AND NOT A PIXEL OF HORIZONTAL SCROLL ────────────
@@ -663,12 +761,20 @@
    and the one `useGalleryMobileView` owns in JS — below it the desktop chrome is not
    mounted at all, so this is the width where a finger is the only pointer.
 
-   WCAG 2.5.5 asks for 44×44 on touch. The row is four step buttons, the picker and
-   the `/ 42` total, and the budget is measured: at 390px `.gv-main`'s 16px gutters
-   leave 358, the card's `3px 10px` inset leaves 338, and the row is
-   `4 × 40 + 44 + 24 + 5 × 6 = 258` at these sizes — 80px of slack, so nothing has to
-   shrink and nothing can scroll. At 360px the same arithmetic leaves 308 and 50px of
-   slack.
+   WCAG 2.5.5 asks for 44×44 on touch. The row is four step buttons, the page FIELD
+   (with its `p.` prefix inside the box) and the `/ 42` total. MEASURED in Firefox at
+   both widths: the four chevrons are 40×44 each, the field's box is 64×44, and
+   `⟨ 7 / 42 ⟩` is 98 wide — so the row is 282, the card 304 and the bar 306 with its
+   hairline. `.gv-main` leaves 358 at 390 and 328 at 360, so the slack is 54 and 24:
+   nothing shrinks, nothing scrolls, and no target is under 44. (Before the box, the
+   same row was 257 and the bar ≈280 — the field costs 25px, not the 30 the arithmetic
+   first predicted, because the digits' input is 34 and the prefix 18.)
+
+   That 24px is the whole reason both double-chevron pairs are still here: the trade
+   considered was dropping one pair to buy back 46px, and it was refused because the
+   same owner message that asked for a typed page also asked for «побольше шагов».
+   The prefix is the cheaper half of the same trade — it costs 18px and it is what
+   makes the field legible as a field.
 
    The step buttons grow in HEIGHT only: their width is the chevron plus `12px` of
    inset, which is 40px and already inside the 44px target's circle. A 44px square
@@ -682,10 +788,15 @@
     min-height: 44px;
   }
 
-  .gv-pagination__compact-page {
+  /* The BOX grows, not the digits: the digits fill it (`height: 100%`), so a finger
+     gets one 44px target per field rather than a 44px box with a 30px byte in it. */
+  .gv-pagination__field {
     height: 44px;
   }
 
+  /* The prefixed box is wider than the badge it replaced; if the row needs the width
+     back it comes from the gap, never from the 44px targets. Measured at 390 and 360
+     — the budget comment above records the arithmetic. */
   .gv-pagination__compact {
     gap: 6px;
   }
@@ -697,7 +808,8 @@
    `reduced-motion.spec.ts` for being a rule about nothing. */
 @media (prefers-reduced-motion: reduce) {
   .gv-pagination__step,
-  .gv-pagination__num {
+  .gv-pagination__num,
+  .gv-pagination__field {
     transition: none;
   }
 }

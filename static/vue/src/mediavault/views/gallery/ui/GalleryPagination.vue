@@ -127,6 +127,53 @@
 // `matchMedia`: this build permits exactly one JS media query and the pager must not
 // be a second.
 
+// ── AND THEN IT HAD TO *LOOK* LIKE A FIELD ───────────────────────────────────
+// The picker above worked, and the owner still could not see it: «пагинация по моему
+// может имеет поле, В КОТОРОЕ Я МОГУ ВВЕСТИ ЦИФРУ, чтобы скакнуть на страницу с
+// определённой цифрой». A control nobody recognises is a control that is not there.
+// The first pass had dressed the field in the badge's own clothes — a solid
+// `--v2c-primary` plate, the exact shape of the page chip it replaced — so the one
+// thing it never said was "you can type here".
+//
+// Three things say it now, strongest first:
+//
+//   1. A BORDER THAT IS THERE AT REST. Not a hairline that arrives on hover or on
+//      focus: a phone shows neither. It is `--input-border` over `--input-bg`, the
+//      pair this build already owns and already spends on the search field
+//      (`ContentSearchSearchBar.vue:252-254`), so the pager's field is the same
+//      object as every other field in the gallery rather than a fourth control
+//      style. Both tokens are declared in BOTH themes, so the field needs no
+//      fallback literal and the two themes cannot fork it.
+//   2. A WORD INSIDE THE BOX. `p.` / `стр.`, an 11px span, is the label a paper page
+//      number wears. The same fact is in the field's accessible name
+//      (`mv.gallery.pagerFieldLabel`), so the eye and the screen reader are told the
+//      same thing — and the word is `aria-hidden`, because the name already says it.
+//   3. A CARET IN THE ACCENT. `caret-color: var(--v2c-primary)` is invisible in a
+//      screenshot and unmissable the moment the box is touched, and it is the one
+//      property that separates a text box from a badge.
+//
+// The box is a `<label>`, so the prefix is part of the tap target, and it is 44px
+// tall on a phone for the reason the steps are.
+//
+// ── THE STRIP GETS ONE TOO, AT THE LINE THE NUMBERS USE ─────────────────────
+// Typing a page is not a phone-only wish, so `‹ Prev 1 2 3 4 5 … 46 Next ›` grows the
+// same field after `Next`. It arrives at `--gv-pager-wide` (860), with the number row,
+// and that is a MEASURED line rather than a cautious one: the notch is sized from this
+// card, so what has to fit is the worst window (`PAGINATION_MAX_VISIBLE = 5` with both
+// ellipses: 246px of numbers) plus `Prev` 70, `Next` 72, the field 64 and three 6px
+// gaps — a 470 row, a 490 card and a 522 notch inside the 552px wall `.gv-main` has at
+// 860 with the sidebar open. 30px of slack, measured in Firefox at 860/940/960/1440.
+//
+// A second line at 960 was written first and deleted: it bought nothing (the 860
+// arithmetic already fits) and it left a 100px band where the reader had the strip and
+// no field, which is the owner's complaint one viewport smaller.
+//
+// ONE `draft`, TWO FIELDS. Only one of the two can be on screen (the compact form
+// leaves at 860 and this one arrives there), so they share the typing state and the
+// three handlers rather than carrying two copies of the commit contract. The hidden
+// one is `display: none`, so it is not focusable, not announced and cannot be typed
+// into; there is nothing for a second ref to keep in sync.
+
 import { computed, ref, watch } from 'vue'
 
 import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
@@ -194,9 +241,9 @@ watch(
   { immediate: true },
 )
 
-/** The field's own name — the position, which is what it chooses. */
+/** The field's own name — the position, and the fact that it is typeable. */
 const pickerLabel = computed<string>(() =>
-  t('mv.gallery.pagerPageOf', { page: store.page, pages: store.pageCount }),
+  t('mv.gallery.pagerFieldLabel', { page: store.page, pages: store.pageCount }),
 )
 
 /**
@@ -217,17 +264,52 @@ function onInput(event: Event): void {
  * one gesture to a reader ("I am done with this number") and neither of them is a
  * `Go` button that would not fit beside four step buttons at 360px.
  *
- * An empty or unparseable field is not an error: it returns to the page the wall is
- * already on, which is what the field is a mirror of.
+ * An empty field is not an error: it returns to the page the wall is already on,
+ * which is what the field is a mirror of. A NUMBER THAT IS OUT OF RANGE IS clamped
+ * into `[1, pageCount]` instead of being refused — typing `0` means the first page,
+ * and typing `999` means the last one. `commitPage` → `store.setPage` clamps again,
+ * so the address can never name a page the collection does not have.
  */
 function commitDraft(): void {
-  const wanted = Number(draft.value)
-  if (!Number.isFinite(wanted) || wanted < 1) {
+  const raw = draft.value.trim()
+  const wanted = raw === '' ? Number.NaN : Number(raw)
+  if (!Number.isFinite(wanted)) {
     draft.value = String(store.page)
     return
   }
-  goTo(Math.min(wanted, store.pageCount))
+  goTo(Math.min(Math.max(Math.trunc(wanted), 1), store.pageCount))
   draft.value = String(store.page)
+}
+
+/**
+ * Escape reverts, Enter commits — and Enter also BLURS.
+ *
+ * Escape is the "never mind" every text box in every OS has spoken since forever: it
+ * puts the field back to the page the wall is on. It deliberately does NOT blur. The
+ * blur that would follow raises `change`, and `change` is a COMMIT — so the one
+ * gesture that means "never mind" would end in the browser committing whatever the
+ * retired draft still was. Keeping focus is also the useful half: the reader who
+ * mistyped a page can type the right one without reaching for the box again.
+ *
+ * Enter committing explicitly is not redundant with `@change`: a keypad's `Go` key
+ * (`enterkeyhint="go"`) fires `keydown`, and several mobile keyboards do not fire
+ * `change` until the field is left. Blurring here is also what closes the keypad,
+ * which is the whole visible feedback that the jump was taken. A second commit from
+ * the following `change` is free: `commitPage` returns early when the page has not
+ * moved.
+ */
+function onKeydown(event: KeyboardEvent): void {
+  const target = event.target as HTMLInputElement | null
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    draft.value = String(store.page)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    commitDraft()
+    target?.blur()
+  }
 }
 
 /**
@@ -437,9 +519,15 @@ function step(delta: number): void {
           `.gv-pagination__step-label`'s, which is this file's one way of keeping a
           name in the tree without a glyph on screen.
 
-          (2) `.gv-pagination__picker` is the CHOICE: a numeric field showing the
-          page, committed on `change` (Enter, or the blur that ends an edit). Digits
-          only, `inputmode="numeric"` so a phone opens its number pad.
+          (2) `.gv-pagination__field` is the CHOICE: a numeric field showing the
+          page, committed on `change` (Enter, or the blur that ends an edit) and
+          reverted on Escape. Digits only, `inputmode="numeric"` so a phone opens its
+          number pad. Since the owner's second report it wears this build's own field
+          clothes — `--input-bg` under a `--input-border` that is visible AT REST —
+          because a pill shaped exactly like the page chip it replaced is a pill
+          nobody types into. See the SFC's `LOOK LIKE A FIELD` block for the three
+          cues and why each one is there. The `p.` / `стр.` prefix is part of the
+          `<label>`, so tapping the word focuses the number.
 
           It is a FIELD and not a `<select>` of forty-six options, and the deciding
           number is measured rather than argued: a select carrying one `<option>` per
@@ -475,19 +563,25 @@ function step(delta: number): void {
             t('mv.gallery.mobilePage', { page: store.page, pages: store.pageCount })
           }}</span>
 
-          <input
-            class="gv-pagination__compact-page"
-            data-testid="gallery-page-picker"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            enterkeyhint="go"
-            :value="draft"
-            :aria-label="pickerLabel"
-            :disabled="busy"
-            @input="onInput"
-            @change="commitDraft"
-          />
+          <label class="gv-pagination__field">
+            <span class="gv-pagination__field-hint" aria-hidden="true">{{
+              t('mv.gallery.pagerFieldHint')
+            }}</span>
+            <input
+              class="gv-pagination__compact-page"
+              data-testid="gallery-page-picker"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              enterkeyhint="go"
+              :value="draft"
+              :aria-label="pickerLabel"
+              :disabled="busy"
+              @input="onInput"
+              @change="commitDraft"
+              @keydown="onKeydown"
+            />
+          </label>
 
           <span class="gv-pagination__compact-total" aria-hidden="true">/ {{ store.pageCount }}</span>
         </span>
@@ -588,6 +682,38 @@ function step(delta: number): void {
             <path d="M6 18l6-6-6-6" />
           </svg>
         </button>
+
+        <!--
+          THE SAME FIELD, FOR THE STRIP — after `Next`, and shown by the same 860px
+          line that brings the number row back. `display: none` in the base cascade,
+          `inline-flex` inside that block; see the SFC's `THE STRIP GETS ONE TOO`
+          note for the measured notch arithmetic that says it fits there. It shares
+          `draft` and all three handlers with the compact field above, and the two can
+          never both be on screen.
+
+          The visible total is NOT repeated here: the number row already ends on the
+          last page, and `/ 46` beside a strip that just printed `46` would be the
+          same fact twice.
+        -->
+        <label class="gv-pagination__field gv-pagination__strip-field">
+          <span class="gv-pagination__field-hint" aria-hidden="true">{{
+            t('mv.gallery.pagerFieldHint')
+          }}</span>
+          <input
+            class="gv-pagination__strip-page"
+            data-testid="gallery-page-picker-strip"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            enterkeyhint="go"
+            :value="draft"
+            :aria-label="pickerLabel"
+            :disabled="busy"
+            @input="onInput"
+            @change="commitDraft"
+            @keydown="onKeydown"
+          />
+        </label>
       </div>
     </div>
   </nav>

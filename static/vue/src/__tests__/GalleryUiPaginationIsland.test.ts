@@ -569,7 +569,11 @@ describe('pager notch · one silhouette, derived from the pager\'s own box', () 
 describe('pager states · compact `⟨ 7 / 42 ⟩` at rest, the full row when there is room', () => {
   it('declares the breakpoint once and the `@media` literal agrees with it', () => {
     // A custom property is NOT resolved in an `@media` condition, so the line is
-    // written out. This is the assertion that stops the two copies drifting.
+    // written out. This is the assertion that stops the two copies drifting — and it
+    // is still ONE line: the strip's page field arrives with the numbers, because the
+    // notch's measured worst case leaves 30px of slack at 860 (see
+    // `GalleryPaginationJump.test.ts`). A second line here would be a band with a
+    // number row and no field.
     const declared = declaration(base('.gv-pagination'), '--gv-pager-wide')
     expect(declared).toBe('860px')
     expect(mediaWidths()).toEqual(['860'])

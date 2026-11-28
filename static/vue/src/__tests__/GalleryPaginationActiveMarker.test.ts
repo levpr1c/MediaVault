@@ -145,12 +145,17 @@ describe('active page · the fill is a TONE of the palette, not a slab of it', (
     expect(slabs.filter((value) => /^var\(--v2c-primary[,\s]/.test(value))).toEqual([])
   })
 
-  it('the two remaining full-strength fills are a NAMED list, not an oversight', () => {
+  it('the one remaining full-strength fill is a NAMED list, not an oversight', () => {
     // Every rule in the sheet that still fills with a solid `--v2c-primary`, by
-    // selector. The compact chip is a different control at a different width (see the
-    // `[aria-current='page']` WHY block) and the sweep bar is the hover affordance on
-    // the forty-one numbers that are not current. Asserting the exact list means a
-    // THIRD one cannot appear without this row failing.
+    // selector. The sweep bar is the hover affordance on the forty-one numbers that
+    // are not current. Asserting the exact list means a SECOND one cannot appear
+    // without this row failing.
+    //
+    // `.gv-pagination__compact-page` USED to be the other member, and it left on
+    // 2026-11-29 (second pass): a saturated plate is the exact shape of the page chip
+    // it replaced, so nobody read it as a field («может имеет поле, В КОТОРОЕ Я МОГУ
+    // ВВЕСТИ ЦИФРУ»). It now wears `--input-bg` / `--input-border`, the pair the
+    // search field spends, with `--v2c-on-surface` digits.
     const carriers: string[] = []
     for (const m of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const body = m[2] as string
@@ -164,10 +169,7 @@ describe('active page · the fill is a TONE of the palette, not a slab of it', (
         )
       }
     }
-    expect(carriers).toEqual([
-      '.gv-pagination__compact-page',
-      '.gv-pagination__num.fx-underline::after',
-    ])
+    expect(carriers).toEqual(['.gv-pagination__num.fx-underline::after'])
   })
 
   it('has a visible edge, spent on the border the resting state already carries', () => {

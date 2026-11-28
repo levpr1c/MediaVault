@@ -8,18 +8,21 @@
  * parameter:
  *
  *   GET  /api/gallery?...&comics_scope=exclude   (always — the Files tab)
- *   GET  /api/tagfetch/untagged?...&include_comics=false   (always)
- *   POST /api/tagfetch/retry  { paths | state+folder, include_comics: false }
+ *   GET  /api/tagfetch/untagged?...&include_comics=false   (the default scope)
+ *   POST /api/tagfetch/retry  { paths | state+folder, include_comics: <scope> }
  *
  * What is worth pinning:
  *   · the Files tab asks for `comics_scope=exclude` on EVERY request, including
  *     the ones a toolbar switch triggers — the untagged-only filter narrows the
  *     same set and must not be able to widen it back;
- *   · tagfetch has no switch: the exclusion is a constant of the query and of
- *     every retry body shape, so a run cannot enqueue a page the list never shows;
- *   · the headline counts are the response's `counts`. The stub answers 0 while
- *     the page still carries 2 rows — that gap is the proof that nothing is
- *     recounted locally, and that the comic-page scope is never requested.
+ *   · tagfetch's queue defaults to OUT (owner's rule, 2026-11-25), but the scope
+ *     is not a constant of the query any more (2026-11-28): the strip states it
+ *     and can widen it, and BOTH the listing and every retry body shape follow
+ *     the flag that was asked for, so a run cannot enqueue a page the list never
+ *     shows;
+ *   · the headline counts are the response's `counts`. The stub answers 0 for
+ *     the default scope while the page still carries 2 rows — that gap is the
+ *     proof that nothing is recounted locally.
  *
  * happy-dom has no layout: nothing here proves geometry or paint.
  */
@@ -32,7 +35,7 @@ import TagManagerView from '../content-mgmt/views/TagManagerView.vue'
 import UntaggedSection from '../content-mgmt/components/tagfetch/UntaggedSection.vue'
 import { createContentMgmtRouter } from '../content-mgmt/router'
 import { resetSfwForTests } from '../shared/sfw'
-import { resetUntaggedForTests } from '../content-mgmt/composables/useUntagged'
+import { resetUntaggedForTests, useUntagged } from '../content-mgmt/composables/useUntagged'
 
 type Call = { url: string; init?: RequestInit }
 
@@ -265,17 +268,29 @@ function headline(w: VueWrapper): number {
   return Number(w.findAll('.tu-state-n')[0]!.text())
 }
 
-describe('UntaggedSection — comic pages are never asked for', () => {
-  it('states the exclusion in the request and offers no control to undo it', async () => {
+describe('UntaggedSection — comic pages are out by default, and the scope is on the wire', () => {
+  it('asks for include_comics=false when the scope was never widened', async () => {
     const calls = installUntaggedFetch()
     const w = await mountSection()
 
-    // The owner's rule: «тут не должны быть страницы комиксов». It is a
-    // constant of the query, not a preference.
+    // The owner's default: «тут не должны быть страницы комиксов». The switch
+    // that widens it lives on the landing's strip, not in this list.
     expect(param(lastUntagged(calls), 'include_comics')).toBe('false')
-    expect(w.find('[data-testid="tu-include-comics"]').exists()).toBe(false)
     // The comic-page scope would have said 1251; the asked-for one says 0.
     expect(headline(w)).toBe(0)
+  })
+
+  it('follows the widened scope in the request AND in the numbers', async () => {
+    const calls = installUntaggedFetch()
+    const w = await mountSection()
+    expect(headline(w)).toBe(0)
+
+    useUntagged().setIncludeComics(true)
+    await flushPromises()
+
+    expect(param(lastUntagged(calls), 'include_comics')).toBe('true')
+    // The server's counts for THAT scope, not a local recount: 1251 comic pages.
+    expect(headline(w)).toBe(1251)
   })
 
   it('prints the response`s counts with the same rows in the page', async () => {
@@ -289,19 +304,32 @@ describe('UntaggedSection — comic pages are never asked for', () => {
     expect(w.findAll('.tu-state-n')[2]!.text()).toBe('0')
   })
 
-  it('carries include_comics:false on the retry-all body', async () => {
+  it('carries the CURRENT scope on the retry-all body — both directions', async () => {
     const calls = installUntaggedFetch()
     const w = await mountSection()
 
     calls.length = 0
     await w.find('[data-testid="tu-retry-all"]').trigger('click')
     await flushPromises()
-
-    const post = calls.find(c => c.url === '/api/tagfetch/retry')
+    let post = calls.find(c => c.url === '/api/tagfetch/retry')
     expect(JSON.parse(String(post?.init?.body))).toEqual({
       state: 'all',
       folder: '',
       include_comics: false,
+    })
+
+    // Widen the scope, and the derived body must widen with it: a retry cannot
+    // target a narrower set than the list it was launched from.
+    calls.length = 0
+    useUntagged().setIncludeComics(true)
+    await flushPromises()
+    await w.find('[data-testid="tu-retry-all"]').trigger('click')
+    await flushPromises()
+    post = calls.find(c => c.url === '/api/tagfetch/retry')
+    expect(JSON.parse(String(post?.init?.body))).toEqual({
+      state: 'all',
+      folder: '',
+      include_comics: true,
     })
   })
 

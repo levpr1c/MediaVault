@@ -15,7 +15,15 @@ import type { AuthStatusResponse } from '../portal/store'
  * (d) route pills carry href.
  * (e) click tile again → deselects, shows all-apps panel.
  * (f) visibleGroups in all-apps panel excludes locked sections.
+ * (m) PHONE (≤599.98px): the card itself carries its destinations as real
+ *     links, gated by the same `visibleRoutes()`, with no description and no
+ *     count chip. The DOM tests below fail the moment the links leave the
+ *     card; `phone card CSS` reads the real stylesheet for the 44px floor and
+ *     the wrapping grid, so deleting the rule fails too.
  * ═══════════════════════════════════════════════════════════ */
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 interface MockResponse {
   ok: boolean
@@ -99,6 +107,32 @@ function mountHome(auth: AuthStatusResponse = adminAuth): ReturnType<typeof moun
       plugins: [MotionPlugin, i18n],
     },
   })
+}
+
+/** Phone branch: `useMediaQuery` reads `window.matchMedia`, so the viewport is
+ *  faked the way every other suite in this repo fakes it — never by width. */
+function stubViewport(isPhone: boolean): void {
+  vi.stubGlobal(
+    'matchMedia',
+    (query: string) => ({
+      matches: isPhone && query.includes('599.98'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  )
+}
+
+async function mountPhoneHome(auth: AuthStatusResponse = adminAuth): Promise<ReturnType<typeof mount>> {
+  stubViewport(true)
+  const wrapper = mountHome(auth)
+  await flushPromises()
+  await nextTick()
+  return wrapper
 }
 
 describe('HomeApp', () => {
@@ -325,3 +359,144 @@ describe('HomeApp', () => {
     expect(wrapper.find('.v2c-portal-badge').text()).toContain('MediaVault')
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════
+ * (m) PHONE — the card exposes its destinations, not a count.
+ *
+ * Measured cause (2026-11-28): on a 390px viewport all four cards rendered
+ * `desc` + «4 доступно» and nothing tappable; the only links lived in the
+ * panel below. The card now renders `<a href>` per destination.
+ * ═══════════════════════════════════════════════════════════════ */
+
+describe('HomeApp on a phone', () => {
+  it('(m1) renders the four section cards as non-button containers', async () => {
+    const wrapper = await mountPhoneHome(adminAuth)
+
+    const cards = wrapper.findAll('.v2c-tile--phone')
+    expect(cards).toHaveLength(4)
+    for (const card of cards) {
+      expect(card.element.tagName).toBe('DIV')
+      // A link inside a <button> never activates — the whole point of the split.
+      expect(card.findAll('button')).toHaveLength(0)
+    }
+    expect(wrapper.findAll('button a')).toHaveLength(0)
+  })
+
+  it('(m2) MediaVault card carries all four destinations as real links', async () => {
+    const wrapper = await mountPhoneHome(adminAuth)
+
+    const links = wrapper.findAll('.v2c-tile--phone')[0].findAll('a.v2c-route')
+    expect(links.map((l) => l.attributes('href'))).toEqual([
+      '/mediavault/gallery',
+      '/mediavault/comics',
+      '/mediavault/search',
+      '/mediavault/new',
+    ])
+    expect(links.map((l) => l.find('.v2c-route-label').text())).toEqual([
+      'Gallery',
+      'Comics',
+      'Search',
+      "What's new",
+    ])
+  })
+
+  it('(m3) Content Management card carries its four destinations', async () => {
+    const wrapper = await mountPhoneHome(adminAuth)
+
+    const links = wrapper.findAll('.v2c-tile--phone')[1].findAll('a.v2c-route')
+    expect(links.map((l) => l.attributes('href'))).toEqual([
+      '/content-mgmt/tags',
+      '/content-mgmt/tag-categories',
+      '/content-mgmt/comics',
+      '/content-mgmt/tagfetch',
+    ])
+  })
+
+  it('(m4) description and "N available" chip are gone on the phone', async () => {
+    const wrapper = await mountPhoneHome(adminAuth)
+
+    expect(wrapper.findAll('.v2c-tile--phone .v2c-desc')).toHaveLength(0)
+    expect(wrapper.findAll('.v2c-tile--phone .v2c-chip')).toHaveLength(0)
+  })
+
+  it('(m5) a route the user cannot open is not rendered as a link', async () => {
+    const wrapper = await mountPhoneHome(userAuth)
+
+    const cards = wrapper.findAll('.v2c-tile--phone')
+    // view-only: gallery survives, comics/search/new do not.
+    expect(cards[0].findAll('a.v2c-route').map((l) => l.attributes('href'))).toEqual([
+      '/mediavault/gallery',
+    ])
+    // content needs tag / comics-edit → the card stays locked, no links at all.
+    expect(cards[1].findAll('a.v2c-route')).toHaveLength(0)
+    expect(cards[1].find('.v2c-routes').exists()).toBe(false)
+    expect(cards[1].find('.v2c-lock').text()).toContain('No access')
+    // admin needs the admin perm.
+    expect(cards[2].findAll('a.v2c-route')).toHaveLength(0)
+    // settings needs none.
+    expect(cards[3].findAll('a.v2c-route').map((l) => l.attributes('href'))).toEqual(['/settings'])
+
+    const rendered = wrapper.findAll('a').map((l) => l.attributes('href'))
+    expect(rendered).not.toContain('/mediavault/comics')
+    expect(rendered).not.toContain('/mediavault/search')
+    expect(rendered).not.toContain('/content-mgmt/tags')
+    expect(rendered).not.toContain('/admin')
+  })
+
+  it('(m6) moderator keeps every link except the admin panel', async () => {
+    const wrapper = await mountPhoneHome(moderatorAuth)
+
+    const rendered = wrapper.findAll('a.v2c-route').map((l) => l.attributes('href'))
+    expect(rendered).toContain('/mediavault/gallery')
+    expect(rendered).toContain('/content-mgmt/tagfetch')
+    expect(rendered).toContain('/settings')
+    expect(rendered).not.toContain('/admin')
+  })
+
+  it('(m7) desktop keeps the old card: button, description, chip, no links', async () => {
+    stubViewport(false)
+    const wrapper = mountHome(adminAuth)
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.findAll('.v2c-tile--phone')).toHaveLength(0)
+    const tiles = wrapper.findAll('.v2c-tile')
+    expect(tiles).toHaveLength(4)
+    expect(tiles[0].element.tagName).toBe('BUTTON')
+    expect(tiles[0].find('.v2c-desc').exists()).toBe(true)
+    expect(tiles[0].find('.v2c-chip').text()).toContain('4 available')
+    expect(tiles[0].findAll('a')).toHaveLength(0)
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════
+ * (m-CSS) The stylesheet half. happy-dom has no layout engine, so these read
+ * the real file: a 44px touch floor and a wrapping grid cannot be proven by
+ * rendering here, only by the declarations that produce them.
+ * ═══════════════════════════════════════════════════════════════ */
+
+describe('phone card CSS', () => {
+  const CSS = readFileSync(join('src', 'portal', 'style.css'), 'utf8')
+
+  function block(selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const m = CSS.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+    expect(m, `style.css must define ${selector}`).toBeTruthy()
+    return m![1]!
+  }
+
+  it('(m8) every destination link is at least 44px tall', () => {
+    expect(block('.v2c-route')).toMatch(/min-height:\s*44px/)
+  })
+
+  it('(m9) the grid wraps instead of scrolling sideways', () => {
+    const routes = block('.v2c-routes')
+    expect(routes).toMatch(/grid-template-columns:\s*repeat\(auto-fit/)
+    expect(routes).not.toMatch(/overflow-x/)
+  })
+
+  it('(m10) the desktop quick-access panel is hidden on phones only', () => {
+    expect(CSS).toMatch(/@media \(max-width: 599\.98px\)\s*\{\s*\.v2c-panel\s*\{\s*display:\s*none/)
+  })
+})
+

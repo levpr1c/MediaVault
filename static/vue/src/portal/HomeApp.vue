@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { motion, AnimatePresence, MotionConfig } from 'motion-v'
 import { PhArrowRight, PhLock } from '@phosphor-icons/vue'
 import PortalToolbar from './PortalToolbar.vue'
 import WarningBanner from './WarningBanner.vue'
 import BrandWordmark from '../shared/BrandWordmark.vue'
+import { useMediaQuery } from '../composables/useMediaQuery'
 import { SECTIONS, visibleRoutes, sectionVisible, type Section, type AppRoute } from './routes'
 import { initPortalStore } from './store'
 
@@ -52,7 +53,24 @@ const panelGroups = computed(() => {
 
 const visibleGroups = computed(() => SECTIONS.filter(sectionVisible))
 
-/** Merged groups for the "all apps" view — admin + settings become one. */
+/* ---------- phone layout ----------
+   PHONE (2026-11-28). На телефоне плитка больше не одна кнопка: владелец
+   смотрел на «4 доступно» и не мог никуда нажать. Ниже 600px плитка — обычная
+   карточка, а её НАЗНАЧЕНИЯ — настоящие <a href>, поэтому карточка не может
+   остаться <button> (вложенная ссылка внутри кнопки не активируется).
+
+   Граница — 599.98px, та же, что у остального приложения; в CSS она же закры-
+   вает `.v2c-panel` (см. блок PHONE HOME в конце style.css). Ширина читается
+   через matchMedia, никогда через window.innerWidth. */
+const isPhone = useMediaQuery('(max-width: 599.98px)')
+
+/** Панель быстрого доступа — поверхность десктопа. На телефоне все назначения
+ *  уже стоят кнопками в самой карточке, поэтому выбор подсветил бы карточку и
+ *  открыл список тех же ссылок ниже. Сбрасываем выбор при переходе в телефон. */
+watch(isPhone, (phone) => {
+  if (phone) selected.value = null
+})
+
 const allGroups = computed(() => {
   const result: Array<{ id: string; label: string; routes: AppRoute[]; accent: string }> = []
   const normal = visibleGroups.value.filter((s) => !MANAGEMENT_IDS.has(s.id))
@@ -167,10 +185,50 @@ function containerToken(s: Section): string {
     <main class="v2c-main">
       <!-- Tile grid (2x2 with parallax) -->
       <div ref="gridEl" class="v2c-grid" :style="{ transform: `translate(${px}px, ${py}px)` }">
-        <AnimatePresence>
+        <!-- v-if/v-else по ширине, а не «одна разметка на оба случая»: на
+             телефоне плитка содержит <a href>, а ссылка внутри <button> не
+             активируется ни в одном браузере. Поэтому телефонная плитка —
+             <div>, а десктопная остаётся <button> байт-в-байт как была. -->
+        <template v-for="(section, i) in SECTIONS" :key="section.id">
+          <!-- PHONE: карточка-раздел, назначения — кнопки -->
+          <motion.div
+            v-if="isPhone"
+            class="v2c-tile v2c-tile--phone"
+            :class="{ 'v2c-tile--locked': !sectionVisible(section) }"
+            :style="{
+              '--v2c-accent': accentToken(section),
+              '--v2c-container': containerToken(section),
+            }"
+            :initial="{ opacity: 0, y: 34, scale: 0.9 }"
+            :animate="{ opacity: 1, y: 0, scale: 1 }"
+            :transition="{ type: 'spring', stiffness: 210, damping: 21, delay: 0.08 + i * 0.09 }"
+          >
+            <div class="v2c-tile-head">
+              <div class="v2c-icon-box">
+                <component :is="section.icon" :size="24" :weight="'duotone'" />
+              </div>
+              <h3 class="v2c-name">{{ t(section.nameKey) }}</h3>
+            </div>
+
+            <!-- Описание (descKey) и чип «N доступно» сняты намеренно: место
+                 отдано самим назначениям, а число доступных теперь видно по
+                 числу кнопок. -->
+            <nav v-if="visibleRoutes(section).length" class="v2c-routes" :aria-label="t(section.nameKey)">
+              <a v-for="r in visibleRoutes(section)" :key="r.id" class="v2c-route" :href="r.href">
+                <component :is="r.icon" :size="18" :weight="'duotone'" class="v2c-route-ico" />
+                <span class="v2c-route-label">{{ t(r.labelKey) }}</span>
+              </a>
+            </nav>
+
+            <div v-if="!sectionVisible(section)" class="v2c-lock v2c-lock--phone">
+              <PhLock :size="18" :weight="'duotone'" />
+              <span>{{ t('portal.locked') }}</span>
+            </div>
+          </motion.div>
+
+          <!-- DESKTOP / TABLET (≥600px): whole card is one button -->
           <motion.button
-            v-for="(section, i) in SECTIONS"
-            :key="section.id"
+            v-else
             class="v2c-tile"
             :class="{
               'v2c-tile--locked': !sectionVisible(section),
@@ -222,7 +280,7 @@ function containerToken(s: Section): string {
               <span>{{ t('portal.locked') }}</span>
             </div>
           </motion.button>
-        </AnimatePresence>
+        </template>
       </div>
 
       <!-- Quick-access panel / All apps panel -->

@@ -3014,6 +3014,153 @@ html.page-hidden .grain {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
+   PHONE HOME (2026-11-28) — карточка раздела показывает СВОИ НАЗНАЧЕНИЯ.
+
+   Владелец на телефоне видел четыре высокие карточки с описанием и чипом
+   «4 доступно» — и ни одной кнопки, по которой можно пойти. Описание он
+   разрешил принести в жертву.
+
+   Поэтому ниже 600px HomeApp.vue рендерит не `<button class="v2c-tile">`, а
+   `<div class="v2c-tile v2c-tile--phone">` с шапкой (иконка + имя) и `<nav>`
+   из настоящих `<a href>` — те же href, что и у пилюль панели быстрого
+   доступа, и отфильтрованные тем же `visibleRoutes()`. Ссылка внутри
+   `<button>` не активируется, поэтому ветка и разная — не косметика.
+
+   Чип «N доступно» на телефоне НЕ рисуется: он повторял бы число кнопок.
+   Описание (descKey) тоже не рисуется — место отдано кнопкам.
+
+   Всё это — ПОСЛЕ HOME-FREEZE-END: замороженный регион байт-в-байт цел, а
+   правила действуют только на классы, которых в замороженной разметке нет
+   (`.v2c-tile--phone` и компания существуют только на телефоне). Поэтому и
+   медиазапрос здесь не нужен — кроме `.v2c-panel` ниже, который на десктопе
+   жив и обязан остаться живым.
+
+   Геометрия: кнопка — минимум 44px по высоте (палец), сетка `auto-fit`
+   переносит строки вместо горизонтальной прокрутки: на 390px это два
+   столбца по ~155px, на 320px — один во всю ширину.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/* Замороженный `.v2c-tile` — это кнопка с padding 26/24 и колонкой gap 8.
+   Телефонная карточка — контейнер: поле ушло внутрь шапки и сетки кнопок. */
+.v2c-tile--phone {
+  padding: 0;
+  gap: 0;
+  align-items: stretch;
+}
+
+.v2c-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 16px 12px;
+}
+
+/* 44px — та же планка, что у кнопок ниже: шапка не управляет ничем, но
+   держит вертикальный ритм карточки. */
+.v2c-tile-head .v2c-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.v2c-tile-head .v2c-name {
+  margin-top: 0;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.v2c-routes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 8px;
+  padding: 0 16px 16px;
+  /* Выше углового градиента `.v2c-tile::before` (z-index 1), ниже замка. */
+  position: relative;
+  z-index: 2;
+}
+
+/* Настоящая ссылка: тап, средний клик и долгое нажатие — поведение браузера. */
+.v2c-route {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--v2c-surface-container);
+  border: 1px solid color-mix(in srgb, var(--v2c-accent) 10%, transparent);
+  color: var(--v2c-on-surface);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.v2c-route:hover,
+.v2c-route:active {
+  background: var(--v2c-surface-container-high);
+  border-color: color-mix(in srgb, var(--v2c-accent) 24%, transparent);
+}
+
+/* Иконка — не акцент: сырой secondary в светлой теме даёт 2.4:1 на
+   #f0f0f8. Те же чернила, что у иконок пилюль панели быстрого доступа. */
+.v2c-route-ico {
+  flex: none;
+  color: var(--v2c-on-surface-variant);
+}
+
+.v2c-route-label {
+  min-width: 0;
+}
+
+.v2c-route:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--v2c-primary) 72%, var(--v2c-on-surface));
+  outline-offset: 2px;
+  background: var(--v2c-surface-container-high);
+}
+
+/* Замок. Замороженный `.v2c-lock` — абсолютная накладка на всю карточку,
+   рассчитанная на 205px десктопной плитки. На телефонной карточке высотой 74px
+   она наезжала на имя раздела (замерено в Firefox 390x844 на живом бандле), а
+   `opacity: 0.45` всего тайла делала «Нет доступа» ещё и бледным. Поэтому на
+   телефоне замок встаёт в поток строкой под шапкой, а гасится ТОЛЬКО шапка. */
+.v2c-lock--phone {
+  position: static;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 16px 16px;
+  background: none;
+  font-size: 12px;
+}
+
+.v2c-tile--phone.v2c-tile--locked {
+  opacity: 1;
+  filter: none;
+}
+
+.v2c-tile--phone.v2c-tile--locked .v2c-tile-head {
+  opacity: 0.55;
+  filter: saturate(0.5);
+}
+
+/* Десктопный красный ореол проходит через `opacity: 0.45` всей плитки; на
+   телефоне гасится только шапка, поэтому ореол пришлось бы притушить здесь же,
+   иначе на 74px карточке он читается как артефакт отрисовки. */
+.v2c-tile--phone.v2c-tile--locked::after {
+  opacity: 0.4;
+}
+
+/* Панель быстрого доступа — поверхность десктопа. На телефоне назначения уже
+   стоят кнопками в карточках, и панель показала бы те же ссылки второй раз. */
+@media (max-width: 599.98px) {
+  .v2c-panel {
+    display: none;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
    SETUP + LOGIN — closing block (2026-11-09)
    Appended last on purpose: these are overrides of primitives declared earlier
    (.portal-error), and the reduce-motion gate must be the LAST media query in

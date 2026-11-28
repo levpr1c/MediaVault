@@ -230,7 +230,9 @@ describe('SettingsApp', () => {
     expect(header.find('.app-brand .brand-wordmark').text()).toBe('MediaVault')
 
     const actions = header.get('.app-actions')
-    expect(actions.findAll('button').length).toBe(2)
+    // Тема + язык + телефонный триггер (`⋯`). Порядок не сместился: язык —
+    // второй button в `.app-actions`.
+    expect(actions.findAll('button').length).toBe(3)
     expect(actions.find('a[href="/"]').exists()).toBe(true)
 
     await actions.findAll('button')[1]!.trigger('click')

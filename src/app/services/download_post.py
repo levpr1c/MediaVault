@@ -208,8 +208,13 @@ async def fetch_original(
     boolean above — is what makes a rebinding answer unable to redirect the
     fetch; the boolean is only the cheap pre-check that yields `blocked_url`
     instead of a transport error.
+
+    With an http(s) proxy the NAME has to reach the proxy (the CONNECT target
+    is the name, and httpcore takes the TLS server name from the same host),
+    so the proxy resolves it itself. The gate then refuses any host outside
+    `app.config.TRUSTED_PROXY_HOSTS` — an honest `blocked_url`, never a hang.
     """
-    if validate_url and not await _url_allowed(file_url):
+    if validate_url and not await _url_allowed(file_url, settings):
         raise DownloadError('blocked_url')
     headers = {'User-Agent': UA}
     if referer:
@@ -242,16 +247,22 @@ async def fetch_original(
     return written
 
 
-async def _url_allowed(url: str) -> bool:
+async def _url_allowed(url: str, settings: dict | None = None) -> bool:
     """Run the project's one SSRF gate in a thread (it resolves DNS).
 
     Imported lazily because ``services/download_original`` imports this module:
     the gate keeps living there (that file is the security boundary and three
     other modules import it from there), the *call* is shared here.
-    """
-    from .download_original import _validate_download_url
 
-    return await asyncio.to_thread(_validate_download_url, url)
+    Two questions, two answers: the gate asks "is the NAME public", and the
+    proxy policy asks "may the configured PROXY resolve that name itself" —
+    an http(s) proxy does, and then the name must be one the app trusts.
+    """
+    from .download_original import _url_may_be_proxied, _validate_download_url
+
+    if not await asyncio.to_thread(_validate_download_url, url):
+        return False
+    return _url_may_be_proxied(url, settings)
 
 # ── Запись строки ─────────────────────────────────────────────────────────
 

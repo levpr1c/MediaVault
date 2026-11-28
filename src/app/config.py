@@ -523,6 +523,107 @@ def safe_http_url(url: str) -> str:
 # general post-connect peer check is not available through httpx's public
 # surface. Pinning the address is strictly stronger: the wrong host is never
 # dialled at all.
+#
+# ── BUT the pin only works if WE open the socket ────────────────────────────
+#
+# A proxy changes WHO resolves the name, and each class resolves differently
+# (measured against httpx 0.28.1 / httpcore 1.0.9, see the tests):
+#
+# * socks5 / socks5h — the SOCKS tunnel carries the ADDRESS when the URL holds
+#   an IP literal (socksio encodes it as ATYP=1). The name then survives ONLY in
+#   the `Host:` header and in the TLS SNI. So a SOCKS proxy is pinned exactly
+#   like a direct connection and NEVER receives the hostname.
+#   `socks5h` ("the proxy resolves it") is therefore run in the `socks5` mode
+#   here — WE resolve, the proxy is handed the address. The gate resolves the
+#   name locally anyway, so remote DNS bought nothing and cost the pin.
+# * http / https — the CONNECT target is the NAME (`CONNECT host:port`), and
+#   httpcore takes the TLS server name from the same URL host
+#   (`httpcore/_async/http_proxy.py`), so the address cannot be substituted for
+#   an `https://` origin: the certificate would stop matching. For an `http://`
+#   origin there is no TLS — the absolute-form request URI carries the address
+#   and `Host:` carries the name, so it is pinned like a direct connection.
+#
+# An HTTP(S) proxy that must resolve the name ITSELF gets a name only for the
+# hosts this app trusts (`TRUSTED_PROXY_HOSTS`); anything else is refused
+# BEFORE a socket is opened, because "the name is public" would then be a
+# statement about the name and not about the socket.
+
+
+#: Nobody but us resolves the name.
+PROXY_CLASS_DIRECT = 'direct'
+#: We resolve it; the proxy is handed the ADDRESS.
+PROXY_CLASS_SOCKS = 'socks'
+#: The proxy resolves the NAME itself.
+PROXY_CLASS_HTTP = 'http'
+
+_SOCKS_PROXY_SCHEMES = ('socks', 'socks5', 'socks5h')
+_HTTP_PROXY_SCHEMES = ('http', 'https')
+
+
+def proxy_class(proxy_url: str | None) -> str:
+    """Which class the configured proxy is — i.e. who resolves the NAME.
+
+    `direct` — us. `socks` — us (the address goes into the SOCKS CONNECT).
+    `http` — the proxy (the name goes into the CONNECT target).
+    """
+    scheme = urllib.parse.urlsplit(str(proxy_url or '')).scheme.lower()
+    if scheme in _SOCKS_PROXY_SCHEMES:
+        return PROXY_CLASS_SOCKS
+    if scheme in _HTTP_PROXY_SCHEMES:
+        return PROXY_CLASS_HTTP
+    return PROXY_CLASS_DIRECT
+
+
+#: Hosts whose NAME may be handed to an HTTP(S) proxy — there the proxy
+#: resolves it itself, so the local "public" verdict would be about a name and
+#: not about a socket. These are the hosts this app itself talks to (the API
+#: hosts and the CDNs the sites hand back), NOT a wildcard: an entry means
+#: "this name may be resolved by the proxy", nothing else.
+TRUSTED_PROXY_HOSTS = frozenset({
+    # yande.re — the API and the file CDN
+    'yande.re', 'files.yande.re', 'assets.yande.re',
+    # hentaichan — the DLE mirror serves pages and images from one host
+    'x9.h-chan.me', 'h-chan.me',
+    # joyreactor — GraphQL, the scraped HTML and the image CDN
+    'api.joyreactor.cc', 'joyreactor.cc', 'img10.joyreactor.cc',
+    # boorus and galleries — API hosts and the CDNs they hand back
+    'api.rule34.xxx', 'rule34.xxx', 'api-cdn.rule34.xxx',
+    'danbooru.donmai.us', 'cdn.donmai.us',
+    'nhentai.net', 'i.nhentai.net', 't.nhentai.net',
+    'api.e-hentai.org', 'e-hentai.org',
+    'e621.net', 'gelbooru.com', 'realbooru.com',
+})
+
+#: Site families whose host rotates and therefore cannot be listed one by one:
+#: the hentaichan DLE moves between mirrors (`x9.h-chan.me` → `x17.…`), and the
+#: joyreactor CDN numbers its hosts (`img10.…` → `img11.…`). A host under one
+#: of these families is as trusted as the family itself.
+TRUSTED_PROXY_HOST_SUFFIXES = ('.h-chan.me', '.joyreactor.cc')
+
+
+def trusted_proxy_host(host: str) -> bool:
+    """True when the NAME of *host* may be handed to an HTTP(S) proxy."""
+    name = str(host or '').strip().lower().rstrip('.')
+    if name in TRUSTED_PROXY_HOSTS:
+        return True
+    return any(name.endswith(suffix) for suffix in TRUSTED_PROXY_HOST_SUFFIXES)
+
+
+def proxy_may_resolve(url: str, settings: dict | None = None) -> bool:
+    """True when the proxy (if any) may be left to resolve *url*'s host itself.
+
+    Mirrors `PinnedAsyncTransport._hands_over_the_name`: a SOCKS proxy is handed
+    the ADDRESS (we pin the name), and so is an http(s) proxy for an `http://`
+    origin (the absolute-form request URI carries the address, `Host:` carries
+    the name). Only an `https://` origin through an http(s) proxy leaves the
+    name to the proxy — and then the host must be one this app trusts.
+    """
+    if proxy_class(resolve_proxy_url(settings)) != PROXY_CLASS_HTTP:
+        return True
+    parts = urllib.parse.urlsplit(str(url or ''))
+    if parts.scheme.lower() == 'http':
+        return True
+    return trusted_proxy_host(parts.hostname or '')
 
 
 class SSRFBlocked(httpx.ConnectError):
@@ -585,25 +686,62 @@ class PinnedAsyncTransport(httpx.AsyncHTTPTransport):
     URL is restored afterwards so `response.url` and every log line keep the
     name the user asked for.
 
-    An http(s) CONNECT proxy is the one case where the address is NOT pinned:
-    httpcore builds the tunnel's TLS server name from the proxied origin
-    (`_async/http_proxy.py`), so dialling an IP there breaks certificate
-    verification. Such a request is still resolved and validated here, and the
-    proxy then resolves the name itself — the residual race belongs to the
-    proxy, and it is documented rather than hidden. SOCKS proxies DO honour
-    `sni_hostname`, so they are pinned like a direct connection.
+    The proxy class decides HOW the address is pinned (see the section above):
+
+    * **direct** — the address replaces the host in the URL; `Host:` and the
+      TLS SNI stay the caller's.
+    * **SOCKS** — the same substitution, and the SOCKS CONNECT therefore
+      carries the ADDRESS (socksio encodes an IP literal as ATYP=1). The
+      proxy never receives the hostname: it travels in the `Host:` header and
+      in the TLS SNI only.
+    * **http(s) proxy** — the CONNECT target is the NAME and the TLS server
+      name is taken from the same URL host, so for an `https://` origin the
+      address cannot be substituted at all. Such a request is refused unless
+      the host is on `TRUSTED_PROXY_HOSTS`; with it, the proxy resolves the
+      name itself and the residual race belongs to the proxy — it is
+      documented rather than hidden. For an `http://` origin there is no TLS:
+      the absolute-form request URI carries the address and `Host:` carries
+      the name, so it is pinned like a direct connection.
     """
 
     def __init__(self, *, proxy: str | None = None, **kwargs) -> None:
         super().__init__(proxy=proxy, **kwargs)
-        scheme = urllib.parse.urlsplit(str(proxy or '')).scheme.lower()
-        self._pin_address = scheme not in ('http', 'https')
+        self._proxy_class = proxy_class(proxy)
+
+    def _hands_over_the_name(self, host: str, scheme: str) -> bool:
+        """True when the proxy must be handed the NAME — and so resolves it.
+
+        * direct / SOCKS — never. The address goes into the URL, so the SOCKS
+          CONNECT carries the ADDRESS (socksio encodes an IP literal as ATYP=1)
+          and the proxy never learns the name: it travels in the `Host:` header
+          and in the TLS SNI only.
+        * HTTP(S) proxy — for an `http://` origin there is no TLS: the
+          absolute-form request URI carries the address and `Host:` carries the
+          name, so the address is pinned there too. For an `https://` origin the
+          CONNECT target AND the TLS server name are the name (httpcore takes
+          the server name from the URL host), so the address cannot be
+          substituted without breaking certificate verification — the proxy
+          resolves the name itself.
+        """
+        if self._proxy_class != PROXY_CLASS_HTTP:
+            return False
+        return scheme != 'http'
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         host = request.url.host
         port = request.url.port
+        hands_over_name = self._hands_over_the_name(host, request.url.scheme)
+        if hands_over_name and not trusted_proxy_host(host):
+            # The proxy would resolve the NAME itself: the gate's "public"
+            # verdict would be about a name, not about the socket. Refuse
+            # BEFORE any DNS lookup and before any socket — an honest
+            # `blocked_url`, never a hang.
+            raise SSRFBlocked(f'proxy may not resolve {host!r}')
         addresses = await asyncio.to_thread(resolve_public_addresses, host, port)
-        if not self._pin_address:
+        if hands_over_name:
+            # The name must reach the proxy (it is the CONNECT target and the
+            # TLS server name), so the URL keeps it; the local resolution above
+            # stays a cheap pre-check.
             return await super().handle_async_request(request)
 
         original_url = request.url

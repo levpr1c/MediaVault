@@ -61,7 +61,7 @@ from ..config import (
 )
 from ..database import get_async_session
 from ..logging_setup import get_logger
-from .download_original import _validate_download_url
+from .download_original import _url_may_be_proxied, _validate_download_url
 from .media_helpers import compute_dhash, get_image_dimensions
 from .trash import restore as restore_from_trash
 from .trash import trash_file
@@ -529,9 +529,14 @@ async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
     The boolean gate below is a pre-check; the connection is pinned by
     `config.PinnedAsyncTransport` (resolve once, validate every answer, dial that
     address), so a DNS answer that flips to a private address between the gate
-    and the socket cannot redirect this fetch.
+    and the socket cannot redirect this fetch. The second check is the PROXY
+    one: with an http(s) proxy the NAME goes to the proxy and the proxy
+    resolves it — such a host must be one the app trusts
+    (`config.TRUSTED_PROXY_HOSTS`), otherwise the fetch is refused.
     """
     if not (await asyncio.to_thread(_validate_download_url, url)):
+        raise _Refused('blocked_url')
+    if not _url_may_be_proxied(url, settings):
         raise _Refused('blocked_url')
 
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix='.mv-original-', suffix='.part')

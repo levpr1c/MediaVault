@@ -25,6 +25,7 @@ JSON on every probe; the only refusal observed was the UA-less 404 above.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import time
 from collections.abc import Callable
@@ -33,7 +34,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.config import HTTP_TIMEOUT_MEDIUM, UA, pinned_transport
+from app.config import HTTP_TIMEOUT_MEDIUM, UA, SSRFBlocked, pinned_transport
 from app.logging_setup import get_logger
 
 from .errors import (
@@ -64,14 +65,22 @@ MIN_INTERVAL = 0.5
 UrlGuard = Callable[[str], bool]
 
 
-def _public_url_only(url: str) -> bool:
-    """SSRF gate: True only for http(s) URLs resolving to public addresses."""
-    # Lazy import: ``app.services.download_original`` pulls the DB layer, which a
-    # backend must not touch at import time (tests/conftest.py patches the DB
-    # path before any ``app`` import).
-    from app.services.download_original import _validate_download_url
+def _public_url_only(url: str, settings: dict | None = None) -> bool:
+    """SSRF gate: True only for http(s) URLs resolving to public addresses.
 
-    return _validate_download_url(url)
+    Two questions: is the NAME public (the gate), and may the configured PROXY
+    resolve that name itself (an http(s) proxy does — the CONNECT target is
+    the name, so the host must be one the app trusts).
+
+    Lazy import: ``app.services.download_original`` pulls the DB layer, which a
+    backend must not touch at import time (tests/conftest.py patches the DB
+    path before any ``app`` import).
+    """
+    from app.services.download_original import _url_may_be_proxied, _validate_download_url
+
+    if not _validate_download_url(url):
+        return False
+    return _url_may_be_proxied(url, settings)
 
 
 class YandereTransport:
@@ -89,7 +98,11 @@ class YandereTransport:
     ) -> None:
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip('/')
         self.timeout = timeout
-        self._url_guard: UrlGuard = url_guard or _public_url_only
+        # The default guard knows the settings, because the SSRF gate also
+        # decides whether the configured PROXY may resolve the name itself.
+        self._url_guard: UrlGuard = url_guard or functools.partial(
+            _public_url_only, settings=settings,
+        )
         self._min_interval = max(0.0, min_interval)
         self._last_request_at = 0.0
         self._owns_session = session is None
@@ -156,6 +169,12 @@ class YandereTransport:
         try:
             response = await self.session.get(url, params=params)
             response.raise_for_status()
+        except SSRFBlocked as exc:
+            # The pinned transport refused BEFORE opening a socket: the host is
+            # not one this app may let the PROXY resolve (config.TRUSTED_PROXY_HOSTS)
+            # or the address is not public. Same shape as the gate's refusal.
+            log.warning('yandere.request blocked by the SSRF pin', url=url)
+            raise YandereBlockedURL('blocked URL', url=url) from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             log.debug(

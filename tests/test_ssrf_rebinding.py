@@ -11,10 +11,30 @@ name with any non-public answer, and substitutes the validated address into the
 request URL, so httpx dials a literal IP and cannot re-resolve anything. `Host:`
 and the TLS SNI name stay the caller's, so one name still answers for one origin.
 
+A PROXY changes who resolves the name, and that is the second half of the
+story, measured against httpx 0.28.1 / httpcore 1.0.9:
+
+* **socks5 / socks5h** — the SOCKS CONNECT carries the ADDRESS when the URL
+  holds an IP literal (socksio encodes it as ATYP=1). The name survives only
+  in `Host:` and in the TLS SNI, so the proxy never learns it. `socks5h` is
+  therefore run in the `socks5` mode: WE resolve, the proxy is handed the
+  address, and the "public" verdict is about the socket that opens.
+* **http / https** — the CONNECT target is the NAME and httpcore takes the TLS
+  server name from the same URL host, so an `https://` origin cannot be pinned
+  at all. Such a request is REFUSED unless the host is one the app trusts
+  (`app.config.TRUSTED_PROXY_HOSTS`) — an honest `blocked_url`, never a hang.
+  An `http://` origin has no TLS: the absolute-form request URI carries the
+  address and `Host:` carries the name, so it is pinned like a direct one.
+
 No network in this file: `httpx.AsyncHTTPTransport.handle_async_request` is
-replaced by a recorder, and DNS by a stub on the shared `socket` module (the same
-seam `tests/test_download_original_ssrf.py` uses for the gate).
+replaced by a recorder, DNS by a stub on the shared `socket` module (the same
+seam `tests/test_download_original_ssrf.py` uses for the gate), and the proxy
+doubles are loopback servers that speak just enough SOCKS5 / HTTP-proxy to
+record what they were handed.
 """
+
+import asyncio
+import time
 
 import pytest
 
@@ -47,6 +67,102 @@ def _resolver(answers):
 
     _getaddrinfo.calls = calls
     return _getaddrinfo
+
+
+def _resolver_with_proxy(answers):
+    """Same stub, but the loopback PROXY keeps resolving to loopback.
+
+    The proxy double is a real socket on 127.0.0.1, and the stub replaces
+    `socket.getaddrinfo` for the whole process — so the proxy's own lookup has
+    to be answered with 127.0.0.1, while the DESTINATION host walks the
+    scripted answers.
+    """
+    calls: list[tuple] = []
+
+    def _getaddrinfo(host, port, *args, **kwargs):
+        if host in ('127.0.0.1', 'localhost', '::1'):
+            return [(2, 1, 6, '', ('127.0.0.1', port or 0))]
+        calls.append((host, port))
+        index = min(len(calls) - 1, len(answers) - 1)
+        return [(2, 1, 6, '', (answers[index], 0))]
+
+    _getaddrinfo.calls = calls
+    return _getaddrinfo
+
+
+class _FakeProxy:
+    """A loopback SOCKS5 / HTTP-proxy double that records what it was handed.
+
+    It speaks just enough of the protocol to complete the handshake and one
+    request, and it writes down the two things the pin is about: the address
+    the tunnel was pointed at, and the request head (whose `Host:` carries the
+    name). Nothing leaves the loopback interface.
+    """
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.connects: list[dict] = []
+        self.heads: list[str] = []
+        self._server = None
+
+    @property
+    def url(self) -> str:
+        port = self._server.sockets[0].getsockname()[1]
+        scheme = 'socks5h' if self.kind == 'socks5' else 'http'
+        return f'{scheme}://127.0.0.1:{port}'
+
+    async def __aenter__(self) -> '_FakeProxy':
+        handler = self._socks if self.kind == 'socks5' else self._http
+        self._server = await asyncio.start_server(handler, '127.0.0.1', 0)
+        return self
+
+    async def __aexit__(self, *exc_info) -> None:
+        self._server.close()
+        await self._server.wait_closed()
+
+    @staticmethod
+    async def _read_head(reader) -> str:
+        data = b''
+        while b'\r\n\r\n' not in data:
+            chunk = await reader.read(1024)
+            if not chunk:
+                break
+            data += chunk
+        return data.decode('latin1')
+
+    async def _socks(self, reader, writer) -> None:
+        await reader.readexactly(2)               # version + method count
+        nmethods = (await reader.readexactly(1))[0]
+        await reader.readexactly(nmethods)
+        writer.write(b'\x05\x00')                 # "no authentication required"
+        await writer.drain()
+        header = await reader.readexactly(4)      # version, command, reserved, ATYP
+        atyp = header[3]
+        if atyp == 1:
+            address = '.'.join(str(byte) for byte in await reader.readexactly(4))
+        elif atyp == 3:
+            length = (await reader.readexactly(1))[0]
+            address = (await reader.readexactly(length)).decode()
+        else:
+            address = (await reader.readexactly(16)).hex()
+        port = int.from_bytes(await reader.readexactly(2), 'big')
+        self.connects.append({'atyp': atyp, 'address': address, 'port': port})
+        writer.write(b'\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
+        await writer.drain()
+        self.heads.append(await self._read_head(reader))
+        writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nBODY')
+        await writer.drain()
+        writer.close()
+
+    async def _http(self, reader, writer) -> None:
+        head = await self._read_head(reader)
+        self.heads.append(head)
+        if head.split('\r\n')[0].startswith('CONNECT'):
+            writer.write(b'HTTP/1.1 200 Connection established\r\n\r\n')
+        else:
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nBODY')
+        await writer.drain()
+        writer.close()
 
 
 @pytest.fixture(autouse=True)
@@ -176,19 +292,25 @@ async def test_connection_uses_the_pins_own_resolution(monkeypatch, wire, tmp_pa
 
 @pytest.mark.parametrize('module_name', ['hentaichan', 'yandere'])
 async def test_site_transport_refuses_a_rebound_answer(module_name, monkeypatch, wire):
-    """Both transports build their client through the pinned transport."""
+    """Both transports build their client through the pinned transport.
+
+    The refusal is the typed "blocked URL" error of that backend (its
+    `reason` is `blocked_url`), not a generic transport failure: the pin
+    refused before a socket was opened.
+    """
     monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver([PUBLIC_A, '127.0.0.1']))
 
     if module_name == 'hentaichan':
-        from backends.hentaichan.errors import HentaiChanUnreachable as Unreachable
+        from backends.hentaichan.errors import HentaiChanBlocked as Blocked
         from backends.hentaichan.transport import HentaiChanTransport as Transport
     else:
-        from backends.yandere.errors import YandereUnreachable as Unreachable
+        from backends.yandere.errors import YandereBlockedURL as Blocked
         from backends.yandere.transport import YandereTransport as Transport
 
     async with Transport() as transport:  # default guard: the real gate
-        with pytest.raises(Unreachable):
+        with pytest.raises(Blocked) as excinfo:
             await transport._fetch('/post/1')
+    assert excinfo.value.reason == 'blocked_url'
     assert wire == []
 
 
@@ -228,3 +350,194 @@ async def test_mutation_without_the_address_classifier_the_rebinding_download_su
 
     assert written == 4
     assert wire and wire[0]['url'] == 'https://127.0.0.1/rebind.jpg'
+
+
+# ── the proxy classes: who resolves the name ───────────────────────────────
+#
+# The doubles below are loopback servers: they record what the proxy was
+# handed, which is the only honest way to assert "the proxy never sees the
+# hostname" — the transport's own state cannot prove it.
+
+
+async def test_socks5h_proxy_is_handed_the_address_not_the_hostname(monkeypatch, tmp_path):
+    """A socks5h proxy runs in the pinned mode: the CONNECT carries the ADDRESS.
+
+    `socks5h` says "the proxy resolves the name", so the name would reach the
+    proxy — and the gate's "public" verdict would be about a name, not about a
+    socket. The pin translates it into the `socks5` mode: the tunnel is pointed
+    at the validated ADDRESS (ATYP=1), and the name survives only in `Host:`
+    and in the TLS SNI.
+    """
+    async with _FakeProxy('socks5') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A]))
+        dest = tmp_path / 'socks.jpg'
+
+        written = await _download('http://cdn.example/socks.jpg', dest)
+
+        assert written == 4
+        assert dest.read_bytes() == b'BODY'
+        # ATYP=1 is an IPv4 literal: the proxy was told WHERE to connect.
+        assert proxy.connects == [{'atyp': 1, 'address': PUBLIC_A, 'port': 80}]
+        assert 'Host: cdn.example' in proxy.heads[0]
+        assert 'cdn.example' not in proxy.connects[0]['address']
+
+
+async def test_socks5h_proxy_never_sees_a_rebound_host(monkeypatch, tmp_path):
+    """Public on the gate's lookup, loopback on the pin's: refused, no tunnel.
+
+    The proxy must not even be connected to: the pin refuses the address
+    before it writes a SOCKS request, so the name never leaves the process.
+    """
+    async with _FakeProxy('socks5') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(
+            app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A, '127.0.0.1']),
+        )
+        dest = tmp_path / 'rebind.jpg'
+
+        with pytest.raises(download_post.DownloadError, match='blocked_url'):
+            await _download('http://cdn.example/rebind.jpg', dest)
+
+        assert proxy.connects == []
+        assert proxy.heads == []
+        assert not dest.exists()
+
+
+async def test_http_proxy_may_not_resolve_an_untrusted_host(monkeypatch, tmp_path):
+    """CONNECT would carry the NAME — refused before the socket, no hang.
+
+    An http(s) proxy resolves the name itself, so the local "public" verdict
+    would say nothing about the socket. A host outside
+    `app.config.TRUSTED_PROXY_HOSTS` is therefore refused with the honest
+    `blocked_url` — the gate refuses it, and the transport refuses it too when
+    the gate is not asked (the default of `fetch_original`).
+    """
+    async with _FakeProxy('http') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A]))
+
+        for validate in (True, False):
+            dest = tmp_path / f'meta-{validate}.jpg'
+            started = time.monotonic()
+            with pytest.raises(download_post.DownloadError, match='blocked_url'):
+                await _download('https://cdn.example/meta.jpg', dest, validate_url=validate)
+            assert time.monotonic() - started < 1.0, 'the refusal must be immediate'
+            assert not dest.exists()
+
+        assert proxy.heads == [], 'the proxy must never receive the name'
+
+
+async def test_http_proxy_still_refuses_a_rebound_answer_for_a_trusted_host(monkeypatch, tmp_path):
+    """A trusted host does not buy a rebound answer: the second lookup is checked.
+
+    The allow-list only says "this name may be resolved by the proxy" — the
+    local answers are still validated, so a name that flips to
+    `169.254.169.254` is refused exactly like a direct connection.
+    """
+    async with _FakeProxy('http') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(
+            app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A, '169.254.169.254']),
+        )
+        dest = tmp_path / 'meta.jpg'
+
+        with pytest.raises(download_post.DownloadError, match='blocked_url'):
+            await _download('https://files.yande.re/meta.jpg', dest)
+
+        assert proxy.heads == []
+        assert not dest.exists()
+
+
+async def test_http_proxy_pins_an_http_origin_in_the_absolute_form_uri(monkeypatch, tmp_path):
+    """No TLS on an `http://` origin: the address rides in the request URI.
+
+    The proxy is told WHERE to connect (the absolute-form URI carries the
+    validated address) and only the `Host:` header carries the name — the
+    origin still routes by name, the proxy still cannot resolve anything.
+    """
+    async with _FakeProxy('http') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A]))
+        dest = tmp_path / 'plain.jpg'
+
+        written = await _download('http://cdn.example/plain.jpg', dest, validate_url=False)
+
+        assert written == 4
+        assert proxy.heads[0].startswith(f'GET http://{PUBLIC_A}/plain.jpg HTTP/1.1')
+        assert 'Host: cdn.example' in proxy.heads[0]
+
+
+async def test_the_trusted_host_list_is_exact_or_a_rotating_family():
+    """The allow-list names the app's own hosts — and nothing that merely looks like one."""
+    trusted = app_config.trusted_proxy_host
+
+    for host in ('files.yande.re', 'yande.re', 'api-cdn.rule34.xxx', 'cdn.donmai.us',
+                 'i.nhentai.net', 'x9.h-chan.me', 'x17.h-chan.me', 'img10.joyreactor.cc'):
+        assert trusted(host) is True, host
+
+    for host in ('evil.example', 'cdn.example', 'attacker.test',
+                 'evil.h-chan.me.attacker.test', 'notjoyreactor.cc', 'joyreactor.cc.evil.test'):
+        assert trusted(host) is False, host
+
+
+async def test_direct_public_url_still_downloads(monkeypatch, wire, tmp_path):
+    """No proxy at all: the plain path is untouched — the socket gets the IP."""
+    monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver([PUBLIC_A]))
+    dest = tmp_path / 'direct.jpg'
+
+    written = await _download('https://cdn.example/direct.jpg', dest)
+
+    assert written == 4
+    assert dest.read_bytes() == b'BODY'
+    assert wire == [{
+        'url': f'https://{PUBLIC_A}/direct.jpg',
+        'host': 'cdn.example',
+        'sni': 'cdn.example',
+    }]
+
+
+# ── mutation checks: the proxy branch is load-bearing ──────────────────────
+
+
+async def test_mutation_without_the_proxy_branch_the_name_reaches_the_proxy(monkeypatch, tmp_path):
+    """Remove the allow-list → the CONNECT carries the NAME and the proxy resolves it.
+
+    Proves the refusal in `test_http_proxy_may_not_resolve_an_untrusted_host`
+    comes from the allow-list and not from an incidental failure of the
+    transport: with the check neutered the same request reaches the proxy with
+    the name in the CONNECT target — exactly the hole the check closes.
+    """
+    async with _FakeProxy('http') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A]))
+        monkeypatch.setattr(app_config, 'trusted_proxy_host', lambda host: True)
+        dest = tmp_path / 'mutated.jpg'
+
+        with pytest.raises(download_post.DownloadError) as excinfo:
+            await _download('https://cdn.example/mutated.jpg', dest, validate_url=False)
+
+        assert 'blocked_url' not in str(excinfo.value)
+        assert proxy.heads, 'the proxy was reached'
+        assert proxy.heads[0].startswith('CONNECT cdn.example:443')
+
+
+async def test_mutation_restoring_name_passing_the_socks_proxy_sees_the_name(monkeypatch, tmp_path):
+    """Un-pin the SOCKS path → the tunnel is pointed at the NAME again.
+
+    Proves the socks5h → socks5 translation is what keeps the hostname away
+    from the proxy: with the pin removed the SOCKS CONNECT carries the domain
+    (ATYP=3), and the proxy would resolve it itself.
+    """
+    async with _FakeProxy('socks5') as proxy:
+        monkeypatch.setattr(app_config, 'resolve_proxy_url', lambda settings=None: proxy.url)
+        monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver_with_proxy([PUBLIC_A]))
+        monkeypatch.setattr(
+            app_config.PinnedAsyncTransport, '_hands_over_the_name', lambda self, host, scheme: True,
+        )
+        dest = tmp_path / 'mutated.jpg'
+
+        written = await _download('http://files.yande.re/mutated.jpg', dest)
+
+        assert written == 4
+        assert proxy.connects == [{'atyp': 3, 'address': 'files.yande.re', 'port': 80}]

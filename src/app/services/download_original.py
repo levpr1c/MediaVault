@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 from sqlalchemy import text
 
 from .. import state as _state
-from ..config import SSRFBlocked, blocked_address, resolve_public_addresses
+from ..config import SSRFBlocked, blocked_address, proxy_may_resolve, resolve_public_addresses
 from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..services.content_search_download import resolve_post_stamp
@@ -79,6 +79,22 @@ def _validate_download_url(url: str) -> bool:
     if _is_public_url(url):
         return True
     log.error('download-original: blocked non-public URL (SSRF guard)', url=url)
+    return False
+
+
+def _url_may_be_proxied(url: str, settings: dict | None = None) -> bool:
+    """May the configured PROXY be left to resolve *url*'s host itself?
+
+    The gate above answers "is the NAME public"; the proxy decides WHO
+    resolves it. A SOCKS proxy is handed the ADDRESS (the app pins the name),
+    so it resolves nothing. An http(s) proxy resolves the name itself (the
+    CONNECT target is the name), so "the name is public" says nothing about
+    the socket that will be opened — such a URL is refused unless the host is
+    one this app trusts (`app.config.TRUSTED_PROXY_HOSTS`).
+    """
+    if proxy_may_resolve(url, settings):
+        return True
+    log.error('download-original: blocked — the proxy would resolve the name', url=url)
     return False
 
 

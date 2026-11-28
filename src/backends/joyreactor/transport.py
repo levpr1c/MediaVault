@@ -184,6 +184,12 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
         # Pinned connection (`config.PinnedAsyncTransport`): the CSS/JS-relay and
         # CDN hosts come back inside remote HTML/JSON, so the fetch must dial the
         # address it validated instead of resolving the name a second time.
+        #
+        # The pin also decides WHO resolves the name: a SOCKS proxy is handed
+        # the address, an http(s) proxy is handed the NAME — and then the host
+        # must be one the app trusts (`config.TRUSTED_PROXY_HOSTS`), otherwise
+        # the transport refuses before opening a socket with an `SSRFBlocked`
+        # (an `httpx.ConnectError`), never a hang.
         return httpx.AsyncClient(
             headers=dict(cls._SESSION_HEADERS), timeout=timeout, transport=pinned_transport()
         )

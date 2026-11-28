@@ -8,17 +8,24 @@
          DEFAULT_ROLE_PRESETS,
          is_restricted_path,
          safe_http_url,
+         SSRFBlocked, blocked_address, resolve_public_addresses,
+         PinnedAsyncTransport, pinned_transport,
          load_settings, save_settings,
          session_secret_path, load_session_secret, ensure_session_secret
 """
 
+import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import sys
 import urllib.parse
+
+import httpx
 
 # ── Основная директория проекта ──
 
@@ -497,3 +504,134 @@ def safe_http_url(url: str) -> str:
     if scheme not in _ALLOWED_URL_SCHEMES:
         raise ValueError(f'unsupported url scheme: {scheme or "(none)"}')
     return url
+
+
+# ── Исходящие соединения: ОДИН резолв на соединение (SSRF / DNS rebinding) ──
+#
+# The boolean gate (`services.download_original._validate_download_url`) answers
+# "is this URL public?" by resolving the host. The connection that follows used
+# to resolve the SAME host a second time, inside httpx — so an attacker-controlled
+# answer could be public on the gate's lookup and `127.0.0.1` on the socket's.
+# The two lookups are now one: `PinnedAsyncTransport` resolves, validates every
+# answer, and puts the validated address into the request URL itself, so httpx
+# connects to a literal IP and cannot re-resolve anything. Host: and TLS SNI are
+# preserved (header untouched, `sni_hostname` extension), so one name still
+# answers for one origin.
+#
+# Why not "connect then check the peer"? httpcore only attaches
+# `extensions['network_stream']` to HTTP/1.1 UPGRADE responses (websockets), so a
+# general post-connect peer check is not available through httpx's public
+# surface. Pinning the address is strictly stronger: the wrong host is never
+# dialled at all.
+
+
+class SSRFBlocked(httpx.ConnectError):
+    """A URL that cannot be pinned to public addresses; raised before connecting.
+
+    Subclasses `httpx.ConnectError` on purpose: a caller that already handles
+    transport failures keeps working, and `except httpx.HTTPError` still catches
+    it, while call sites that care can name the refusal precisely.
+    """
+
+
+def blocked_address(ip: str) -> bool:
+    """True unless *ip* is a globally routable unicast address; ValueError → True.
+
+    Решается через `is_global`, а не через перечень «плохих» флагов: перечень
+    пропускал shared address space `100.64.0.0/10` (CGNAT: `is_private` = False,
+    `is_global` = False), то есть `http://100.64.0.1/...` проходил гейт.
+    Multicast исключён отдельно: `224.0.0.1` в Python отдаёт `is_global` = True.
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return True
+    return addr.is_multicast or not addr.is_global
+
+
+def resolve_public_addresses(host: str, port: int | None = None) -> tuple[str, ...]:
+    """Resolve *host* ONCE and return its addresses, or raise `SSRFBlocked`.
+
+    One non-public answer marks the whole name hostile — the caller is about to
+    dial one of these addresses, and which one must not be the remote answer's
+    choice. `socket.getaddrinfo` is the only resolver used anywhere in this
+    path, so tests that stub it (they patch the shared `socket` module) cover
+    both the gate and the transport.
+    """
+    try:
+        infos = socket.getaddrinfo(host, port or 0, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:  # gaierror is an OSError
+        raise SSRFBlocked(f'cannot resolve {host!r}') from exc
+    addresses: list[str] = []
+    for info in infos:
+        address = str(info[4][0])
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise SSRFBlocked(f'no address for {host!r}')
+    for address in addresses:
+        if blocked_address(address):
+            raise SSRFBlocked(f'blocked address {address} for {host!r}')
+    return tuple(addresses)
+
+
+class PinnedAsyncTransport(httpx.AsyncHTTPTransport):
+    """httpx transport that dials the address it validated, not a fresh lookup.
+
+    Applies to every request that goes through it: the host is resolved once,
+    every answer must be globally routable, and the first validated address is
+    substituted into the URL. Validated addresses are tried in order (a host
+    with a stale AAAA record still downloads over IPv4), and the caller-visible
+    URL is restored afterwards so `response.url` and every log line keep the
+    name the user asked for.
+
+    An http(s) CONNECT proxy is the one case where the address is NOT pinned:
+    httpcore builds the tunnel's TLS server name from the proxied origin
+    (`_async/http_proxy.py`), so dialling an IP there breaks certificate
+    verification. Such a request is still resolved and validated here, and the
+    proxy then resolves the name itself — the residual race belongs to the
+    proxy, and it is documented rather than hidden. SOCKS proxies DO honour
+    `sni_hostname`, so they are pinned like a direct connection.
+    """
+
+    def __init__(self, *, proxy: str | None = None, **kwargs) -> None:
+        super().__init__(proxy=proxy, **kwargs)
+        scheme = urllib.parse.urlsplit(str(proxy or '')).scheme.lower()
+        self._pin_address = scheme not in ('http', 'https')
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        port = request.url.port
+        addresses = await asyncio.to_thread(resolve_public_addresses, host, port)
+        if not self._pin_address:
+            return await super().handle_async_request(request)
+
+        original_url = request.url
+        # A body-bearing request cannot be replayed: httpx's stream is consumed
+        # by the first attempt, so only a GET/HEAD may fall through to the next
+        # validated address.
+        candidates = addresses if request.method in ('GET', 'HEAD') else addresses[:1]
+        last_error: httpx.ConnectError | None = None
+        try:
+            for address in candidates:
+                request.url = original_url.copy_with(host=address)
+                if request.url.scheme == 'https':
+                    # TLS verifies the NAME, the socket dials the ADDRESS.
+                    request.extensions['sni_hostname'] = host
+                try:
+                    return await super().handle_async_request(request)
+                except httpx.ConnectError as exc:
+                    last_error = exc
+        finally:
+            request.url = original_url
+        raise last_error or SSRFBlocked(f'no reachable address for {host!r}')
+
+
+def pinned_transport(settings: dict | None = None) -> PinnedAsyncTransport:
+    """`PinnedAsyncTransport` built with the project's one proxy resolution.
+
+    Replaces `**proxy_client_kwargs(...)` at call sites that fetch a URL built
+    from remote data: an explicit `transport=` wins over `proxy=`, so the proxy
+    has to be handed to the transport itself for the setting to keep working.
+    """
+    return PinnedAsyncTransport(proxy=resolve_proxy_url(settings) or None, trust_env=True)

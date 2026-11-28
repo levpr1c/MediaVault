@@ -18,15 +18,14 @@ gallery without a target. That asymmetry is why this step is not in the shared
 function — no other caller has samples to clean up.
 """
 
-import asyncio
-import ipaddress
 import os
-import socket
+import socket  # noqa: F401 — tests stub `guard.socket.getaddrinfo`; it is the shared module
 from urllib.parse import urlparse
 
 from sqlalchemy import text
 
 from .. import state as _state
+from ..config import SSRFBlocked, blocked_address, resolve_public_addresses
 from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..services.content_search_download import resolve_post_stamp
@@ -39,22 +38,18 @@ log = get_logger(__name__)
 def _is_private_ip(ip: str) -> bool:
     """True unless *ip* is a globally routable unicast address. ValueError → True (fail closed).
 
+    Classification lives in `app.config.blocked_address` so the DNS gate and the
+    pinned transport (`PinnedAsyncTransport`) answer with one rule; the copy in
+    `routes/media.py` is still kept in sync with it (SSRF hardening).
+
     Решается через `is_global`, а не через перечень «плохих» флагов: перечень
     пропускал shared address space `100.64.0.0/10` (CGNAT: `is_private` = False,
     `is_global` = False), то есть `http://100.64.0.1/...` проходил гейт, сервер
     скачивал тело в `media_dir`, и тот же пользователь читал его через
     `/api/media`. Multicast исключён отдельно: `224.0.0.1` в Python отдаёт
     `is_global` = True.
-
-    Гейт ИДЕНТИЧЕН копии `_is_private_ip` в `routes/media.py` и держится с ней в
-    синхроне (SSRF hardening); обе стороны обязаны отвечать на один и тот же
-    адрес одинаково.
     """
-    try:
-        addr = ipaddress.ip_address(ip)
-    except ValueError:
-        return True
-    return addr.is_multicast or not addr.is_global
+    return blocked_address(ip)
 
 
 def _is_public_url(url: str) -> bool:
@@ -66,17 +61,21 @@ def _is_public_url(url: str) -> bool:
         hostname = parsed.hostname
         if not hostname:
             return False
-        results = socket.getaddrinfo(hostname, None)
-        resolved = {str(r[4][0]) for r in results}
-        if not resolved or any(_is_private_ip(ip) for ip in resolved):
-            return False
-    except (socket.gaierror, OSError, ValueError):
+        resolve_public_addresses(hostname, parsed.port)
+    except (SSRFBlocked, ValueError):
         return False
     return True
 
 
 def _validate_download_url(url: str) -> bool:
-    """SSRF gate for download-original: *url* must resolve to a public address."""
+    """SSRF gate for download-original: *url* must resolve to a public address.
+
+    A fast PRE-CHECK, not the security boundary: the boolean cannot bind the
+    connection that follows, so the actual fetch goes through
+    `app.config.PinnedAsyncTransport`, which resolves once, validates every
+    answer and dials that address (DNS-rebinding fix). A `True` here never
+    permits a connection the transport would refuse.
+    """
     if _is_public_url(url):
         return True
     log.error('download-original: blocked non-public URL (SSRF guard)', url=url)

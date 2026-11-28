@@ -71,7 +71,7 @@ from urllib.parse import urlparse
 import httpx
 
 from .. import state as _state
-from ..config import HTTP_TIMEOUT_LONG, UA, proxy_client_kwargs
+from ..config import HTTP_TIMEOUT_LONG, SSRFBlocked, UA, pinned_transport
 from ..database import _ensure_categories, get_async_session
 from ..logging_setup import get_logger
 from .content_search_download import _SOURCE_FOLDER, safe_download_extension
@@ -201,6 +201,13 @@ async def fetch_original(
     and after the request) and because the pre-existing single-file downloads
     never asked for it; the sample→original path and the wall button do pass
     it, exactly as ``/api/download-original`` always did.
+
+    The connection itself is always pinned (`config.PinnedAsyncTransport`): the
+    host is resolved once, every answer must be public, and *file_url*'s host is
+    replaced by that address before the socket is opened. That — not the
+    boolean above — is what makes a rebinding answer unable to redirect the
+    fetch; the boolean is only the cheap pre-check that yields `blocked_url`
+    instead of a transport error.
     """
     if validate_url and not await _url_allowed(file_url):
         raise DownloadError('blocked_url')
@@ -212,21 +219,24 @@ async def fetch_original(
         async with httpx.AsyncClient(
             timeout=timeout or HTTP_TIMEOUT_LONG,
             follow_redirects=False,
-            **proxy_client_kwargs(settings),
+            transport=pinned_transport(settings),
         ) as client:
             async with client.stream('GET', file_url, headers=headers) as response:
                 if response.status_code != 200:
                     raise DownloadError(f'HTTP {response.status_code}')
-                # Defense-in-depth: re-check the final URL in case
-                # follow_redirects is ever switched on.
-                if validate_url and not await _url_allowed(str(response.url)):
-                    raise DownloadError('blocked_url')
+                # No post-request URL re-check here on purpose: it resolved the
+                # name a third time and answered about the name, not about the
+                # socket that was opened. Every hop — including a redirect
+                # target, if `follow_redirects` is ever switched on — passes
+                # through the same transport, which validates and pins it.
                 with open(dest_path, 'wb') as handle:
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         handle.write(chunk)
                         written += len(chunk)
     except DownloadError:
         raise
+    except SSRFBlocked as exc:
+        raise DownloadError('blocked_url') from exc
     except Exception as exc:  # noqa: BLE001 — transport/OS errors share one outcome
         raise DownloadError(f'download_failed: {type(exc).__name__}') from exc
     return written

@@ -51,10 +51,12 @@ from backends.api_raw import ApiRawBackend
 from ..config import (
     BACKEND_REQUEST_TIMEOUT,
     HTTP_TIMEOUT_LONG,
+    SSRFBlocked,
     UA,
     _norm_path,
     _safe_media_path,
     load_settings,
+    pinned_transport,
     proxy_client_kwargs,
 )
 from ..database import get_async_session
@@ -522,7 +524,13 @@ def _silent_unlink(path: str) -> None:
 
 
 async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
-    """Stream *url* into a temp file inside *directory*. Raises `_Refused` on any refusal."""
+    """Stream *url* into a temp file inside *directory*. Raises `_Refused` on any refusal.
+
+    The boolean gate below is a pre-check; the connection is pinned by
+    `config.PinnedAsyncTransport` (resolve once, validate every answer, dial that
+    address), so a DNS answer that flips to a private address between the gate
+    and the socket cannot redirect this fetch.
+    """
     if not (await asyncio.to_thread(_validate_download_url, url)):
         raise _Refused('blocked_url')
 
@@ -531,14 +539,16 @@ async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
     written = 0
     try:
         async with httpx.AsyncClient(
-            timeout=HTTP_TIMEOUT_LONG, follow_redirects=False, **proxy_client_kwargs(settings)
+            timeout=HTTP_TIMEOUT_LONG, follow_redirects=False,
+            transport=pinned_transport(settings),
         ) as client:
             async with client.stream('GET', url, headers={'User-Agent': UA}) as response:
                 if response.status_code != 200:
                     raise _Refused(f'http_{response.status_code}')
-                # Defense in depth: re-check the URL actually being read.
-                if not (await asyncio.to_thread(_validate_download_url, str(response.url))):
-                    raise _Refused('blocked_url')
+                # The transport pins every hop (resolve once, validate, dial that
+                # address), so there is no post-request URL re-check here: it
+                # resolved the name a third time and spoke about the name rather
+                # than the socket.
                 declared = response.headers.get('content-length')
                 if declared and _as_int(declared) is not None and int(declared) > _MAX_DOWNLOAD_BYTES:
                     raise _Refused('too_large')
@@ -551,6 +561,9 @@ async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
     except _Refused:
         _silent_unlink(tmp_path)
         raise
+    except SSRFBlocked as e:
+        _silent_unlink(tmp_path)
+        raise _Refused('blocked_url') from e
     except Exception as e:
         _silent_unlink(tmp_path)
         log.error('samples: download from failed', url=url, error=e)

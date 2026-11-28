@@ -20,7 +20,7 @@ from datetime import datetime
 
 import httpx
 
-from app.config import proxy_client_kwargs
+from app.config import pinned_transport
 from app.logging_setup import get_logger
 
 from .html_extractor import JoyReactorHtmlExtractor, UA
@@ -181,7 +181,12 @@ class JoyReactorTransport(JoyReactorHtmlExtractor):
 
     @classmethod
     def _create_session(cls, timeout: int = DEFAULT_TIMEOUT) -> httpx.AsyncClient:
-        return httpx.AsyncClient(headers=dict(cls._SESSION_HEADERS), timeout=timeout, **proxy_client_kwargs())
+        # Pinned connection (`config.PinnedAsyncTransport`): the CSS/JS-relay and
+        # CDN hosts come back inside remote HTML/JSON, so the fetch must dial the
+        # address it validated instead of resolving the name a second time.
+        return httpx.AsyncClient(
+            headers=dict(cls._SESSION_HEADERS), timeout=timeout, transport=pinned_transport()
+        )
 
     async def _graphql(self, query: str, variables: dict) -> dict:
         """Execute a GraphQL query and return the data dict."""

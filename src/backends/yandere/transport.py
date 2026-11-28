@@ -33,7 +33,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.config import HTTP_TIMEOUT_MEDIUM, UA, proxy_client_kwargs
+from app.config import HTTP_TIMEOUT_MEDIUM, UA, pinned_transport
 from app.logging_setup import get_logger
 
 from .errors import (
@@ -96,7 +96,9 @@ class YandereTransport:
         self.session = session or httpx.AsyncClient(
             headers=dict(DEFAULT_HEADERS),
             timeout=timeout,
-            **proxy_client_kwargs(settings),
+            # Pinned connection: resolve once, validate every answer, dial that
+            # address (DNS rebinding). ``_guard`` stays the cheap pre-check.
+            transport=pinned_transport(settings),
         )
 
     # ── lifecycle ──────────────────────────────────────────────────────────

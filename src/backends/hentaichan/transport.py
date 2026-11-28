@@ -9,9 +9,10 @@ which is what the module was doing too, minus the socket.
 
 Conventions reused rather than reinvented:
 
-* ``proxy_client_kwargs`` — the project's single outbound-proxy resolution. The
-  client is built with an explicit ``proxy=`` + ``trust_env``, never ambient
-  settings alone (see ``app/config.py``).
+* ``pinned_transport`` — the project's single outbound-proxy resolution plus the
+  SSRF pin. The client is built with an explicit proxy inside the transport,
+  never ambient settings alone (see ``app/config.py``), and every connection
+  dials the address the gate validated instead of re-resolving the name.
 * ``_validate_download_url`` — the project's SSRF gate. Anything this transport
   fetches is checked first; the gate resolves DNS, so it runs in a worker thread
   (``asyncio.to_thread``) and never blocks the loop. It is injectable so tests can
@@ -28,7 +29,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.config import HTTP_TIMEOUT_MEDIUM, proxy_client_kwargs
+from app.config import HTTP_TIMEOUT_MEDIUM, pinned_transport
 from app.logging_setup import get_logger
 
 from .errors import HentaiChanBlocked, HentaiChanNotFound, HentaiChanUnreachable
@@ -92,7 +93,10 @@ class HentaiChanTransport:
         self.session = session or httpx.AsyncClient(
             headers=dict(DEFAULT_HEADERS),
             timeout=timeout,
-            **proxy_client_kwargs(settings),
+            # Pinned connection: resolve once, validate every answer, dial that
+            # address (DNS rebinding). The boolean guard in ``_guard`` cannot
+            # bind the socket that follows, so it is only the cheap pre-check.
+            transport=pinned_transport(settings),
         )
 
     # ── lifecycle ──────────────────────────────────────────────────────────

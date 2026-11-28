@@ -37,11 +37,21 @@
  *               hover/focus, `card` keeps the strip, `below` drops it to a solid plate
  *               under the cover — read through the gallery's own reader
  *               (`useGalleryCardStyle`), so the settings switch keeps ONE reader.
- *   pager       one strip, `GalleryPagination`'s numbers: 30px targets, radius 12,
- *               the current page on `--v2c-primary-container`, the compact `⟨ 3 / 4 ⟩`
- *               form below 860px, one centred pill.
+ *   pager       `GalleryPagination`'s numbers: 30px targets, radius 12, the current
+ *               page on `--v2c-primary-container`, the compact `⟨ 3 / 4 ⟩` form below
+ *               860px, one centred pill — mounted ABOVE and BELOW the grid from one
+ *               component over one `page` ref (`ComicsCatalogPager.vue`), plus the
+ *               numeric jump field and the ten-page double chevrons the wall's pager
+ *               grew on the same day.
+ *   filters     one row in the chrome: a real search field over `title` (16px type so
+ *               iOS never zooms), a period `<select>` and a four-state ordering
+ *               `<select>`. Client-side over the array the endpoint already returns —
+ *               no API change — and the pager counts the FILTERED set, never the raw
+ *               one (`comicsCatalogFilter.ts` holds the arithmetic).
  *   empty       `GalleryEmptyState`'s language: display face on the heading, 12px
- *               variant prose, no card and no border around either.
+ *               variant prose, no card and no border around either. An empty FILTER
+ *               result is its own state: it says which filter produced nothing and
+ *               offers the way back, rather than rendering an empty grid.
  *   mobile      the gallery's own breakpoint (599.98px), safe-area insets, 44px
  *               targets and an opaque bar — `MobileChrome.css`'s rules, not a second
  *               set.
@@ -52,14 +62,17 @@
 import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  PhArrowsDownUp,
   PhArrowClockwise,
   PhBookBookmark,
   PhBooks,
-  PhCaretLeft,
-  PhCaretRight,
+  PhCalendarBlank,
+  PhCaretDown,
+  PhFunnelX,
   PhImageSquare,
   PhMagnifyingGlass,
   PhWarning,
+  PhX,
 } from '@phosphor-icons/vue'
 import { useMediaVaultStore } from '../stores/useMediaVaultStore'
 import { readShellAuth } from '../utils/shellAuth'
@@ -70,6 +83,17 @@ import ComicViewerModal from '../components/ComicViewerModal.vue'
 import GalleryBackground from '../views/gallery/ui/GalleryBackground.vue'
 import { useGalleryCardStyle } from '../views/gallery/ui/use-gallery-card-style'
 import { useGalleryChromeAutohide } from '../views/gallery/ui/use-gallery-chrome-autohide'
+import { scrollParentOf } from '../views/gallery/ui/scroll-container'
+import ComicsCatalogPager from './ComicsCatalogPager.vue'
+import {
+  filterComics,
+  isCatalogRange,
+  isCatalogSort,
+  readCatalogPrefs,
+  sortComics,
+  writeCatalogPrefs,
+} from './comicsCatalogFilter'
+import type { CatalogRange, CatalogSort } from './comicsCatalogFilter'
 import type { Comic } from '../stores/useMediaVaultStore'
 
 const { t } = useI18n()
@@ -203,49 +227,157 @@ onUnmounted(() => {
   }
 })
 
-/* ── PAGINATION — ONE STRIP, CLIENT-SIDE ───────────────────────────────────────
+/* ── FILTER, ORDER, PAGE — ALL CLIENT-SIDE, OVER ONE ARRAY ─────────────────────
  * `/api/comics/list` returns the whole catalogue in one array (measured: 88 rows),
- * so there is no server page to ask for. 24 per page at a 180-300px card gives 6-7
- * columns on a desktop and keeps each page a screen or two of covers, which is the
- * same reason the wall ships a pager rather than an infinite field. The arithmetic
- * is a pure function of `length` + `page`, so it is asserted without a DOM. */
+ * already `created_at DESC`, so there is nothing to ask the server for and no
+ * parameter to add. The pipeline is `filtered → ordered → paged`, in that order,
+ * because that is the only order in which the pager can be honest: its `pageCount`
+ * divides the array the reader is actually looking at. The arithmetic itself lives
+ * in `comicsCatalogFilter.ts` (pure, DOM-free, asserted directly); this block is
+ * the wiring. 24 per page keeps one page to a screen or two of covers, the same
+ * argument the wall ships a pager for instead of an infinite field.
+ *
+ * ORDERING AND PERIOD PERSIST; THE QUERY AND THE PAGE DO NOT. A reader who reloads
+ * wants their catalogue, not the half-typed search that narrowed it to nothing.
+ * Storage is the gallery's envelope (`views/gallery/core/store/prefs.ts`) at this
+ * page's own scale — `{v: 1, sort, range}`, version guard wholesale, field guard
+ * per field — and it lives in the pure module, never in the gallery's store.
+ */
 const PER_PAGE = 24
 const page = ref(1)
 
-const pageCount = computed(() => Math.max(1, Math.ceil(store.comics.length / PER_PAGE)))
-const pagedComics = computed(() =>
-  store.comics.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
+const storedPrefs = readCatalogPrefs()
+const titleQuery = ref('')
+const rangeFilter = ref<CatalogRange>(storedPrefs.range)
+const sortMode = ref<CatalogSort>(storedPrefs.sort)
+
+/** The two selects' vocabularies, in the order they render. Labels are keys, not copies. */
+const RANGE_OPTIONS: readonly { value: CatalogRange; key: string; fallback: string }[] = [
+  { value: 'all', key: 'mv.catalog.dateAll', fallback: 'All time' },
+  { value: 'week', key: 'mv.catalog.dateWeek', fallback: 'Past week' },
+  { value: 'month', key: 'mv.catalog.dateMonth', fallback: 'Past month' },
+  { value: 'year', key: 'mv.catalog.dateYear', fallback: 'Past year' },
+]
+
+const SORT_OPTIONS: readonly { value: CatalogSort; key: string; fallback: string }[] = [
+  { value: 'newest', key: 'mv.catalog.sortNewest', fallback: 'Newest first' },
+  { value: 'oldest', key: 'mv.catalog.sortOldest', fallback: 'Oldest first' },
+  { value: 'title-asc', key: 'mv.catalog.sortTitleAsc', fallback: 'Title A–Z' },
+  { value: 'title-desc', key: 'mv.catalog.sortTitleDesc', fallback: 'Title Z–A' },
+]
+
+const hasFilters = computed(
+  () => titleQuery.value.trim() !== '' || rangeFilter.value !== 'all',
 )
 
-/** Window of page numbers with gaps, as the wall's pager does at 42 pages. */
-const pageItems = computed<readonly (number | 'gap')[]>(() => {
-  const total = pageCount.value
-  if (total <= 9) return Array.from({ length: total }, (_, i) => i + 1)
-  const current = page.value
-  const wanted = new Set<number>([1, total, current - 1, current, current + 1])
-  const numbers = [...wanted].filter((n) => n >= 1 && n <= total).sort((a, b) => a - b)
-  const out: (number | 'gap')[] = []
-  let prev = 0
-  for (const n of numbers) {
-    if (prev !== 0 && n - prev > 1) out.push('gap')
-    out.push(n)
-    prev = n
+const filteredComics = computed(() =>
+  filterComics(store.comics, titleQuery.value, rangeFilter.value),
+)
+const orderedComics = computed(() => sortComics(filteredComics.value, sortMode.value))
+const pageCount = computed(() => Math.max(1, Math.ceil(orderedComics.value.length / PER_PAGE)))
+const pagedComics = computed(() =>
+  orderedComics.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
+)
+
+/**
+ * The heading's readout. Unfiltered it is the collection's own size, because that is
+ * what the reader is looking at; with a filter on it names both numbers, so the
+ * sentence can never describe an array the grid is not showing.
+ */
+const countLabel = computed(() =>
+  hasFilters.value
+    ? t('mv.catalog.filteredCount', '{shown} of {total}', {
+        named: { shown: filteredComics.value.length, total: store.comics.length },
+      })
+    : t('mv.catalog.count', '{n} comics', { named: { n: store.comics.length } }),
+)
+
+/**
+ * An empty result is a RESULT, not an empty grid: it names the filter that produced
+ * it. The period is deliberately NOT interpolated into these sentences — its label is
+ * capitalised for the select and would read as a proper noun mid-sentence — and it
+ * does not need to be: the select that carries it is still on screen directly above.
+ */
+const noMatchHint = computed(() => {
+  const query = titleQuery.value.trim()
+  if (query && rangeFilter.value !== 'all') {
+    return t('mv.catalog.noMatchBoth', 'No comic title contains “{query}” in the selected period.', {
+      named: { query },
+    })
   }
-  return out
+  if (query) {
+    return t('mv.catalog.noMatchQuery', 'No comic title contains “{query}”.', { named: { query } })
+  }
+  return t('mv.catalog.noMatchRange', 'No comics were added in the selected period.')
 })
 
-function goToPage(next: number): void {
-  const clamped = Math.min(Math.max(next, 1), pageCount.value)
+const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
+
+function clearSearch(): void {
+  titleQuery.value = ''
+  searchInput.value?.focus()
+}
+
+function clearFilters(): void {
+  titleQuery.value = ''
+  rangeFilter.value = 'all'
+  sortMode.value = 'newest'
+  searchInput.value?.focus()
+}
+
+/** `<select>` hands back a string, so the two unions are narrowed rather than cast. */
+function onRangeChange(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement)) return
+  if (isCatalogRange(target.value)) rangeFilter.value = target.value
+}
+
+function onSortChange(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLSelectElement)) return
+  if (isCatalogSort(target.value)) sortMode.value = target.value
+}
+
+/**
+ * A page change. The current page is clamped here, not in the pager, so both strips
+ * and the jump field share one rule. `scroll` is false for the ABOVE strip: a reader
+ * can only press it while it is on screen, so moving the column would be the gallery's
+ * recorded «хром всё равно съезжает немного» defect in catalogue form.
+ */
+function goToPage(next: number, scroll = true): void {
+  const wanted = Number.isFinite(next) ? Math.round(next) : 1
+  const clamped = Math.min(Math.max(wanted, 1), pageCount.value)
   if (clamped === page.value) return
   page.value = clamped
-  // The pager must not change the page under the reader's cursor: the first row of
-  // the new page is put under the chrome, exactly as `GalleryPagination` does.
-  chromeRoot.value?.scrollIntoView({ block: 'start', behavior: 'auto' })
+  if (scroll) scrollToTop()
 }
+
+/** The container's own top — the one number neither `offsetTop` nor `scrollIntoView`
+ *  can taint while the bar is sticky (`scroll-container.ts` records the measurement). */
+function scrollToTop(): void {
+  const scroller = scrollParentOf(chromeRoot.value)
+  if (scroller !== null) {
+    scroller.scrollTop = 0
+    return
+  }
+  chromeRoot.value?.scrollIntoView({ block: 'start' })
+}
+
+/* A filter or an ordering change invalidates the page number: page 4 of 12 is not
+   page 4 of 2. Reset FIRST, then let the clamp below catch a count that shrank. */
+watch([titleQuery, rangeFilter, sortMode], () => {
+  page.value = 1
+})
 
 /* A shorter catalogue can leave the reader beyond the last page. */
 watch(pageCount, (total) => {
   if (page.value > total) page.value = total
+})
+
+/* The two persisted settings, written through the same guarded envelope they are read
+   with — a private-mode browser simply loses them for the session. */
+watch([rangeFilter, sortMode], () => {
+  writeCatalogPrefs({ sort: sortMode.value, range: rangeFilter.value })
 })
 
 function openComic(comic: Comic): void {
@@ -321,8 +453,8 @@ onMounted(() => {
         <div class="cc-head">
           <div class="cc-head-text">
             <h1 class="cc-h1">{{ t('mv.catalog.title', 'Comics') }}</h1>
-            <span v-if="store.comics.length > 0" class="cc-count">
-              {{ t('mv.catalog.count', '{n} comics', { named: { n: store.comics.length } }) }}
+            <span v-if="store.comics.length > 0" class="cc-count" aria-live="polite">
+              {{ countLabel }}
             </span>
           </div>
           <div class="cc-head-actions">
@@ -362,6 +494,73 @@ onMounted(() => {
         <p v-else-if="scanError" class="cc-scan-status cc-scan-status--error" role="status" aria-live="polite">
           {{ scanError }}
         </p>
+
+        <!-- ── Filters: title, period, ordering — one row over the same grammar ──
+             The search box is a real search field (`type="search"`, `inputmode="search"`,
+             16px type so iOS never zooms the page), and the two `<select>`s are the
+             platform's own pickers: at 360px a calendar popover has nowhere to go and a
+             native picker has the whole screen, so the DATE filter is presets rather than
+             two date inputs, and the ORDERING is one control with four states. -->
+        <div class="cc-filters">
+          <div class="cc-search">
+            <PhMagnifyingGlass :size="15" class="cc-search-icon" aria-hidden="true" />
+            <input
+              ref="searchInput"
+              v-model="titleQuery"
+              class="cc-search-input"
+              type="search"
+              inputmode="search"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="search"
+              :placeholder="t('mv.catalog.searchPlaceholder', 'Search by title')"
+              :aria-label="t('mv.catalog.searchLabel', 'Search comics by title')"
+              @keydown.escape="clearSearch"
+            />
+            <button
+              v-if="titleQuery !== ''"
+              class="cc-search-clear"
+              type="button"
+              :title="t('mv.catalog.clearSearch', 'Clear search')"
+              :aria-label="t('mv.catalog.clearSearch', 'Clear search')"
+              @click="clearSearch"
+            >
+              <PhX :size="14" aria-hidden="true" />
+            </button>
+          </div>
+
+          <label class="cc-select">
+            <PhCalendarBlank :size="14" class="cc-select-icon" aria-hidden="true" />
+            <select
+              class="cc-select-native"
+              :value="rangeFilter"
+              :aria-label="t('mv.catalog.filterDate', 'Period')"
+              @change="onRangeChange"
+            >
+              <option v-for="option in RANGE_OPTIONS" :key="option.value" :value="option.value">
+                {{ t(option.key, option.fallback) }}
+              </option>
+            </select>
+            <PhCaretDown :size="12" class="cc-select-caret" aria-hidden="true" />
+          </label>
+
+          <label class="cc-select">
+            <PhArrowsDownUp :size="14" class="cc-select-icon" aria-hidden="true" />
+            <select
+              class="cc-select-native"
+              :value="sortMode"
+              :aria-label="t('mv.catalog.sort', 'Order')"
+              @change="onSortChange"
+            >
+              <option v-for="option in SORT_OPTIONS" :key="option.value" :value="option.value">
+                {{ t(option.key, option.fallback) }}
+              </option>
+            </select>
+            <PhCaretDown :size="12" class="cc-select-caret" aria-hidden="true" />
+          </label>
+        </div>
       </div>
 
       <!-- ── Загрузка: a skeleton on the cards' own geometry ── -->
@@ -396,8 +595,32 @@ onMounted(() => {
         </p>
       </div>
 
+      <!-- ── Ничего не найдено: a result, not an empty grid ──
+           The filters are still on screen above, so this says WHICH ones produced an
+           empty set and offers the way back — the same language as the states above. -->
+      <div v-else-if="orderedComics.length === 0" class="cc-empty" role="status">
+        <PhFunnelX :size="36" class="cc-empty-icon" />
+        <h2 class="cc-empty__title">{{ t('mv.catalog.noMatch', 'Nothing matches') }}</h2>
+        <p class="cc-empty__sub">{{ noMatchHint }}</p>
+        <button class="cc-empty__action" type="button" @click="clearFilters">
+          {{ t('mv.catalog.clearFilters', 'Clear filters') }}
+        </button>
+      </div>
+
       <!-- ── Сетка ── -->
       <template v-else>
+        <!-- One pager ABOVE the grid, one below it. Both are the same component over
+             the same `page` ref, so they cannot disagree; only the above one refuses to
+             scroll, because a reader can only reach it while it is on screen. -->
+        <div v-if="pageCount > 1" class="cc-pager-slot cc-pager-slot--above">
+          <ComicsCatalogPager
+            :page="page"
+            :page-count="pageCount"
+            placement="above"
+            @go="(next) => goToPage(next, false)"
+          />
+        </div>
+
         <div class="cc-grid">
           <article
             v-for="comic in pagedComics"
@@ -448,48 +671,15 @@ onMounted(() => {
           </article>
         </div>
 
-        <!-- ── ONE pagination strip, the pager's own numbers ── -->
-        <nav v-if="pageCount > 1" class="cc-pagination" :aria-label="t('mv.catalog.pagination', 'Pages')">
-          <div class="cc-pagination__row">
-            <button
-              class="cc-pagination__step"
-              type="button"
-              :disabled="page === 1"
-              @click="goToPage(page - 1)"
-            >
-              <PhCaretLeft :size="14" aria-hidden="true" focusable="false" />
-              <span class="cc-pagination__step-label">{{ t('mv.catalog.pagerPrev', 'Prev') }}</span>
-            </button>
-
-            <span class="cc-pagination__compact">
-              <span class="cc-pagination__compact-page">{{ page }}</span>
-              <span class="cc-pagination__compact-total">/ {{ pageCount }}</span>
-            </span>
-
-            <div class="cc-pagination__numbers">
-              <template v-for="(item, i) in pageItems" :key="`${item}-${i}`">
-                <span v-if="item === 'gap'" class="cc-pagination__gap" aria-hidden="true">…</span>
-                <button
-                  v-else
-                  class="cc-pagination__num"
-                  type="button"
-                  :aria-current="item === page ? 'page' : undefined"
-                  @click="goToPage(item)"
-                >{{ item }}</button>
-              </template>
-            </div>
-
-            <button
-              class="cc-pagination__step"
-              type="button"
-              :disabled="page === pageCount"
-              @click="goToPage(page + 1)"
-            >
-              <span class="cc-pagination__step-label">{{ t('mv.catalog.pagerNext', 'Next') }}</span>
-              <PhCaretRight :size="14" aria-hidden="true" focusable="false" />
-            </button>
-          </div>
-        </nav>
+        <!-- ── The strip below the grid: same component, scrolling seam ── -->
+        <div v-if="pageCount > 1" class="cc-pager-slot cc-pager-slot--below">
+          <ComicsCatalogPager
+            :page="page"
+            :page-count="pageCount"
+            placement="below"
+            @go="goToPage"
+          />
+        </div>
       </template>
 
       <!-- ── Модальный ридер ── -->
@@ -525,7 +715,8 @@ onMounted(() => {
    but a `<button>` takes the UA's `font` shorthand, so the chain stops at every
    control. Bound here once for the whole subtree (`GalleryView.vue`'s rule). */
 .cc-root :deep(button),
-.cc-root :deep(input) {
+.cc-root :deep(input),
+.cc-root :deep(select) {
   font-family: var(--font, 'Medeo Sans', sans-serif);
 }
 
@@ -637,8 +828,7 @@ onMounted(() => {
 
 .cc-icon-btn:focus-visible,
 .cc-card:focus-visible,
-.cc-pagination__step:focus-visible,
-.cc-pagination__num:focus-visible,
+.cc-search-clear:focus-visible,
 .cc-empty__action:focus-visible {
   outline: 2px solid var(--v2c-primary, #6366f1);
   outline-offset: 2px;
@@ -679,6 +869,149 @@ onMounted(() => {
 
 @keyframes ccSpin {
   to { transform: rotate(360deg); }
+}
+
+/* ─── Filters ───
+   One row of three controls, wrapping rather than shrinking: the search box is
+   `flex: 1 1 200px` and the two selects are `flex: 0 0 auto`, so at 1440 they share
+   one line and at 360 the search takes the first line and the two selects split the
+   second. Nothing ever shrinks below its text, which is what keeps this row from
+   scrolling sideways on a phone. */
+.cc-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cc-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.cc-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--v2c-on-surface-variant, #9395a6);
+  pointer-events: none;
+}
+
+/* `--input-bg` over `--input-border`: the pair this build already spends on its search
+   field, declared in BOTH themes, so this is the same object as every other field
+   rather than a fourth control style. */
+.cc-search-input {
+  width: 100%;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 0 36px 0 32px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--input-bg);
+  color: var(--v2c-on-surface, #e2e3ee);
+  /* `max(16px, 1em)`: below 16px a phone zooms the whole page on focus, which would
+     leave the grid scrolled sideways for the rest of the session. The floor is an
+     absolute 16px because this build's root is 15px — a bare `1rem` guards nothing. */
+  font-family: inherit;
+  font-size: max(16px, 1em);
+  appearance: none;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* The UA's own cancel button is a second clear affordance in a different style; the
+   one in this row is ours, and it is the one that also clears the model. */
+.cc-search-input::-webkit-search-cancel-button,
+.cc-search-input::-webkit-search-decoration {
+  appearance: none;
+  display: none;
+}
+
+.cc-search-input::placeholder {
+  color: var(--v2c-on-surface-variant, #9395a6);
+  opacity: 0.75;
+}
+
+.cc-search-input:focus-visible {
+  border-color: var(--v2c-primary, #6366f1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+}
+
+.cc-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2c-on-surface-variant, #9395a6);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.cc-search-clear:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--v2c-on-surface, #e2e3ee);
+}
+
+/* ─── The two selects ───
+   A native `<select>` dressed as a field: the platform's picker is the only control
+   that behaves well at 360px (a calendar popover has nowhere to go, and a wheel is
+   free), so the vocabulary is presets and the wrapper carries the frame. The icon in
+   front says WHICH axis the field is — a date and an ordering arrow — because a value
+   like "All time" does not name its own dimension. */
+.cc-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--input-bg);
+  color: var(--v2c-on-surface, #e2e3ee);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cc-select:focus-within {
+  border-color: var(--v2c-primary, #6366f1);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+}
+
+.cc-select-icon,
+.cc-select-caret {
+  flex: none;
+  color: var(--v2c-on-surface-variant, #9395a6);
+}
+
+.cc-select-native {
+  max-width: 150px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  appearance: none;
+  outline: none;
+  cursor: pointer;
+}
+
+/* The popup is drawn by the platform, so its two colours are stated rather than
+   inherited from a translucent box. */
+.cc-select-native option {
+  background: var(--v2c-surface, #1a1c26);
+  color: var(--v2c-on-surface, #e2e3ee);
 }
 
 /* ─── The grid ───
@@ -970,149 +1303,22 @@ onMounted(() => {
   to { background-position: -200% 0; }
 }
 
-/* ─── The pager ───
-   `GalleryPagination`'s below-wall card: one centred pill, 3px 10px inset, radius
-   13, 88% surface, hairline, shadow, 12px below the wall. Numbers are 30px targets
-   at radius 12 and the current page is the M3 tonal plate; below 860px the same
-   strip collapses to `⟨ n / m ⟩` — the gallery's own breakpoint and its own
-   compact form, so the two pagers cannot disagree about what a pager is. */
-.cc-pagination {
+/* ─── The pager seams ───
+   The strip itself lives in `ComicsCatalogPager.vue` (both seams mount the same
+   component over the same ref), so this file owns only the space around it: 12px above
+   the grid, 16px below it — the wall's own `12px` gap and its pager's `16px` drop,
+   transcribed. The pager's paint is not duplicated here: one owner, one stylesheet. */
+.cc-pager-slot {
   display: flex;
-  align-items: center;
   justify-content: center;
+}
+
+.cc-pager-slot--above {
+  margin-bottom: 12px;
+}
+
+.cc-pager-slot--below {
   margin-top: 16px;
-}
-
-.cc-pagination__row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  box-shadow:
-    0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
-    0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
-}
-
-.cc-pagination__step,
-.cc-pagination__num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md, 12px);
-  background: transparent;
-  font-family: inherit;
-  cursor: pointer;
-}
-
-.cc-pagination__step {
-  position: relative;
-  gap: 4px;
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  color: var(--v2c-on-surface-variant, #9395a6);
-  font-size: 12px;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-}
-
-.cc-pagination__step:disabled {
-  opacity: 0.3;
-  cursor: default;
-  pointer-events: none;
-}
-
-/* In the compact state the words go and the chevrons stay: the label is the
-   button's whole accessible name, so it is visually hidden rather than removed. */
-.cc-pagination__step-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.cc-pagination__num {
-  min-width: 30px;
-  height: 30px;
-  padding: 0 6px;
-  border: 1px solid transparent;
-  color: var(--v2c-on-surface-variant, #9395a6);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
-}
-
-.cc-pagination__step:hover:not(:disabled),
-.cc-pagination__num:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--v2c-on-surface, #e2e3ee);
-}
-
-.cc-pagination__num[aria-current='page'] {
-  background: var(--v2c-primary-container, rgba(99, 102, 241, 0.12));
-  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
-  color: var(--v2c-on-primary-container, #d6d7ff);
-  font-weight: 600;
-}
-
-.cc-pagination__gap {
-  min-width: 18px;
-  text-align: center;
-  color: var(--v2c-on-surface-variant, #9395a6);
-  font-size: 12px;
-}
-
-.cc-pagination__compact {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 4px;
-  color: var(--v2c-on-surface-variant, #9395a6);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.cc-pagination__compact-page {
-  color: var(--v2c-on-primary-container, #d6d7ff);
-  background: var(--v2c-primary, #6366f1);
-  border-radius: var(--radius-sm, 8px);
-  font-weight: 600;
-  padding: 3px 6px;
-}
-
-/* The expanded row is the desktop form; the compact one is the resting form, so the
-   base is `display: none` on one and `flex` on the other — never both on screen. */
-.cc-pagination__numbers {
-  display: none;
-  align-items: center;
-  gap: 2px;
-  flex-wrap: nowrap;
-}
-
-@media (min-width: 860px) {
-  .cc-pagination__numbers {
-    display: flex;
-  }
-
-  .cc-pagination__compact {
-    display: none;
-  }
-
-  .cc-pagination__step-label {
-    position: static;
-    width: auto;
-    height: auto;
-    padding: 0;
-    overflow: visible;
-    clip-path: none;
-  }
 }
 
 /* ─── Phone ───
@@ -1141,15 +1347,36 @@ onMounted(() => {
     height: 44px;
   }
 
+  /* The filters stack: the search takes the first line alone, the two presets split
+     the second. 44px tall for the finger — including the field's clear button, which
+     is 44 across rather than the desktop's 32. */
+  .cc-search {
+    flex: 1 1 100%;
+  }
+
+  .cc-search-input {
+    min-height: 44px;
+  }
+
+  .cc-search-clear {
+    width: 44px;
+    height: 44px;
+  }
+
+  .cc-select {
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: 0 6px 0 8px;
+  }
+
+  .cc-select-native {
+    max-width: 100%;
+    font-size: 12px;
+  }
+
   .cc-grid {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 8px;
-  }
-
-  .cc-pagination__step,
-  .cc-pagination__num {
-    min-height: 44px;
-    min-width: 44px;
   }
 
   .cc-empty__action {
@@ -1174,6 +1401,9 @@ onMounted(() => {
   .cc-chrome,
   .cc-icon-btn,
   .cc-card-body,
+  .cc-search-input,
+  .cc-search-clear,
+  .cc-select,
   .cc-empty__action {
     transition: none;
   }

@@ -65,6 +65,7 @@ async function mountCatalog(fetchFn: ReturnType<typeof vi.fn>): Promise<{ wrappe
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   resetGalleryCardStyle()
+  localStorage.clear()
 })
 
 afterEach(() => {
@@ -73,11 +74,14 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-describe('ComicsCatalogView — one pagination strip', () => {
+describe('ComicsCatalogView — pagers above and below the grid', () => {
   it('24 covers a page, and the strip names the page it is on', async () => {
     const { wrapper } = await mountCatalog(fetchMock(makeComics(30)))
     expect(wrapper.findAll('.cc-card')).toHaveLength(24)
-    expect(wrapper.find('.cc-pagination').exists()).toBe(true)
+    // One strip above the grid and one below it; both are the same component.
+    expect(wrapper.findAll('.cc-pagination')).toHaveLength(2)
+    expect(wrapper.find('[data-placement="above"]').exists()).toBe(true)
+    expect(wrapper.find('[data-placement="below"]').exists()).toBe(true)
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]')?.text()).toBe('1')
     expect(wrapper.find('.cc-card-title').text()).toBe('Comic 1')
     wrapper.unmount()
@@ -85,9 +89,7 @@ describe('ComicsCatalogView — one pagination strip', () => {
 
   it('the next step shows the remainder and moves the mark', async () => {
     const { wrapper } = await mountCatalog(fetchMock(makeComics(30)))
-    const steps = wrapper.findAll('.cc-pagination__step')
-    expect(steps).toHaveLength(2)
-    await steps[1]!.trigger('click')
+    await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-next"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.findAll('.cc-card')).toHaveLength(6)
@@ -99,7 +101,7 @@ describe('ComicsCatalogView — one pagination strip', () => {
   it('a single page renders no strip at all', async () => {
     const { wrapper } = await mountCatalog(fetchMock(makeComics(5)))
     expect(wrapper.findAll('.cc-card')).toHaveLength(5)
-    expect(wrapper.find('.cc-pagination').exists()).toBe(false)
+    expect(wrapper.findAll('.cc-pagination')).toHaveLength(0)
     wrapper.unmount()
   })
 })

@@ -56,6 +56,7 @@ function mountCatalog(fetchMock: ReturnType<typeof vi.fn>): VueWrapper {
 
 beforeEach(() => {
   i18n.global.locale.value = 'en'
+  localStorage.clear()
 })
 
 afterEach(() => {
@@ -84,7 +85,10 @@ describe('ComicsCatalogView', () => {
 
     const cards = wrapper.findAll('.cc-card')
     expect(cards).toHaveLength(2)
-    const noCoverCard = cards[1]
+    // Resolved by TITLE, never by index: the default ordering is `newest first`, so
+    // the position of a row is a fact about its date, not about the fixture's order.
+    const noCoverCard = cards.find((card) => card.text().includes('No Cover'))!
+    expect(noCoverCard).toBeDefined()
     expect(noCoverCard.find('img.cc-cover-img').exists()).toBe(false)
     expect(noCoverCard.find('.cc-cover-placeholder').exists()).toBe(true)
     expect(wrapper.findAll('img.cc-cover-img')).toHaveLength(1)

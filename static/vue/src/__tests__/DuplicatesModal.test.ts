@@ -115,23 +115,24 @@ describe('DuplicatesModal', () => {
     const boxes = first.findAll('input[type="checkbox"]')
     expect((radios[0].element as HTMLInputElement).checked).toBe(true)
     expect((radios[1].element as HTMLInputElement).checked).toBe(false)
-    expect((boxes[0].element as HTMLInputElement).checked).toBe(false)
-    expect((boxes[1].element as HTMLInputElement).checked).toBe(true)
+    // The per-file «в корзину» checkbox is GONE (owner, 2026-11-28): the trash set is
+    // derived from the keeper, so there is no second source of truth to disagree with.
+    expect(boxes).toHaveLength(0)
     expect(first.find('.dp-group-summary').text()).toContain('keep 1')
+    // One keeper per group of two ⇒ exactly one file per group goes to trash.
+    expect(wrapper.find('.db-modal-actions .db-btn-danger').text()).toBe('Move to trash (2)')
 
     // No tag anywhere ⇒ the backend suggests nobody; the first file is pre-selected
     // so the default can never mean "trash the whole group".
     const second = wrapper.findAll('.dp-group')[1]
     const radios2 = second.findAll('input[type="radio"]')
-    const boxes2 = second.findAll('input[type="checkbox"]')
+    expect(second.findAll('input[type="checkbox"]')).toHaveLength(0)
     expect((radios2[0].element as HTMLInputElement).checked).toBe(true)
-    expect((boxes2[0].element as HTMLInputElement).checked).toBe(false)
-    expect((boxes2[1].element as HTMLInputElement).checked).toBe(true)
 
     expect(wrapper.find('.db-modal-actions .db-btn-danger').text()).toBe('Move to trash (2)')
   })
 
-  it('(d) choosing another keeper unchecks its removal box', async () => {
+  it('(d) choosing another keeper moves the whole trash set with it', async () => {
     stubFetch()
     const wrapper = await openModal()
 
@@ -139,30 +140,41 @@ describe('DuplicatesModal', () => {
     await first.findAll('input[type="radio"]')[1].setValue(true)
     await flushPromises()
 
-    const boxes = first.findAll('input[type="checkbox"]')
-    expect((boxes[1].element as HTMLInputElement).checked).toBe(false)
-    // The old keeper keeps its own default: it was suggested, so it is not trashed.
-    expect((boxes[0].element as HTMLInputElement).checked).toBe(false)
-    expect(wrapper.find('.db-modal-actions .db-btn-danger').text()).toBe('Move to trash (1)')
+    // The count cannot change — one keeper per group — but WHICH file leaves must
+    // follow the radio. That is the property the deleted checkboxes used to express
+    // by hand, and the one that could drift from the keeper.
+    const confirm = wrapper.find('.db-modal-actions .db-btn-danger')
+    expect(confirm.text()).toBe('Move to trash (2)')
+    expect(confirm.attributes('disabled')).toBeUndefined()
+
+    const fetchMock = vi.mocked(fetch as unknown as ReturnType<typeof vi.fn>)
+    await confirm.trigger('click')
+    await flushPromises()
+    const call = fetchMock.mock.calls.find((c) => c[0] === '/api/remove-duplicates')
+    expect(call).toBeTruthy()
+    const body = JSON.parse(String((call![1] as RequestInit).body)) as { paths: string[] }
+    // a.jpg was the backend keeper; after choosing b.jpg it is a.jpg that leaves.
+    expect(body.paths).toContain('Gallery/a.jpg')
+    expect(body.paths).not.toContain('Downloads/b.jpg')
   })
 
-  it('(e) a group with everything unchecked sends nothing and disables the confirm', async () => {
+  it('(e) the request carries exactly the non-keepers, and nothing else', async () => {
     const fetchMock = stubFetch()
     const wrapper = await openModal()
 
-    for (const group of wrapper.findAll('.dp-group')) {
-      for (const box of group.findAll('input[type="checkbox"]')) {
-        if ((box.element as HTMLInputElement).checked) await box.setValue(false)
-      }
-    }
-    await flushPromises()
-
+    // «Uncheck everything» no longer exists as a state: with the checkboxes gone the
+    // trash set IS the complement of the keeper, so what leaves is decided in one
+    // place. This pins that the payload matches it file for file.
     const confirm = wrapper.find('.db-modal-actions .db-btn-danger')
-    expect(confirm.text()).toBe('Move to trash (0)')
-    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(confirm.text()).toBe('Move to trash (2)')
     await confirm.trigger('click')
     await flushPromises()
-    expect(fetchMock.mock.calls.some((c) => c[0] === '/api/remove-duplicates')).toBe(false)
+
+    const call = fetchMock.mock.calls.find((c) => c[0] === '/api/remove-duplicates')
+    const body = JSON.parse(String((call![1] as RequestInit).body)) as { paths: string[] }
+    expect(body.paths.sort()).toEqual(['Downloads/b.jpg', 'Gallery/d.jpg'])
+    expect(body.paths).not.toContain('Gallery/a.jpg')
+    expect(body.paths).not.toContain('Gallery/c.jpg')
   })
 
   it('(f) confirms one batch across groups and reports that files went to the trash', async () => {

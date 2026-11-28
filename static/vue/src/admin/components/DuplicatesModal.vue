@@ -49,12 +49,21 @@ interface DupGroup {
 }
 
 /** Что выбрано в одной группе: путь хранителя + флаги «в корзину» по путям. */
+/**
+ * Один хранитель на группу, и это ВСЁ состояние выбора.
+ *
+ * Галочки «в корзину» больше нет (владелец, 2026-11-28: «надо убрать кнопку в
+ * корзину, так и так НЕ ВЫБРАННЫЙ ФАЙЛ уходит в корзину»). Список к удалению был
+ * ВТОРЫМ источником правды, который мог расходиться с выбором хранителя: снять
+ * галочку с хранителя переносило роль, оставить её у двух файлов — тихо
+ * оставляло «двух хранителей». Теперь удаляемое ВЫЧИСЛЯЕТСЯ: всё, кроме
+ * хранителя, уезжает в корзину, и разойтись этим двум числам негде.
+ */
 interface DupChoice {
   keeper: string
-  remove: Record<string, boolean>
 }
 
-const EMPTY_CHOICE: DupChoice = { keeper: '', remove: {} }
+const EMPTY_CHOICE: DupChoice = { keeper: '' }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -81,9 +90,7 @@ const pendingPaths = computed(() =>
   dupGroups.value.flatMap((g) => {
     const choice = choices[g.key]
     if (!choice) return []
-    return g.files
-      .filter((f) => choice.remove[f.path] && f.path !== choice.keeper)
-      .map((f) => f.path)
+    return g.files.filter((f) => f.path !== choice.keeper).map((f) => f.path)
   }),
 )
 const pendingCount = computed(() => pendingPaths.value.length)
@@ -141,7 +148,8 @@ function keeperOf(g: DupGroup): string {
 }
 
 function isRemoving(g: DupGroup, path: string): boolean {
-  return !!stateOf(g).remove[path]
+  const keeper = keeperOf(g)
+  return keeper !== '' && path !== keeper
 }
 
 function keptCount(g: DupGroup): number {
@@ -164,10 +172,7 @@ function seedChoices(): void {
   for (const g of dupGroups.value) {
     const suggested = g.files.filter((f) => f.keeper)
     const keeper = (suggested[0] ?? g.files[0])?.path ?? ''
-    const remove: Record<string, boolean> = {}
-    for (const f of g.files) remove[f.path] = !f.keeper
-    if (keeper) remove[keeper] = false
-    choices[g.key] = { keeper, remove }
+    choices[g.key] = { keeper }
   }
 }
 
@@ -175,18 +180,6 @@ function chooseKeeper(g: DupGroup, f: DupFile): void {
   const choice = choices[g.key]
   if (!choice) return
   choice.keeper = f.path
-  choice.remove[f.path] = false
-}
-
-function setRemoving(g: DupGroup, f: DupFile, checked: boolean): void {
-  const choice = choices[g.key]
-  if (!choice) return
-  choice.remove[f.path] = checked
-  // Хранитель не может уезжать в корзину: переносим роль на первый оставшийся файл.
-  if (checked && choice.keeper === f.path) {
-    const next = g.files.find((other) => other.path !== f.path && !choice.remove[other.path])
-    choice.keeper = next?.path ?? ''
-  }
 }
 
 function openFindDuplicates(): void {
@@ -348,14 +341,6 @@ defineExpose({ open: openFindDuplicates })
                         {{ t('admin.database.dupKeeper') }}
                       </span>
                     </span>
-                  </label>
-                  <label class="dp-check">
-                    <input
-                      type="checkbox"
-                      :checked="isRemoving(g, f.path)"
-                      @change="setRemoving(g, f, ($event.target as HTMLInputElement).checked)"
-                    />
-                    <span>{{ t('admin.database.dupTrash') }}</span>
                   </label>
                   <span v-if="f.is_sample" class="dp-badge dp-badge-sample">
                     {{ t('admin.database.dupSample') }}
@@ -574,8 +559,7 @@ defineExpose({ open: openFindDuplicates })
   color: var(--text);
 }
 
-.dp-radio,
-.dp-check {
+.dp-radio {
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -583,15 +567,10 @@ defineExpose({ open: openFindDuplicates })
   line-height: 1.35;
 }
 
-.dp-radio input,
-.dp-check input {
+.dp-radio input {
   margin: 2px 0 0;
   flex-shrink: 0;
   accent-color: var(--accent);
-}
-
-.dp-check input {
-  accent-color: var(--danger);
 }
 
 .dp-badge {

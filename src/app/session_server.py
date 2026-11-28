@@ -272,21 +272,39 @@ async def invalidate_user_sessions(user_id: int, *, keep_row_id: str | None = No
     сделанный при логине; `require_admin` читает его из сессии, а не из БД.
     Поэтому смена роли/пароля/2FA или удаление аккаунта обязана стирать строки
     цели: иначе старый снимок живёт до истечения TTL (сутки) и сохраняет
-    прежние права. `user_id` здесь — настоящая колонка `sessions.user_id`
-    (копия `data['user_id']`), поэтому pending-2FA строки (`user_id IS NULL`)
-    не затрагиваются, и это правильно.
+    прежние права.
+
+    Pending-2FA строки тоже стираются. У такой строки `sessions.user_id` NULL
+    (вход ещё не завершён), а пользователь записан только в
+    `data.pending_2fa_user_id`; раньше `DELETE ... WHERE user_id = :uid` её не
+    видел, и «войти по паролю → сменить/сбросить пароль» оставляло второй
+    фактор завершаемым для того, кому доступ только что отозвали. Второе
+    условие читает этот ключ: `json_extract` доступен в SQLite (проверено), а
+    `CAST(... AS INTEGER)` принимает и число, и строку (id пользователей
+    начинаются с 1, поэтому CAST(NULL/мусора → 0) ни на кого не попадает).
+    Строка durable-бюджета `attempts:2fa:<uid>` НЕ затрагивается: у неё
+    `user_id` NULL и в `data` лежит голое число (`'1'`), а не объект с ключом,
+    поэтому `json_extract` даёт NULL. Это намеренно — перезапуск челленджа не
+    должен выдавать свежие попытки; бюджет сбрасывается только успешным
+    вторым фактором или истечением окна.
 
     `keep_row_id` — строка, которая должна выжить (id = SHA-256 от cookie).
-    Нужен самопользовательской смене пароля: чужие сессии гаснут, а вкладка,
-    из которой пароль только что сменили, остаётся залогиненной. Админские
-    вызовы параметр не передают, то есть их семантика не изменилась —
-    «стереть всё».
+    Нужен самопользовательской смене пароля: чужие сессии гаснут (и pending
+    тоже), а вкладка, из которой пароль только что сменили, остаётся
+    залогиненной. Админские вызовы параметр не передают, то есть их семантика
+    не изменилась — «стереть всё».
     """
+    _PENDING_2FA = (
+        "json_valid(data) AND CAST(json_extract(data, '$.pending_2fa_user_id') AS INTEGER) = :uid"
+    )
     if keep_row_id is None:
-        sql = 'DELETE FROM sessions WHERE user_id = :uid'
+        sql = f'DELETE FROM sessions WHERE user_id = :uid OR (user_id IS NULL AND {_PENDING_2FA})'  # noqa: S608 — fixed SQL text, bound params
         params: dict[str, Any] = {'uid': user_id}
     else:
-        sql = 'DELETE FROM sessions WHERE user_id = :uid AND id != :keep'
+        sql = (
+            'DELETE FROM sessions WHERE (user_id = :uid '
+            f'OR (user_id IS NULL AND {_PENDING_2FA})) AND id != :keep'
+        )
         params = {'uid': user_id, 'keep': keep_row_id}
     async with get_async_session() as session:
         result = await session.execute(text(sql), params)

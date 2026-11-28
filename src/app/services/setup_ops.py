@@ -9,7 +9,11 @@ busy timeout, raises `OperationalError: database is locked`, and the user gets
 a 500 after 30 s and cannot finish setup at all (owner report, 2026-11-28 — the
 admin row had to be inserted by hand).
 
-Two guards live here, and both serve the same property: whatever the outcome,
+Three guards live here. The third is the setup token (see its own section
+below): creating the first account requires a secret that only someone who can
+read the server log or the 0600 file next to the database has, so "the `users`
+table is empty" is no longer the only thing standing between a LAN client and
+the god account. The other two serve the same property: whatever the outcome,
 the response must be TRUE — either the user exists, or the answer says it does
 not.
 
@@ -39,6 +43,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
+import os
+import secrets
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
@@ -55,6 +62,121 @@ SETUP_STATUS_CREATED = 'created'
 SETUP_STATUS_EXISTS = 'exists'
 #: Every attempt hit a locked database. Nothing was written.
 SETUP_STATUS_BUSY = 'busy'
+
+# ── Setup token: proof the caller can read the server's own state ────────
+#
+# `POST /setup` is unauthenticated by construction (there is no user yet), and
+# "the `users` table is empty" is not proof that the caller is the person who
+# installed the server: any client that can reach a not-yet-configured instance
+# could create the one god account. The fix is a secret the CLIENT cannot get
+# from the network: generated server-side on first use of the setup page,
+# written to the log and to a 0600 file next to the database. Whoever installs
+# reads one of those; a random LAN client cannot.
+#
+# Arithmetic: `secrets.token_urlsafe(SETUP_TOKEN_BYTES)` = 24 random bytes =
+# 192 bits ≈ 6.3 × 10^57. Even at 10^6 guesses/s that is 2 × 10^44 years, so
+# the token is not brute-forceable over the lifetime of the window, and the
+# window itself closes when the account is created (the file is removed).
+
+#: 24 bytes → 32 urlsafe characters → 192 bits of entropy.
+SETUP_TOKEN_BYTES = 24
+
+#: File next to `MediaVaultDataBase.db`; the name is not a secret, the 0600
+#: permission and the random contents are.
+SETUP_TOKEN_FILENAME = 'setup_token'
+
+#: Anything shorter than this is a truncated/partial file, not a token.
+SETUP_TOKEN_MIN_LEN = 24
+
+
+def _setup_token_path() -> str:
+    """`<db dir>/setup_token`. Read `config._DB_DIR` at CALL time.
+
+    Importing it at module load would freeze the value before `tests/conftest.py`
+    redirects the paths (and before `run.py` has created the directory), so the
+    lookup stays dynamic on purpose.
+    """
+    from .. import config
+
+    return os.path.join(config._DB_DIR, SETUP_TOKEN_FILENAME)
+
+
+def _read_setup_token(path: str) -> str | None:
+    try:
+        with open(path, encoding='ascii') as f:
+            token = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if len(token) >= SETUP_TOKEN_MIN_LEN else None
+
+
+def ensure_setup_token() -> str:
+    """Return the setup token, generating + logging + persisting it on first use.
+
+    Idempotent and race-safe enough for its one real caller: `O_EXCL` decides
+    which concurrent first request writes, the loser reads the winner's file.
+    The log line is the delivery channel the person installing reads; it uses a
+    key (`setup_token`) that `logging_setup.redact_secrets` does NOT blank
+    (`token`/`secret` keys are redacted, `setup_token` is not).
+    """
+    path = _setup_token_path()
+    token = _read_setup_token(path)
+    if token is not None:
+        return token
+
+    token = secrets.token_urlsafe(SETUP_TOKEN_BYTES)
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        # Another request created it first. Read theirs; an empty/partial file
+        # (crash between create and write) is taken over instead of deadlocking.
+        token = _read_setup_token(path)
+        if token is not None:
+            return token
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w', encoding='ascii') as f:
+        f.write(token + '\n')
+    # `O_CREAT` mode is masked by umask; chmod makes 0600 unconditional.
+    with contextlib.suppress(OSError):
+        os.chmod(path, 0o600)
+    log.info(
+        'setup token generated — required to create the first account',
+        setup_token=token,
+        path=path,
+    )
+    return token
+
+
+def setup_token_matches(supplied: str | None) -> bool:
+    """Constant-time check of a caller-supplied token against the stored one.
+
+    A missing file is generated (and logged) before the comparison, so a client
+    that POSTs without ever loading `/setup` is rejected while the person who
+    reads the log can retry with the printed value.
+    """
+    if not supplied:
+        return False
+    expected = ensure_setup_token()
+    return hmac.compare_digest(
+        str(supplied).encode('utf-8', 'replace'),
+        expected.encode('utf-8', 'replace'),
+    )
+
+
+def clear_setup_token() -> None:
+    """Remove the token once it has no more work to do (account exists)."""
+    path = _setup_token_path()
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:  # pragma: no cover - permission problems are not fatal
+        log.warning('setup token file could not be removed', path=path, error=exc)
+        return
+    log.info('setup token cleared', path=path)
+
 
 #: Attempts, not retries: 3 attempts = at most 2 sleeps.
 SETUP_ATTEMPTS = 3

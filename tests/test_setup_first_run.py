@@ -32,12 +32,26 @@ import sqlite3
 import threading
 
 import pytest
+from starlette.testclient import TestClient
 from werkzeug.security import generate_password_hash
 
+from app import logging_setup
 from app import state as _app_state
 from app.auth import _invalidate_users_cache
-from app.config import _DB_PATH, SETTINGS_FILE
+from app.config import _DB_DIR, _DB_PATH, SETTINGS_FILE
 from app.services import setup_ops
+
+#: Host the ASGI test transport uses; `_setup_client_is_local` treats it (like a
+#: loopback browser) as the installer, so the pre-token tests below stay valid.
+REMOTE_CLIENT = ('192.168.0.50', 50000)
+
+
+def _token_path() -> str:
+    return os.path.join(_DB_DIR, setup_ops.SETUP_TOKEN_FILENAME)
+
+
+def _remote(app) -> TestClient:
+    return TestClient(app, client=REMOTE_CLIENT)
 
 
 @pytest.fixture(autouse=True)
@@ -64,8 +78,14 @@ def _empty_users_and_restore_settings():
     orig_file = None
     with contextlib.suppress(FileNotFoundError), open(SETTINGS_FILE) as f:
         orig_file = f.read()
+    # The bootstrap secret is per-test: a leftover file would make the token
+    # tests depend on execution order / a previous run.
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(_token_path())
     yield
     _app_state.settings = orig_state
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(_token_path())
     if orig_file is None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(SETTINGS_FILE)
@@ -313,3 +333,131 @@ def test_same_origin_evidence_still_lets_the_form_through(client):
                        headers={'Origin': 'http://testserver'})
     assert resp.status_code == 200, resp.text
     assert len(_users()) == 1
+
+
+# ── Setup token: remote callers must prove server-local knowledge ───────
+#
+# Finding A (HIGH, codex-security 2026-11-28): "the users table is empty" was
+# the only gate on the one unauthenticated writer, so any LAN client could
+# create the god account. These tests drive a NON-loopback client (the phone /
+# a hostile LAN host); the loopback + TestClient paths keep the pre-token
+# contract and are covered by every test above.
+
+
+def test_setup_token_file_is_0600_and_logged_once(monkeypatch):
+    """The secret is on disk with 0600 and printed once under `setup_token`.
+
+    `setup_token` is deliberately absent from `logging_setup._SECRET_KEYS` —
+    the log is the delivery channel, so redacting it would make setup
+    impossible for the phone workflow. Mutation: drop the `log.info(...)` call
+    (or log under the redacted key `token`) → `logged == [token]` fails.
+    """
+    calls: list[tuple[str, dict]] = []
+
+    class _RecordingLog:
+        def info(self, event, **kw):
+            calls.append((event, kw))
+
+        def warning(self, event, **kw):
+            calls.append((event, kw))
+
+    monkeypatch.setattr(setup_ops, 'log', _RecordingLog())
+    token = setup_ops.ensure_setup_token()
+    path = _token_path()
+
+    mode = os.stat(path).st_mode & 0o777
+    assert mode == 0o600, oct(mode)
+    with open(path, encoding='ascii') as f:
+        assert f.read().strip() == token
+    assert len(token) >= setup_ops.SETUP_TOKEN_MIN_LEN
+
+    logged = [kw['setup_token'] for _, kw in calls if kw.get('setup_token')]
+    assert logged == [token]
+    # Stable + silent on the second call: one token per installation window.
+    assert setup_ops.ensure_setup_token() == token
+    assert [kw['setup_token'] for _, kw in calls if kw.get('setup_token')] == [token]
+    assert 'setup_token' not in logging_setup._SECRET_KEYS
+
+
+def test_remote_setup_without_token_is_refused(app):
+    """No token → the page is not served and no account is created.
+
+    Mutation: remove the `if not _setup_client_is_local(...)` block from
+    `setup_submit` → 200 + one row, both assertions fail.
+    """
+    remote = _remote(app)
+    try:
+        page = remote.get('/setup')
+        assert page.status_code == 403, page.text
+        assert 'id="mv-setup"' not in page.text
+        token = setup_ops.ensure_setup_token()
+        assert token not in page.text  # never echoed, not even in the error page
+
+        resp = remote.post('/setup', json={'username': 'god', 'password': 'godpass1'})
+        assert resp.status_code == 403, resp.text
+        assert resp.json()['error'] == 'setup_token_required'
+        assert 'Traceback' not in resp.text
+        assert 'sqlite3' not in resp.text
+        assert _users() == []
+    finally:
+        remote.close()
+
+
+def test_remote_setup_with_wrong_token_is_refused(app):
+    """A present-but-wrong token is an honest 403, distinct from "absent"."""
+    setup_ops.ensure_setup_token()
+    remote = _remote(app)
+    try:
+        resp = remote.post('/setup', json={
+            'username': 'god', 'password': 'godpass1', 'setup_token': 'x' * 32,
+        })
+        assert resp.status_code == 403, resp.text
+        assert resp.json()['error'] == 'setup_token_invalid'
+        assert 'Traceback' not in resp.text
+        assert _users() == []
+    finally:
+        remote.close()
+
+
+def test_remote_setup_token_in_url_authorizes_the_wizard_post(app):
+    """The real phone workflow: `?token=` → page + scoped cookie → plain POST.
+
+    The wizard posts its own JSON body with no token field
+    (`portal/setup/wizard.ts`), so the cookie set by `GET /setup?token=…` is
+    what authorizes it. Mutation: do not set the cookie → the POST is 403 and
+    no user exists.
+    """
+    token = setup_ops.ensure_setup_token()
+    remote = _remote(app)
+    try:
+        page = remote.get(f'/setup?token={token}')
+        assert page.status_code == 200, page.text
+        assert 'id="mv-setup"' in page.text
+        assert remote.cookies.get('setup_token') == token
+
+        resp = remote.post('/setup', json={'username': 'god', 'password': 'godpass1'})
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {'ok': True, 'redirect': '/login'}
+        users = _users()
+        assert [u[0] for u in users] == ['god']
+        assert users[0][1] == 'god'
+        # One-shot: the bootstrap secret is gone once the account exists.
+        assert not os.path.exists(_token_path())
+    finally:
+        remote.close()
+
+
+def test_remote_setup_accepts_header_token_without_cookie(app):
+    """Non-browser clients (curl/script) can send `X-Setup-Token` instead."""
+    token = setup_ops.ensure_setup_token()
+    remote = _remote(app)
+    try:
+        resp = remote.post(
+            '/setup',
+            json={'username': 'god', 'password': 'godpass1'},
+            headers={'X-Setup-Token': token},
+        )
+        assert resp.status_code == 200, resp.text
+        assert [u[0] for u in _users()] == ['god']
+    finally:
+        remote.close()

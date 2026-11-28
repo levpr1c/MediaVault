@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
-import { RouterView, RouterLink, useRoute } from 'vue-router'
+import { RouterView, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useRipple } from '../shared/fx/ripple'
 import { useThemeWave } from '../shared/fx/themeWave'
@@ -11,7 +11,6 @@ import SfwToggle from './components/SfwToggle.vue'
 import GlyphIcon from './components/common/GlyphIcon.vue'
 import type { GlyphName } from './glyphs'
 
-const route = useRoute()
 const { t, locale } = useI18n()
 
 /* ── SFW mode, as an ATTRIBUTE ON <html> ──────────────────────────────────────
@@ -118,10 +117,6 @@ const navGroups: NavGroup[] = [
 /* Хедер (режим <2:1) показывает плоский список всех пунктов. */
 const headerNavItems = computed<NavItem[]>(() => navGroups.flatMap((g) => g.subgroups.flatMap((s) => s.items)))
 
-function isActive(path: string): boolean {
-  return route.path === path
-}
-
 /* Ripple по всему shell. */
 const shellRef = ref<HTMLElement | null>(null)
 useRipple(shellRef)
@@ -164,9 +159,9 @@ onBeforeUnmount(() => {
           v-for="item in headerNavItems"
           :key="item.path"
           :to="item.path"
-          class="cm-nav-item cm-nav-item--pill"
-          :class="{ 'cm-nav-item--active': isActive(item.path) }"
+          class="cm-nav-item"
           :title="t(item.labelKey)"
+          :aria-label="t(item.labelKey)"
         >
           <GlyphIcon :name="item.glyph" class="cm-nav-icon fx-spring" :size="18" />
           <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
@@ -209,9 +204,9 @@ onBeforeUnmount(() => {
               v-for="item in sub.items"
               :key="item.path"
               :to="item.path"
-              class="cm-nav-item cm-nav-item--pill"
-              :class="{ 'cm-nav-item--active': isActive(item.path) }"
+              class="cm-nav-item"
               :title="t(item.labelKey)"
+              :aria-label="t(item.labelKey)"
             >
               <GlyphIcon :name="item.glyph" class="cm-nav-icon fx-spring" :size="18" />
               <span class="cm-nav-label">{{ t(item.labelKey) }}</span>
@@ -373,23 +368,25 @@ onBeforeUnmount(() => {
   opacity: 0.8;
 }
 
-/* Пункт навигации: язык состояний — из мокапа (`.sb-item`): наведение и
-   активное состояние — ОДНА янтарная заливка `--accent-glow`, различаются
-   только цветом текста и хайрлайном. Раньше наведение было белой
-   полупрозрачной плашкой, что требовало отдельного светлого оверрайда:
-   теперь он не нужен.
+/* Пункт навигации — ЯЗЫК ОБЩЕГО ХРОМА, а не пилюля собственного изобретения.
+   Владелец (2026-11-28): «тут хедер сделай как в других частях приложения».
+   Раньше этот пункт нёс периметр-хайрлайн (`.cm-nav-item--pill`) и 3px полосу
+   слева, поэтому content-mgmt читался как другое приложение рядом с
+   mediavault/admin. Теперь геометрия взята у эталонов: база = пункт сайдбара
+   `.admin-nav-item` (папка shared/ не тронута, сходимся на том, что уже есть),
+   а в шапке — `.mv-nav-link`: `gap: 8px`, `padding: 7px 12px`, без рамки,
+   значит и высота ровно 35px, как у навигации mediavault.
 
-   `fx-underline` с пунктов СНЯТ: у активной пилюли уже есть свой хайрлайн,
-   а 2px-полоса FX рисовалась вторым подряд идущим под ним — двойное дно.
-   Состояния теперь: hover = заливка + `--text`, active = заливка + `--accent`
-   + хайрлайн по периметру. */
+   Состояния: hover = `--surface2` + `--text` (mv и admin), active — та же
+   янтарная заливка, что у admin (`.admin-nav-item--active`), но ключ состояния
+   НЕ собственный класс: `RouterLink` сам ставит `aria-current="page"` на
+   текущий маршрут, и единственный селектор ниже читает именно его. Так разметка
+   и стиль не могут разойтись. */
 .cm-nav-item {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid transparent;
-  border-left: 3px solid transparent;
   border-radius: var(--radius);
   color: var(--text2);
   text-decoration: none;
@@ -397,38 +394,31 @@ onBeforeUnmount(() => {
   font-weight: 500;
   transition:
     background-color var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+    color var(--transition-fast);
 }
 
 .cm-nav-item:hover {
-  background: var(--accent-glow);
+  background: var(--surface2);
   color: var(--text);
 }
 
 .cm-nav-item:focus-visible {
-  /* Accent outline, inset so it lands on the pill's own edge instead of
-     doubling it from outside — same reason the chips keep the outline form:
-     the dark separation ring of `--focus-ring` is weaker than this on #121212. */
+  /* Accent outline, inset so it lands on the item's own edge — same reason the
+     chips keep the outline form: the dark separation ring of `--focus-ring` is
+     weaker than this on #121212. */
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.cm-nav-item--active {
+.cm-nav-item[aria-current='page'] {
   background: var(--accent-glow);
-  border-left-color: var(--accent);
   color: var(--accent);
 }
 
-/* В шапке пункт — пилюля: вертикальной полосы слева нет, её роль играет
-   хайрлайн по всему периметру. */
-.cm-nav-item--pill {
-  border-left-color: transparent;
+/* Шапка: пункт = `.mv-nav-link` (gap 8, 7px/12px, без рамки). */
+.app-header .cm-nav-item {
+  gap: 8px;
   padding: 7px 12px;
-}
-
-.cm-nav-item--pill.cm-nav-item--active {
-  border-color: var(--glass-border-strong);
 }
 
 .cm-nav-icon {
@@ -517,11 +507,19 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-/* ─── Sidebar mode (aspect >= 2:1) ─── */
+/* ─── Sidebar mode (aspect >= 2:1) ───
+   ⚠ `.app-header` живёт в ДРУГОМ компоненте, и его собственная scoped-копия
+   приезжает отдельным общим чанком (`assets/useMediaQuery-*.css`), который
+   вставляется ПОЗЖЕ этого файла. При равной специфичности (`.app-header[data-v-A]`
+   против `.app-header[data-v-B]`) побеждает тот, кто ниже в каскаде, поэтому
+   прежний селектор молча проигрывал: в режиме сайдбара шапка оставалась на
+   экране, делила строку с рейлом и оставляла контенту ~238px (замерено в
+   Firefox 1440x640, `display:flex` на `header.app-header`). Класс оболочки
+   добавлен только ради специфичности, структура шапки не тронута. */
 @media (min-aspect-ratio: 2/1) {
   .cm-shell { flex-direction: row; }
   .cm-sidebar { display: flex; }
-  .app-header { display: none; }
+  .cm-shell .app-header { display: none; }
 }
 
 /* Коллапс сайдбара: узкие широкие экраны → рейл 64px */
@@ -539,8 +537,16 @@ onBeforeUnmount(() => {
   .app-header .cm-nav-label { display: none; }
 }
 
-/* Mobile touch targets: 44px minimum per WCAG 2.5.8 */
+/* Mobile touch targets: 44px minimum per WCAG 2.5.8 — the header links join the
+   three chrome buttons here, exactly as `.admin-nav-item` does at 560px. */
 @media (max-width: 768px) {
+  .app-header .cm-nav-item {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px;
+  }
+
   .cm-theme-btn,
   .cm-lang-btn {
     min-height: 44px;

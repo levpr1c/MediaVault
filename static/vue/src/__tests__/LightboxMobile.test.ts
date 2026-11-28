@@ -1,23 +1,43 @@
 /**
  * The phone viewer's own contract, at the level happy-dom can prove: which
- * chrome exists, that the sheet peeks closed and opens on the handle, and that a
- * downward drag on the photo emits the close the parent wires to `doClose`.
+ * chrome exists, that the sheet RESTS as a handle and opens on the handle, that
+ * the video bar is wired to a real `<video>` (play/pause, seek, mute, fullscreen)
+ * and that a downward drag on the photo emits the close the parent wires to
+ * `doClose`.
  *
- * Geometry (pinch drift, page snapping) is NOT provable here — happy-dom has no
- * layout engine, so `offsetWidth` is 0 and `measureBox()` bails by design. That
- * maths is pinned by `MobileFocal.test.ts` and was measured in a real browser at
- * 390×844; see the lane report.
+ * Geometry (pinch drift, page snapping, contain-fit boxes) is NOT provable here —
+ * happy-dom has no layout engine, so `offsetWidth` is 0 and `measureBox()` bails
+ * by design. That maths is pinned by `MobileFocal.test.ts` and was measured in a
+ * real browser: 390x844, 844x390 and 360x640, on 2026-11-29.
+ *
+ * ORIENTATION is therefore pinned by the ONE rule that decides it for both
+ * orientations (the sheet's resting transform plus the hidden peek row), not by
+ * a fake viewport: a phone has no "landscape component" to mount.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import LightboxMobile from '../components/LightboxMobile.vue'
 import type { LightboxFile } from '../components/Lightbox.vue'
+
+const SRC = readFileSync(join(process.cwd(), 'src/components/LightboxMobile.vue'), 'utf8')
+
+function cssBlock(selector: string): string {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = SRC.match(new RegExp(esc + '\\s*\\{([^}]*)\\}'))
+  return m ? m[1]! : ''
+}
 
 const FILES: LightboxFile[] = [
   { path: '/test/one.jpg', name: 'one.jpg', width: 800, height: 600 },
   { path: '/test/two.jpg', name: 'two.jpg', width: 1024, height: 768 },
   { path: '/test/three.jpg', name: 'three.jpg', width: 1920, height: 1080 },
+]
+
+const VIDEOS: LightboxFile[] = [
+  { path: '/test/clip.mp4', name: 'clip.mp4', type: 'video', width: 1920, height: 1080 },
 ]
 
 function mountMobile(props: Record<string, unknown> = {}) {
@@ -39,6 +59,10 @@ function mountMobile(props: Record<string, unknown> = {}) {
   })
 }
 
+function mountVideo() {
+  return mountMobile({ files: VIDEOS, currentFile: VIDEOS[0], positionText: '1 / 1', isVideo: true })
+}
+
 function pointer(type: string, init: Record<string, unknown>): PointerEvent {
   return new PointerEvent(type, {
     bubbles: true,
@@ -49,6 +73,28 @@ function pointer(type: string, init: Record<string, unknown>): PointerEvent {
     ...init,
   })
 }
+
+/** A media element whose `paused`/`play()`/`pause()` behave, unlike happy-dom's. */
+function fakePlayback(el: HTMLVideoElement) {
+  let playing = false
+  Object.defineProperty(el, 'paused', { configurable: true, get: () => !playing })
+  const play = vi.fn(() => {
+    playing = true
+    el.dispatchEvent(new Event('play'))
+    return Promise.resolve()
+  })
+  const pause = vi.fn(() => {
+    playing = false
+    el.dispatchEvent(new Event('pause'))
+  })
+  Object.defineProperty(el, 'play', { configurable: true, value: play })
+  Object.defineProperty(el, 'pause', { configurable: true, value: pause })
+  return { play, pause }
+}
+
+afterEach(() => {
+  document.body.innerHTML = ''
+})
 
 describe('LightboxMobile', () => {
   it('renders the minimal top row and one slide per file', () => {
@@ -76,6 +122,137 @@ describe('LightboxMobile', () => {
     expect(sheet.classes()).not.toContain('is-open')
     w.unmount()
   })
+
+  /* ─── The sheet at rest is a HANDLE, in both orientations ─── */
+
+  it('rests as a handle only: the filename row is hidden until the sheet opens', async () => {
+    const peek = cssBlock('.lbm-peek__row')
+    expect(peek, 'no resting rule for the peek row').not.toBe('')
+    expect(peek, 'the filename/tags row must not show at rest').toContain('display: none')
+    // …and the open state is the only thing that brings it back.
+    expect(SRC).toMatch(/\.lbm\.is-sheet-open \.lbm-peek__row\s*\{[^}]*display:\s*flex/)
+
+    const w = mountMobile()
+    expect(w.get('[data-testid="lb-mobile-sheet"]').classes()).not.toContain('is-open')
+    await w.get('.lbm-peek').trigger('click')
+    expect(w.get('[data-testid="lb-mobile-sheet"]').classes()).toContain('is-open')
+    w.unmount()
+  })
+
+  it('keeps the resting handle at a fingertip size and off the picture', () => {
+    const root = cssBlock('.lbm')
+    expect(root, 'the handle token is missing').toMatch(/--lbm-peek:\s*calc\(44px \+ env\(safe-area-inset-bottom/)
+    // The sheet's resting transform is the handle, not a band.
+    expect(SRC).toMatch(/transform:\s*translateY\(calc\(100% - var\(--lbm-peek\)\)\)/)
+    // The picture reserves the handle instead of growing underneath it — this is
+    // what keeps a 9:16 photo from ending behind the sheet at 360x640.
+    const photo = cssBlock('.lbm-photo')
+    expect(photo).toContain('padding-bottom: var(--lbm-peek)')
+    // And contain-fit, so nothing is cropped for the aspect's sake.
+    expect(cssBlock('.lbm-photo__img')).toContain('object-fit: contain')
+    expect(cssBlock('.lbm-photo__video')).toContain('object-fit: contain')
+  })
+
+  /* ─── Video transport ─── */
+
+  it('mounts a video with a custom bar, not the unreachable native controls', () => {
+    const w = mountVideo()
+    const video = w.get('video.lbm-photo__video')
+    expect(video.attributes('controls'), 'native controls cannot be reached here').toBeUndefined()
+    expect(video.attributes('playsinline')).toBeDefined()
+    expect(video.attributes('muted')).toBeDefined()
+
+    const ui = w.get('[data-testid="lbm-video-ui"]')
+    expect(ui.exists()).toBe(true)
+    expect(ui.get('[data-testid="lbm-video-play"]').exists()).toBe(true)
+    expect(ui.get('[data-testid="lbm-video-mute"]').exists()).toBe(true)
+    expect(ui.get('[data-testid="lbm-video-fullscreen"]').exists()).toBe(true)
+    expect(ui.get('input[type="range"]').attributes('aria-label')).toBe('Seek')
+    // 44px targets, and the bar owns its touches so scrubbing cannot page.
+    expect(cssBlock('.lbm-video-ui')).toContain('touch-action: none')
+    expect(cssBlock('.lbm-btn')).toContain('width: 44px')
+    expect(cssBlock('.lbm-btn')).toContain('height: 44px')
+    w.unmount()
+  })
+
+  it('play/pause drives the element and reports the live state', async () => {
+    const w = mountVideo()
+    const el = w.get('video.lbm-photo__video').element as HTMLVideoElement
+    const { play, pause } = fakePlayback(el)
+
+    const btn = w.get('[data-testid="lbm-video-play"]')
+    expect(btn.attributes('aria-label')).toBe('Play')
+
+    await btn.trigger('click')
+    expect(play).toHaveBeenCalledTimes(1)
+    await nextTick()
+    expect(btn.attributes('aria-label')).toBe('Pause')
+
+    await btn.trigger('click')
+    expect(pause).toHaveBeenCalledTimes(1)
+    await nextTick()
+    expect(btn.attributes('aria-label')).toBe('Play')
+    w.unmount()
+  })
+
+  it('a tap on the video is the coarse play/pause, and still emits nothing else', async () => {
+    const w = mountVideo()
+    const el = w.get('video.lbm-photo__video').element as HTMLVideoElement
+    const { play } = fakePlayback(el)
+    const stage = w.get('.lbm-stage')
+    stage.element.dispatchEvent(pointer('pointerdown', { clientX: 195, clientY: 300 }))
+    stage.element.dispatchEvent(pointer('pointerup', { clientX: 195, clientY: 300 }))
+    await nextTick()
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(w.emitted('close')).toBeFalsy()
+    w.unmount()
+  })
+
+  it('the scrubber seeks the element the moment it is dragged', async () => {
+    const w = mountVideo()
+    const el = w.get('video.lbm-photo__video').element as HTMLVideoElement
+    Object.defineProperty(el, 'duration', { configurable: true, value: 120 })
+    el.dispatchEvent(new Event('loadedmetadata'))
+    await nextTick()
+    const seek = w.get('input[type="range"]')
+    ;(seek.element as HTMLInputElement).value = '42'
+    await seek.trigger('input')
+    expect(el.currentTime).toBe(42)
+    expect(seek.attributes('aria-valuetext')).toBe('0:42 of 2:00')
+    w.unmount()
+  })
+
+  it('mute starts off (owner rule) and the button turns the sound on and off', async () => {
+    const w = mountVideo()
+    const el = w.get('video.lbm-photo__video').element as HTMLVideoElement
+    const mute = w.get('[data-testid="lbm-video-mute"]')
+    expect(mute.attributes('aria-label')).toBe('Unmute')
+    expect(mute.attributes('data-muted')).toBe('true')
+
+    await mute.trigger('click')
+    expect(el.muted).toBe(false)
+    expect(el.volume).toBeGreaterThan(0)
+    expect(mute.attributes('aria-label')).toBe('Mute')
+
+    await mute.trigger('click')
+    expect(el.muted).toBe(true)
+    w.unmount()
+  })
+
+  it('fullscreen is requested on the wrapper, so the bar travels with the picture', async () => {
+    const w = mountVideo()
+    const host = w.get('.lbm-photo--video').element as HTMLElement
+    const requestFullscreen = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(host, 'requestFullscreen', { configurable: true, value: requestFullscreen })
+
+    await w.get('[data-testid="lbm-video-fullscreen"]').trigger('click')
+    expect(requestFullscreen).toHaveBeenCalledTimes(1)
+    // The bar is a CHILD of the fullscreen element, never a sibling of it.
+    expect(host.querySelector('[data-testid="lbm-video-ui"]')).toBeTruthy()
+    w.unmount()
+  })
+
+  /* ─── The original gesture contract still holds ─── */
 
   it('emits close when the photo is dragged down past the threshold', async () => {
     const w = mountMobile()

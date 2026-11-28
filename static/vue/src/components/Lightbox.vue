@@ -676,6 +676,8 @@ const mobileRef = ref<{
   resetZoom: () => void
   zoomAtCenter: () => void
   isZoomed: boolean
+  /** The phone viewer's own transport; Space travels through here. */
+  togglePlay: () => void
 } | null>(null)
 
 function onMobileIndex(next: number): void {
@@ -843,6 +845,12 @@ function removeTag(tag: string) {
 
 /* ───────── Video controls ───────── */
 function toggleVideoPlay() {
+  // The phone viewer owns its own `<video>` (the desktop media column is not
+  // mounted there), so Space and the shared bridge reach it through the ref.
+  if (isMobileViewer.value) {
+    mobileRef.value?.togglePlay?.()
+    return
+  }
   const media = mediaRef.value
   if (!media) return
   const v = media.querySelector('video') as HTMLVideoElement | null

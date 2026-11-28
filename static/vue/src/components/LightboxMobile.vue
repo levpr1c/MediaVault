@@ -22,8 +22,30 @@
  *     finger lands, so the gesture cannot page underneath the zoom.
  *   · DOUBLE TAP — 1× ⇄ 2.5× at the tap point, same focal formula with m = tap.
  *
- * The sheet peeks `--lbm-peek` at rest (56px + safe-area) and the photo keeps
- * its size when it does: the sheet is an overlay, never a layout sibling.
+ * The sheet rests as a HANDLE (`--lbm-peek` = 44px + safe-area, the grabber and
+ * nothing else) and the photo keeps its size when it does: the sheet is an
+ * overlay, never a layout sibling. The filename, the dimensions, the tags and
+ * the actions appear only once the sheet is opened — until 2026-11-29 the resting
+ * band was 56px of filename, which the owner reported as space taken away from
+ * the picture in landscape and in 9:16.
+ *
+ * The PICTURE is fitted with `object-fit: contain` inside the stage MINUS the
+ * handle (`padding-bottom: var(--lbm-peek)` on `.lbm-photo`), so the handle never
+ * sits on top of the photograph and the photograph is never cropped. Measured
+ * 2026-11-29 at 390x844 / 844x390 / 360x640; see the lane report.
+ *
+ * ── VIDEO: A CUSTOM BAR, NOT THE NATIVE ONE ────────────────────────────────
+ * The native `<video controls>` UI cannot be used on this surface, and it is not
+ * a matter of taste: `onStagePointerDown` takes `setPointerCapture` on the stage
+ * for every touch, which retargets the pointer stream away from the UA's
+ * shadow-DOM controls, so play/pause/scrub/fullscreen never receive a press; and
+ * the UA control strip is laid out at the bottom of the element, i.e. under the
+ * sheet's resting band. Both were measured in Firefox on 2026-11-29. So the
+ * element keeps the native media pipeline (`playsinline`, `autoplay`, `muted`,
+ * no `controls`) and a compact bar — 44px targets, safe-area aware, its own
+ * `touch-action` — drives it. The bar stops pointer events from reaching the
+ * stage, so a press on a control is a press on a control and a drag anywhere else
+ * is still the swipe-down dismissal.
  *
  * `<dialog>` is deliberately NOT used for the sheet. The whole viewer is already
  * the page's modal surface (`role="dialog" aria-modal="true"` on `.shared-lightbox`
@@ -33,7 +55,18 @@
  * rule applies to the viewer, which predates this pass and is out of scope here.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { PhArrowSquareOut, PhCaretUp, PhDownloadSimple, PhX } from '@phosphor-icons/vue'
+import {
+  PhArrowSquareOut,
+  PhCaretUp,
+  PhCornersIn,
+  PhCornersOut,
+  PhDownloadSimple,
+  PhPause,
+  PhPlay,
+  PhSpeakerSimpleHigh,
+  PhSpeakerSimpleSlash,
+  PhX,
+} from '@phosphor-icons/vue'
 import { clampPan, contentUnder, focalTranslate, pinchTo, type PanBox, type Point } from '../shared/viewer/mobileFocal'
 import type { LightboxFile } from './Lightbox.vue'
 
@@ -69,6 +102,29 @@ const trackRef = ref<HTMLElement | null>(null)
 const photoRef = ref<HTMLImageElement | null>(null)
 const sheetRef = ref<HTMLElement | null>(null)
 const peekRef = ref<HTMLElement | null>(null)
+const videoRef = ref<HTMLVideoElement | null>(null)
+
+/* ─── Video (the bar drives the element; see the header) ─── */
+const videoPlaying = ref(false)
+const videoTime = ref(0)
+const videoDuration = ref(0)
+/** 0 = silent. The owner's rule: every video starts with the sound OFF. */
+const videoLevel = ref(0)
+const videoMuted = ref(true)
+const videoFullscreen = ref(false)
+
+function fmtTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
+  const whole = Math.floor(seconds)
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0')
+}
+const videoTimeText = computed(() => fmtTime(videoTime.value))
+const videoDurationText = computed(() => fmtTime(videoDuration.value))
+const videoPlayLabel = computed(() => (videoPlaying.value ? 'Pause' : 'Play'))
+const videoMuteLabel = computed(() => (videoMuted.value ? 'Unmute' : 'Mute'))
+const videoSeekText = computed(() => `${videoTimeText.value} of ${videoDurationText.value}`)
+const videoLevelText = computed(() => Math.round(videoLevel.value * 100) + '%')
+
 
 /* ─── Zoom (local to this component; the desktop FLIP overlay is not involved) ─── */
 const scale = ref(1)
@@ -177,6 +233,7 @@ watch(
   () => props.index,
   () => {
     resetZoom()
+    resetVideoState()
     nextTick(() => {
       syncScroll()
       bindPhoto()
@@ -210,12 +267,15 @@ function measureBox(): PanBox | null {
   const stage = stageRef.value
   const img = photoRef.value
   if (!stage || !img) return null
-  const sw = stage.clientWidth
-  const sh = stage.clientHeight
   const w = img.offsetWidth
   const h = img.offsetHeight
-  if (!sw || !sh || !w || !h) return null
-  return { x: (sw - w) / 2, y: (sh - h) / 2, w, h }
+  if (!w || !h) return null
+  // `offsetLeft/offsetTop` are LAYOUT values relative to the positioned
+  // `.lbm-photo` layer, so they stay correct while the layer is scaled and are
+  // the only reading that knows about the handle reserved at the stage's bottom
+  // (`padding-bottom`). `getBoundingClientRect()` would report the already
+  // transformed box and `(stage - box) / 2` would ignore the padding.
+  return { x: img.offsetLeft, y: img.offsetTop, w, h }
 }
 
 function clampNow(box: PanBox | null = panBox): void {
@@ -477,7 +537,11 @@ function settleZoom(): void {
 }
 
 function handleTap(clientX: number, clientY: number): void {
-  if (!paging.value || props.isVideo) return
+  if (!paging.value) return
+  // A video has no double-tap zoom: the single tap is its play/pause, the way
+  // every phone player behaves. The bar is where the precise controls live; this
+  // is only the coarse one, and a drag anywhere still pages or dismisses.
+  if (props.isVideo) { togglePlay(); return }
   const now = Date.now()
   const p = { x: clientX, y: clientY }
   const near = Math.hypot(p.x - lastTapPoint.x, p.y - lastTapPoint.y) < TAP_SLOP
@@ -548,6 +612,114 @@ function onSheetPointerUp(e: PointerEvent): void {
   // A tap (no movement) falls through to `click`, which toggles the sheet.
 }
 
+/* ─── Video transport ─── */
+function bindVideoEl(i: number, el: unknown): void {
+  if (i !== props.index) return
+  videoRef.value = el instanceof HTMLVideoElement ? el : null
+}
+
+function applyVideoVolume(): void {
+  const v = videoRef.value
+  if (!v) return
+  v.muted = videoMuted.value
+  v.volume = videoLevel.value
+}
+
+function togglePlay(): void {
+  const v = videoRef.value
+  if (!v) return
+  if (v.paused) {
+    // Older engines return `undefined` instead of a promise; never assume one.
+    const started = v.play() as Promise<void> | undefined
+    if (started && typeof started.catch === 'function') started.catch(() => {})
+    return
+  }
+  v.pause()
+}
+
+function onSeekInput(e: Event): void {
+  const input = e.target as HTMLInputElement | null
+  const next = Number(input?.value)
+  if (!Number.isFinite(next)) return
+  videoTime.value = Math.max(0, next)
+  const v = videoRef.value
+  if (v && Number.isFinite(v.duration)) v.currentTime = videoTime.value
+}
+
+function toggleMute(): void {
+  videoMuted.value = !videoMuted.value
+  if (!videoMuted.value && videoLevel.value === 0) videoLevel.value = 0.8
+  applyVideoVolume()
+}
+
+function onVolumeInput(e: Event): void {
+  const next = Number((e.target as HTMLInputElement | null)?.value)
+  videoLevel.value = Number.isFinite(next) ? Math.min(1, Math.max(0, next)) : 0
+  videoMuted.value = videoLevel.value === 0
+  applyVideoVolume()
+}
+
+/**
+ * Fullscreen the WRAPPER, not the `<video>`: a fullscreened bare element paints
+ * without our bar, and the bar is the only transport this surface has. iOS has
+ * no element fullscreen at all, so it falls back to the native player, which is
+ * the one place Apple's own controls are the right answer.
+ */
+async function toggleFullscreen(): Promise<void> {
+  if (typeof document.fullscreenElement !== 'undefined' && document.fullscreenElement) {
+    try { await document.exitFullscreen() } catch { /* already gone */ }
+    return
+  }
+  const video = videoRef.value
+  const host = video?.parentElement ?? null
+  if (host && typeof host.requestFullscreen === 'function') {
+    try { await host.requestFullscreen() } catch { /* refused: not a user gesture */ }
+    return
+  }
+  const legacy = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
+  if (legacy && typeof legacy.webkitEnterFullscreen === 'function') legacy.webkitEnterFullscreen()
+}
+
+function onFullscreenChange(): void {
+  videoFullscreen.value = !!document.fullscreenElement
+}
+
+function onVideoPlay(): void { videoPlaying.value = true }
+function onVideoPause(): void { videoPlaying.value = false }
+
+function onVideoTimeUpdate(): void {
+  const v = videoRef.value
+  if (!v) return
+  videoTime.value = v.currentTime
+}
+
+function onVideoMetadata(): void {
+  const v = videoRef.value
+  if (!v) return
+  videoDuration.value = Number.isFinite(v.duration) ? v.duration : 0
+  videoTime.value = v.currentTime
+  applyVideoVolume()
+}
+
+function onVideoVolumeChange(): void {
+  const v = videoRef.value
+  if (!v) return
+  videoMuted.value = v.muted
+  if (!v.muted) videoLevel.value = v.volume
+}
+
+/** Per file and per open: pause, rewind the readout, sound off again. */
+function resetVideoState(): void {
+  const v = videoRef.value
+  if (v) { try { v.pause() } catch { /* no media pipeline in a test */ } }
+  videoPlaying.value = false
+  videoTime.value = 0
+  videoDuration.value = 0
+  videoMuted.value = true
+  videoLevel.value = 0
+  videoFullscreen.value = false
+}
+
 /* ─── Info rows for the sheet ─── */
 const infoRows = computed<Array<{ label: string; value: string }>>(() => {
   const f = props.currentFile
@@ -577,6 +749,7 @@ onMounted(() => {
   trackRO = new ResizeObserver(onResize)
   if (trackRef.value) trackRO.observe(trackRef.value)
   else if (stageRef.value) trackRO.observe(stageRef.value)
+  document.addEventListener('fullscreenchange', onFullscreenChange)
 })
 
 onBeforeUnmount(() => {
@@ -584,10 +757,11 @@ onBeforeUnmount(() => {
   scrollTimer = null
   trackRO?.disconnect()
   trackRO = null
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
   document.body.style.overflow = ''
 })
 
-defineExpose({ resetZoom, zoomAtCenter, isZoomed })
+defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
 </script>
 
 <template>
@@ -633,17 +807,28 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
             aria-roledescription="slide"
             :aria-label="`${i + 1} of ${files.length}`"
           >
-            <div class="lbm-photo" :style="i === index ? photoStyle : undefined">
+            <div
+              class="lbm-photo"
+              :class="{ 'lbm-photo--video': i === index && isVideo }"
+              :style="i === index ? photoStyle : undefined"
+            >
               <video
                 v-if="i === index && isVideo"
                 :key="file.path"
+                :ref="(el) => bindVideoEl(i, el)"
                 class="lbm-photo__img lbm-photo__video"
                 :src="mediaUrlFn(file.path)"
                 :poster="posterFor(file)"
-                controls
                 playsinline
                 autoplay
                 muted
+                preload="metadata"
+                @play="onVideoPlay"
+                @pause="onVideoPause"
+                @timeupdate="onVideoTimeUpdate"
+                @loadedmetadata="onVideoMetadata"
+                @durationchange="onVideoMetadata"
+                @volumechange="onVideoVolumeChange"
               ></video>
               <img
                 v-else-if="Math.abs(i - index) <= 1"
@@ -654,6 +839,67 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
                 draggable="false"
                 @load="i === index && bindPhoto()"
               />
+
+              <div
+                v-if="i === index && isVideo"
+                class="lbm-video-ui"
+                data-testid="lbm-video-ui"
+                @pointerdown.stop
+                @pointermove.stop
+                @pointerup.stop
+                @pointercancel.stop
+                @click.stop
+              >
+                <button
+                  class="lbm-btn lbm-vbtn"
+                  type="button"
+                  data-testid="lbm-video-play"
+                  :aria-label="videoPlayLabel"
+                  @click="togglePlay"
+                >
+                  <PhPause v-if="videoPlaying" :size="20" weight="bold" />
+                  <PhPlay v-else :size="20" weight="bold" />
+                </button>
+
+                <span class="lbm-vtime">{{ videoTimeText }}</span>
+
+                <input
+                  class="lbm-range lbm-seek"
+                  type="range"
+                  min="0"
+                  :max="videoDuration || 0"
+                  step="0.1"
+                  :value="videoTime"
+                  aria-label="Seek"
+                  :aria-valuetext="videoSeekText"
+                  @input="onSeekInput"
+                />
+
+                <span class="lbm-vtime lbm-vtime--dur">{{ videoDurationText }}</span>
+
+                <button
+                  class="lbm-btn lbm-vbtn"
+                  type="button"
+                  data-testid="lbm-video-mute"
+                  :aria-label="videoMuteLabel"
+                  :data-muted="videoMuted ? 'true' : 'false'"
+                  @click="toggleMute"
+                >
+                  <PhSpeakerSimpleSlash v-if="videoMuted" :size="20" weight="bold" />
+                  <PhSpeakerSimpleHigh v-else :size="20" weight="bold" />
+                </button>
+
+                <button
+                  class="lbm-btn lbm-vbtn"
+                  type="button"
+                  data-testid="lbm-video-fullscreen"
+                  :aria-label="videoFullscreen ? 'Exit fullscreen' : 'Fullscreen'"
+                  @click="toggleFullscreen"
+                >
+                  <PhCornersIn v-if="videoFullscreen" :size="20" weight="bold" />
+                  <PhCornersOut v-else :size="20" weight="bold" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -695,6 +941,22 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
       </button>
 
       <div class="lbm-sheet__body">
+        <div v-if="isVideo" class="lbm-sound">
+          <span class="lbm-sound__label">Sound</span>
+          <input
+            class="lbm-range lbm-sound__range"
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            :value="videoLevel"
+            aria-label="Volume"
+            :aria-valuetext="videoLevelText"
+            @input="onVolumeInput"
+          />
+          <span class="lbm-sound__val">{{ videoMuted ? 'Off' : videoLevelText }}</span>
+        </div>
+
         <div v-if="canDownload || canOpenSource" class="lbm-actions">
           <button
             v-if="canDownload && currentFile"
@@ -732,10 +994,12 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
 <style>
 /* ─── Root: a fixed full-screen column; the picture never scrolls the page ─── */
 .lbm {
-  /* The sheet's resting band: 56px of useful content plus whatever the OS
-     claims at the bottom. Declared on the ROOT so both the sheet and the
-     spread controls that must sit above it can read it. */
-  --lbm-peek: calc(56px + env(safe-area-inset-bottom, 0px));
+  /* The sheet's RESTING HANDLE: 44px of grabber plus whatever the OS claims at
+     the bottom — a fingertip-sized target that is not a band of text. The
+     filename, dimensions and tags wait for `is-sheet-open`. Declared on the ROOT
+     so the sheet, the photo's reserved bottom and the spread controls all read
+     the same number. */
+  --lbm-peek: calc(44px + env(safe-area-inset-bottom, 0px));
   position: fixed;
   top: 0;
   left: 0;
@@ -866,6 +1130,10 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
   display: flex;
   align-items: center;
   justify-content: center;
+  /* The handle is an overlay, so the picture reserves its height instead of
+     growing underneath it: a 9:16 photo at 360x640 used to end exactly at the
+     viewport's bottom edge, i.e. its last 56px sat behind the sheet. */
+  padding-bottom: var(--lbm-peek);
   will-change: transform;
 }
 .lbm-photo__img {
@@ -884,6 +1152,139 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
   height: 100%;
   object-fit: contain;
   background: #000;
+}
+/* ─── Video transport: one 44px row, over the video's own bottom edge ───
+   It sits ABOVE the resting handle (`--lbm-peek`) rather than on it, and it
+   takes its own touches (`touch-action: none`) so scrubbing never pages the
+   carousel and a press never starts a swipe-down dismissal. */
+.lbm-video-ui {
+  position: absolute;
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: calc(var(--lbm-peek) + 8px);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* A landscape phone would otherwise stretch the seeker over 700px and leave
+     the buttons nowhere near the thumb. */
+  max-width: 460px;
+  margin-inline: auto;
+  height: 44px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(8, 10, 16, 0.72);
+  box-shadow: 0 6px 22px -12px rgba(0, 0, 0, 0.9);
+  touch-action: none;
+}
+.lbm-photo:fullscreen .lbm-video-ui {
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+}
+.lbm-photo--video {
+  background: #000;
+}
+.lbm-vbtn {
+  flex: none;
+  background: transparent;
+}
+.lbm-vbtn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.lbm-vtime {
+  flex: none;
+  min-width: 32px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(233, 235, 242, 0.78);
+  letter-spacing: 0.01em;
+}
+.lbm-vtime--dur {
+  color: rgba(233, 235, 242, 0.5);
+}
+
+/* ─── Ranges (seek + volume): native inputs, brand-consistent track ───
+   `slider` guidance: keep the native `<input type="range">` for its pointer,
+   touch and keyboard behaviour, and reset only the appearance. WebKit and
+   Firefox pseudo-elements are declared in SEPARATE blocks on purpose — a list
+   mixing them is dropped whole by the engine that does not know one of them. */
+.lbm-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: #e9ebf2;
+  cursor: pointer;
+  touch-action: none;
+}
+.lbm-range:focus-visible {
+  outline: 2px solid #e9ebf2;
+  outline-offset: 2px;
+  border-radius: 999px;
+}
+.lbm-seek::-moz-range-track {
+  height: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(233, 235, 242, 0.3);
+}
+.lbm-seek::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: #e9ebf2;
+}
+.lbm-seek::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: #e9ebf2;
+}
+.lbm-seek::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(233, 235, 242, 0.3);
+}
+.lbm-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 50%;
+  background: #e9ebf2;
+}
+
+.lbm-sound {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.lbm-sound__label {
+  flex: none;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(233, 235, 242, 0.45);
+}
+.lbm-sound__range {
+  flex: 1 1 auto;
+}
+.lbm-sound__val {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(233, 235, 242, 0.62);
 }
 .lbm-spread {
   width: 100%;
@@ -956,10 +1357,11 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
   outline-offset: -2px;
 }
 .lbm-grab {
-  flex: none;
+  flex: 1 1 auto;
+  min-height: 20px;
   display: grid;
   place-items: center;
-  padding: 7px 0 5px;
+  padding: 0;
 }
 .lbm-grab i {
   width: 38px;
@@ -967,13 +1369,19 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed })
   border-radius: 999px;
   background: rgba(233, 235, 242, 0.32);
 }
+/* At rest the sheet is the grabber and nothing else. The filename row is where
+   the tags, the dimensions and the actions live too, so it appears on request
+   instead of eating the picture's bottom edge — the owner's 2026-11-29 report. */
 .lbm-peek__row {
+  display: none;
   flex: 1;
-  display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px));
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px));
+}
+.lbm.is-sheet-open .lbm-peek__row {
+  display: flex;
 }
 .lbm-peek__name {
   min-width: 0;

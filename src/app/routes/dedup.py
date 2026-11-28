@@ -5,10 +5,13 @@
 
 import asyncio
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from PIL import Image, ImageOps
+from pydantic import Field
 from sqlalchemy import text
 
 from ..auth import require_admin
@@ -23,6 +26,20 @@ from ..services.trash import trash_file as _trash_file
 log = get_logger(__name__)
 
 dedup_router = APIRouter()
+
+
+class FindDuplicatesResultWithConfirm(FindDuplicatesResult):
+    """`FindDuplicatesResult` plus the pixel-confirmation report.
+
+    Defined HERE rather than in `schemas.py` because it is additive: every field
+    of the existing model is inherited unchanged, so the SPA's contract does not
+    move. `confirm` is the honest account of the bounded work — how many
+    decodes were spent, how many candidates were refused for size, how many
+    buckets were too large to compare, and whether the wall-clock budget ran
+    out. Without it "no duplicates" and "not checked" would look identical.
+    """
+
+    confirm: dict = Field(default_factory=dict)
 
 
 # ── Локальные хелперы ──
@@ -71,8 +88,48 @@ _CONFIRM_BLOCK_LIMIT = 5.0
 # если фантастическая БД отдаст сотни файлов с одним phash, лучше не
 # подтвердить группу (не предлагать удаление), чем держать запрос минутами.
 # 600 декодирований — примерно 20 с худшего случая на этой машине; живой
-# корпус сегодня требует 10.
+# корпус 2026-11-29 требует 108 (и этот счётчик — последняя линия, после
+# пиксельного потолка, бюджета по часам и потолка бакета ниже).
 _CONFIRM_MAX_DECODES = 600
+#
+# ── ВНЕШНИЕ ГРАНИЦЫ РАБОТЫ (находка codex-security MEDIUM, 2026-11-28) ──
+#
+# Бюджета «по штукам» мало. Маленький сжатый файл может объявить в заголовке
+# 400 МП, и одно такое декодирование съедает сотни мегабайт и секунды; 600
+# кандидатов на один запрос — это не «20 с», а десятки минут, всё это ВНУТРИ
+# обработчика async, то есть на единственном event loop и без возможности
+# ответить другому клиенту. Поэтому три независимые границы:
+#
+# 1. _CONFIRM_MAX_PIXELS — потолок ПО ЗАГОЛОВКУ, до декодирования. PIL
+#    `Image.open` читает только заголовок (IHDR/SOF), `load()` не зовётся, так
+#    что отказ стоит один seek. 64 МП = 64 МБ в оттенках серого после
+#    `convert('L')` (и до 192 МБ на промежуточном RGB) — верхняя граница
+#    памяти ОДНОГО кандидата. Замер живого корпуса 2026-11-29: у 2953
+#    изображений есть размеры, максимум 127.7 МП (12032x10612 PNG), выше 64 МП
+#    — РОВНО 3 файла (0.1%). Эти три больше не подтверждаются: такой кандидат
+#    считается в `confirm.oversized`, а группа, где он был нужен, не
+#    подтверждается и к удалению не предлагается.
+# 2. _CONFIRM_TIME_BUDGET — общий бюджет по часам на всю фазу подтверждения.
+#    Живой корпус 2026-11-29 (27 групп, 108 декодирований) проходит за 2.4 с,
+#    так что 15 с — это 6x запаса и всё ещё «ответ в разумное время» вместо
+#    «минуты». Проверяется МЕЖДУ декодированиями и МЕЖДУ парами внутри
+#    бакета; по истечении бакет не подтверждается целиком (частичный
+#    union-find предлагал бы к удалению файл по неполным доказательствам).
+# 3. _CONFIRM_MAX_BUCKET — потолок размера бакета (одного phash) для
+#    all-pairs. Замер живого корпуса 2026-11-28: самый большой бакет — 8
+#    файлов (следующие 7, 6, 4, 4, 3), поэтому 32 — 4x запас. 32 подписи = 496
+#    пар x 4096 байт-операций ≈ 2 млн операций, меньше секунды. Бакет больше
+#    потолка НЕ подтверждается и считается в `buckets_skipped`: обрезать его
+#    до 32 значило бы показать группу без части участников и предложить
+#    удалить файл, не сравнив его ни с кем.
+_CONFIRM_MAX_PIXELS = 64_000_000
+_CONFIRM_TIME_BUDGET = 15.0
+_CONFIRM_HARD_TIMEOUT = _CONFIRM_TIME_BUDGET + 5.0
+_CONFIRM_MAX_BUCKET = 32
+# Один рабочий поток на подтверждение: пиксельная работа уходит с event loop и
+# не может занять больше одного потока, сколько бы групп ни пришло. Очередь
+# вызова ограничена сверху `_CONFIRM_HARD_TIMEOUT` (wait_for вокруг future).
+_CONFIRM_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix='dedup-confirm')
 # Разброс (max-min) серой сетки ниже порога = пустая/почти пустая страница.
 # Такой файл не несёт содержимого, по которому его можно опознать, поэтому в
 # подтверждённые группы он не попадает вовсе. Это и есть правило, которое
@@ -83,7 +140,17 @@ _FLAT_SPREAD = 8
 
 
 def _confirm_signature(full_path):
-    """64x64 серая подпись файла или None, если файл не декодируется.
+    """``(signature | None, reason)`` — 64x64 серая подпись файла.
+
+    ``reason``: ``None`` — подпись есть; ``'oversized'`` — заголовок объявляет
+    больше ``_CONFIRM_MAX_PIXELS`` и файл НЕ декодировался; ``'undecodable'``
+    — PIL не открыл/не разобрал файл.
+
+    Размер читается из ТОГО ЖЕ дескриптора, что и декодирование: второй
+    `Image.open` был бы лишним seek и окном TOCTOU (файл могли подменить между
+    проверкой и декодированием). `Image.open` ленив — пиксели не читаются,
+    `load()` не вызывается ни на одном пути; отказ по размеру происходит ДО
+    `draft`/`convert`, то есть до выделения пиксельного буфера.
 
     `draft` просит JPEG-декодер отдать сразу уменьшенную картинку — это
     главный источник экономии на полноразмерных сканах; для PNG/GIF он
@@ -91,13 +158,23 @@ def _confirm_signature(full_path):
     """
     try:
         with Image.open(full_path) as im:
+            width, height = im.size
+            pixels = int(width) * int(height)
+            if pixels > _CONFIRM_MAX_PIXELS:
+                log.warning(
+                    'find-duplicates: candidate above pixel cap — refused before decode',
+                    path=full_path,
+                    pixels=pixels,
+                    cap=_CONFIRM_MAX_PIXELS,
+                )
+                return None, 'oversized'
             im.draft('L', (_CONFIRM_GRID * 4, _CONFIRM_GRID * 4))
             im = ImageOps.exif_transpose(im).convert('L')
             small = im.resize((_CONFIRM_GRID, _CONFIRM_GRID), Image.Resampling.BILINEAR)
-            return small.tobytes()
+            return small.tobytes(), None
     except Exception as exc:
         log.debug('find-duplicates: cannot decode for pixel confirmation', path=full_path, error=exc)
-        return None
+        return None, 'undecodable'
 
 
 def _confirm_block_error(a, b):
@@ -126,31 +203,46 @@ def _is_flat(sig):
     return (max(sig) - min(sig)) < _FLAT_SPREAD
 
 
-def _confirmed_subgroups(items, budget):
+def _confirmed_subgroups(items, state, deadline):
     """Разбить группу-кандидата на подтверждённые подгруппы.
 
-    `items` — список `(file_dict, full_path)`. Возвращает список подгрупп (каждая
-    — список file_dict длиной >1) и остаток бюджета декодирований.
+    `items` — список `(file_dict, full_path)`. `state` — счётчики запроса
+    (разделяемая mutable-структура), `deadline` — `time.monotonic()`-момент, за
+    которым работа обязана прекратиться.
 
-    Файл, который не декодировался или оказался пустым, в результат не попадает:
-    предлагать к удалению файл, который не удалось проверить, нельзя.
+    Возвращает список подгрупп (каждая — список file_dict длиной >1) или
+    ``None``, если бюджет по времени истёк ПОСРЕДИ сравнения пар: частичный
+    union-find — это доказательство, оборванное на середине, поэтому бакет
+    отбрасывается целиком, а не отдаётся наполовину.
+
+    Файл, который не декодировался, оказался пустым или превысил пиксельный
+    потолок, в результат не попадает: предлагать к удалению файл, который не
+    удалось проверить, нельзя.
     """
     sigs = []
     for f, full in items:
-        if budget <= 0:
+        if state['budget_left'] <= 0:
             log.warning('find-duplicates: decode budget exhausted, group not confirmed', group_key=f.get('path'))
-            return [], budget
-        budget -= 1
-        sig = _confirm_signature(full)
+            return []
+        if time.monotonic() > deadline:
+            return None
+        state['budget_left'] -= 1
+        state['decodes'] += 1
+        sig, reason = _confirm_signature(full)
         if sig is None:
+            if reason == 'oversized':
+                state['oversized'] += 1
+            else:
+                state['undecodable'] += 1
             continue
         if _is_flat(sig):
+            state['flat'] += 1
             continue
         sigs.append((f, sig))
 
     n = len(sigs)
     if n < 2:
-        return [], budget
+        return []
 
     parent = list(range(n))
 
@@ -160,8 +252,14 @@ def _confirmed_subgroups(items, budget):
             i = parent[i]
         return i
 
+    pairs = 0
     for i in range(n):
         for j in range(i + 1, n):
+            pairs += 1
+            # Проверка каждые 32 пары: одна пара — 4096 байт-операций, так что
+            # цена проверки часов на порядки меньше самой пары.
+            if pairs % 32 == 0 and time.monotonic() > deadline:
+                return None
             if _confirm_block_error(sigs[i][1], sigs[j][1]) <= _CONFIRM_BLOCK_LIMIT:
                 ri, rj = find(i), find(j)
                 if ri != rj:
@@ -170,7 +268,59 @@ def _confirmed_subgroups(items, budget):
     buckets = {}
     for i in range(n):
         buckets.setdefault(find(i), []).append(sigs[i][0])
-    return [members for members in buckets.values() if len(members) > 1], budget
+    return [members for members in buckets.values() if len(members) > 1]
+
+
+def _rank_subgroup(flist):
+    """Порядок внутри группы + флаг `keeper` (кого предлагать оставить)."""
+    for f in flist:
+        f['is_sample'] = _has_sample_prefix(f['name'])
+    flist.sort(key=lambda x: (x['is_sample'], not _has_real_tags(x.get('tags', '')), -x['size']))
+    tag_mask = [_has_real_tags(f.get('tags', '')) for f in flist]
+    any_without = any(not t for t in tag_mask)
+    for i, f in enumerate(flist):
+        f['keeper'] = tag_mask[i] if any_without else (i == 0)
+    return flist
+
+
+def _confirm_candidates(candidates, state):
+    """SYNC-фаза подтверждения: заголовки, декодирование, all-pairs.
+
+    Вызывается ТОЛЬКО через `run_in_executor(_CONFIRM_POOL, …)` — здесь нет
+    `await`, и всё, что она делает, не должно попадать на event loop.
+    Ограничения (пиксели, бюджет декодирований, часы, размер бакета) описаны
+    у констант выше. Возвращает список групп; никогда не бросает.
+    """
+    deadline = time.monotonic() + _CONFIRM_TIME_BUDGET
+    groups = []
+    for phash, items in candidates:
+        if time.monotonic() > deadline:
+            state['timed_out'] = True
+            break
+        if len(items) > _CONFIRM_MAX_BUCKET:
+            # Не обрезаем: группа без части участников — это предложение
+            # удалить файл, который ни с кем не сравнивали.
+            state['buckets_skipped'] += 1
+            log.warning(
+                'find-duplicates: phash bucket above cap, group not confirmed',
+                bucket=phash[:8],
+                size=len(items),
+                cap=_CONFIRM_MAX_BUCKET,
+            )
+            continue
+        subgroups = _confirmed_subgroups(items, state, deadline)
+        if subgroups is None:
+            state['timed_out'] = True
+            break
+        for idx, members in enumerate(subgroups):
+            key = 'phash:' + phash[:8]
+            if len(subgroups) > 1:
+                # Один phash мог распасться на несколько подтверждённых групп;
+                # ключ — идентификатор группы в UI, поэтому он обязан быть
+                # уникальным (иначе выбор «кого оставить» схлопнется).
+                key = f'{key}:{idx + 1}'
+            groups.append({'key': key, 'files': _rank_subgroup(members), 'type': 'phash'})
+    return groups
 
 
 # ── Удаление дубликатов по имени+размеру. Теги дубля объединяются с оригиналом. ──
@@ -270,7 +420,7 @@ async def api_rehash_progress(request: Request, admin_user: dict = Depends(requi
 
 # ── Smart duplicate detection (phash + cross-folder + sample_XXX) ──
 
-@dedup_router.post('/api/find-duplicates', response_model=FindDuplicatesResult)
+@dedup_router.post('/api/find-duplicates', response_model=FindDuplicatesResultWithConfirm)
 async def api_find_duplicates(request: Request, admin_user: dict = Depends(require_admin)):
     async with get_async_session() as session:
         media_dir = _settings.get('media_dir', '')
@@ -362,18 +512,8 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
                  'tags': tags, 'width': w, 'height': h}
             )
 
-    def _rank_subgroup(flist):
-        for f in flist:
-            f['is_sample'] = _has_sample_prefix(f['name'])
-        flist.sort(key=lambda x: (x['is_sample'], not _has_real_tags(x.get('tags', '')), -x['size']))
-        tag_mask = [_has_real_tags(f.get('tags', '')) for f in flist]
-        any_without = any(not t for t in tag_mask)
-        for i, f in enumerate(flist):
-            f['keeper'] = tag_mask[i] if any_without else (i == 0)
-        return flist
-
-    groups = []
-    decode_budget = _CONFIRM_MAX_DECODES
+    # ── Группы-кандидаты собираются здесь, подтверждение — в рабочем потоке ──
+    candidates = []
     for phash, flist in phash_groups.items():
         if len(flist) < 2:
             continue
@@ -383,18 +523,51 @@ async def api_find_duplicates(request: Request, admin_user: dict = Depends(requi
             if full is None:
                 continue
             items.append((f, full))
-        if len(items) < 2:
-            continue
-        subgroups, decode_budget = _confirmed_subgroups(items, decode_budget)
-        for idx, members in enumerate(subgroups):
-            key = 'phash:' + phash[:8]
-            if len(subgroups) > 1:
-                # Один phash мог распасться на несколько подтверждённых групп;
-                # ключ — идентификатор группы в UI, поэтому он обязан быть
-                # уникальным (иначе выбор «кого оставить» схлопнется).
-                key = f'{key}:{idx + 1}'
-            groups.append({'key': key, 'files': _rank_subgroup(members), 'type': 'phash'})
-    return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count}
+        if len(items) >= 2:
+            candidates.append((phash, items))
+
+    # `confirm` — честный отчёт о том, что фаза подтверждения успела/смогла
+    # сделать: сколько декодирований потрачено, сколько кандидатов отброшено по
+    # пиксельному потолку, сколько бакетов не подтверждено из-за размера и не
+    # истёк ли бюджет по часам. Без него «группа не найдена» и «группа не
+    # проверена» неотличимы, и ответ молча выглядит как полный.
+    confirm = {
+        'budget': _CONFIRM_MAX_DECODES,
+        'budget_left': _CONFIRM_MAX_DECODES,
+        'decodes': 0,
+        'oversized': 0,
+        'undecodable': 0,
+        'flat': 0,
+        'buckets_skipped': 0,
+        'groups': 0,
+        'max_pixels': _CONFIRM_MAX_PIXELS,
+        'max_bucket': _CONFIRM_MAX_BUCKET,
+        'time_budget_s': _CONFIRM_TIME_BUDGET,
+        'elapsed_s': 0.0,
+        'timed_out': False,
+    }
+    groups = []
+    if candidates:
+        started = time.monotonic()
+        loop = asyncio.get_running_loop()
+        try:
+            groups = await asyncio.wait_for(
+                loop.run_in_executor(_CONFIRM_POOL, _confirm_candidates, candidates, confirm),
+                timeout=_CONFIRM_HARD_TIMEOUT,
+            )
+        except TimeoutError:
+            # Внутренний бюджет уже должен был сработать сам; это потолок на
+            # случай зависшего декодера. Поток ОС убить нельзя, но event loop
+            # свободен и ответ уходит.
+            log.warning(
+                'find-duplicates: pixel confirmation hit the hard timeout',
+                timeout=_CONFIRM_HARD_TIMEOUT,
+                candidates=len(candidates),
+            )
+            confirm['timed_out'] = True
+        confirm['elapsed_s'] = round(time.monotonic() - started, 3)
+    confirm['groups'] = len(groups)
+    return {'ok': True, 'groups': groups, 'total': len(groups), 'computed': compute_count, 'confirm': confirm}
 
 
 @dedup_router.post('/api/remove-duplicates', response_model=RemoveDuplicatesResult)

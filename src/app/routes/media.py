@@ -37,10 +37,65 @@ from ..services.media_helpers import (
 )
 from ..services.media_serve import SafeStreamingResponse, serve_media_file
 from ..services.thumbnail import get_thumbnail, get_thumbnail_blurred
+from .admin import require_any_permission
 
 log = get_logger(__name__)
 
 media_router = APIRouter()
+
+# ── Право на ЧТЕНИЕ БИБЛИОТЕКИ (находка codex-security MEDIUM, 2026-11-28) ──
+#
+# Гейт `view` стоял только на HTML-оболочке `/mediavault/gallery`
+# (`routes/pages.py`), а САМИ данные отдавались по `require_auth`. Скрыть UI —
+# не значит защитить данные: любой аутентифицированный пользователь без `view`
+# мог позвать `/api/gallery`, `/api/media`, `/api/thumbnail` и `/api/fileinfo`
+# напрямую и получить всю библиотеку.
+#
+# Чтение библиотечных байтов — законная операция НЕСКОЛЬКИХ страниц, у каждой
+# из которых своё право, поэтому набор не сводится к `view`; он равен
+# ОБЪЕДИНЕНИЮ прав всех страниц, которые библиотеку рендерят:
+#
+#   view        — /mediavault/gallery, /mediavault: стена, лайтбокс, фоны
+#   comics      — /mediavault/comics: обложки каталога (thumbnail) и страницы
+#                 ридера (`ComicViewer`/`useReaderMode` → /api/media)
+#   search      — /mediavault/search: оверлей сэмплов (SearchSamplesOverlay)
+#                 читает /api/thumbnail
+#   tag         — content-mgmt: TagManagerView, вкладка «Файлы», теггер —
+#                 /api/gallery + /api/thumbnail + /api/fileinfo
+#   comics-edit — content-mgmt: ComicsEditorView (пикер обложек → /api/gallery)
+#   admin       — /admin: Dashboard, Samples, Duplicates читают /api/thumbnail;
+#                 право admin и так позволяет выдать себе любое другое
+#
+# Пользователь, у которого НЕТ ни одного из них, не видит ни одной страницы,
+# которая библиотеку показывает, — ему эти байты не нужны, и он получает 403.
+# Пользователь с явным `view: false`, но с `tag`, по-прежнему видит превью в
+# теггере: страница теггера ему разрешена, и данные следуют за страницей.
+# god обходит гейт (внутри `require_any_permission`), admin-пресет содержит
+# все права, поэтому `/admin` не ломается.
+_LIBRARY_READ_PERMS = ('view', 'comics', 'search', 'tag', 'comics-edit', 'admin')
+
+
+def require_library_read():
+    """Depends: require_auth + ЛЮБОЕ право страницы, рендерящей библиотеку.
+
+    Обёртка вокруг `require_any_permission` ТОЛЬКО чтобы выровнять тело 403:
+    глобальный обработчик делает `str(exc.detail)` (`app/__init__.py:508`),
+    поэтому dict-деталь FastAPI уехала бы клиенту как
+    `{"error": "{'error': 'forbidden', ...}"}`. Строковая деталь даёт
+    документированную форму `{"error": "forbidden"}` — и это осознанно 403, а
+    не редирект на логин: пользователь аутентифицирован, ему запрещено право.
+    """
+    check = require_any_permission(*_LIBRARY_READ_PERMS)
+
+    async def _dep(request: Request) -> dict:
+        try:
+            return await check(request)
+        except HTTPException as exc:
+            if exc.status_code == 403:
+                raise HTTPException(status_code=403, detail='forbidden') from exc
+            raise
+
+    return _dep
 
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
@@ -451,7 +506,7 @@ async def _proxy_external(filepath: str, is_head: bool) -> Response:
 
 
 @media_router.get('/api/gallery', response_model=GalleryResponse)
-async def api_gallery(request: Request, user: dict = Depends(require_auth)):
+async def api_gallery(request: Request, user: dict = Depends(require_library_read())):
     """Return files from DB with pagination for MediaVault gallery.
 
     Query params:
@@ -542,7 +597,7 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
 
 
 @media_router.api_route('/api/media', methods=['GET', 'HEAD'])
-async def api_media(request: Request, user: dict = Depends(require_auth)):
+async def api_media(request: Request, user: dict = Depends(require_library_read())):
     """Serve media file with Range support for video."""
     from .. import state as _state
     _vm = _state.vault_manager
@@ -666,10 +721,11 @@ async def api_cdn_proxy(request: Request, user: dict = Depends(require_auth)):
 
 
 @media_router.get('/api/thumbnail')
-async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
+async def api_thumbnail(request: Request, user: dict = Depends(require_library_read())):
     """Serve the AVIF thumbnail this endpoint produced, or an honest 415.
 
-    Same auth (`require_auth`), same containment (`_safe_media_path`,
+    Same auth (`require_library_read`, the union of the permissions of every page
+    that renders library bytes), same containment (`_safe_media_path`,
     `allow_restricted=True`), same vault gate. If the blurred variant cannot be
     produced the handler falls through to the ordinary thumbnail — and if THAT
     fails there is no third step any more. It used to serve the untouched
@@ -753,7 +809,7 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_auth)):
 
 
 @media_router.get('/api/fileinfo', response_model=FileInfoResponse)
-async def api_fileinfo(request: Request, user: dict = Depends(require_auth)):
+async def api_fileinfo(request: Request, user: dict = Depends(require_library_read())):
     """File info: size, dimensions, DB tags."""
     settings = _get_settings()
     raw_path = request.query_params.get('path', '')

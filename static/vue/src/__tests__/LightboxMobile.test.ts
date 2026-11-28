@@ -162,12 +162,14 @@ describe('LightboxMobile', () => {
     expect(video.attributes('playsinline')).toBeDefined()
     expect(video.attributes('muted')).toBeDefined()
 
-    const ui = w.get('[data-testid="lbm-video-ui"]')
-    expect(ui.exists()).toBe(true)
-    expect(ui.get('[data-testid="lbm-video-play"]').exists()).toBe(true)
-    expect(ui.get('[data-testid="lbm-video-mute"]').exists()).toBe(true)
-    expect(ui.get('[data-testid="lbm-video-fullscreen"]').exists()).toBe(true)
-    expect(ui.get('input[type="range"]').attributes('aria-label')).toBe('Seek')
+    // `get()` is non-null by contract (it throws when absent) — asserting `.exists()`
+    // on it is a type error under `vue-tsc` and tests nothing. Each control below is
+    // therefore fetched with `find()` where absence IS the failure mode.
+    expect(w.find('[data-testid="lbm-video-ui"]').exists()).toBe(true)
+    expect(w.find('[data-testid="lbm-video-play"]').exists()).toBe(true)
+    expect(w.find('[data-testid="lbm-video-mute"]').exists()).toBe(true)
+    expect(w.find('[data-testid="lbm-video-fullscreen"]').exists()).toBe(true)
+    expect(w.get('[data-testid="lbm-video-ui"] input[type="range"]').attributes('aria-label')).toBe('Seek')
     // 44px targets, and the bar owns its touches so scrubbing cannot page.
     expect(cssBlock('.lbm-video-ui')).toContain('touch-action: none')
     expect(cssBlock('.lbm-btn')).toContain('width: 44px')

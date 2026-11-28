@@ -72,3 +72,7 @@ secrets/*.env
 /*.jpeg
 /*.jpg
 static/vue/test-results/
+
+# Сторонний инструмент (slim): рабочий каталог и его маркер, не исходники
+.slim/
+.ignore

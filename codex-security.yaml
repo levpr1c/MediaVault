@@ -1,0 +1,48 @@
+# Codex Security — проектная конфигурация MediaVault.
+#
+#   secscan                          # стандартный скан, scope ниже
+#   secscan --mode deep --max-time 45
+#
+# Ключ берётся из keyring (service=opencode-go) обёрткой secscan, либо из CODEX_API_KEY.
+scan:
+  mode: standard
+
+  scope:
+    paths: [src, static/vue/src, templates]
+
+  # Литеральные пути от корня репозитория. Агент всё равно может читать их как
+  # контекст — исключение убирает только находки ОТТУДА.
+  exclude_paths:
+    - .omo
+    - static/lib
+    - static/dist
+    - static/vue/node_modules
+    - tests
+    - docs
+
+  knowledge_base: [AGENTS.md]
+
+  # Советующий лимит для standard; для deep он жёсткий.
+  max_time_minutes: 30
+  owner_suggestions: false
+
+# Провайдер объявлен ЗДЕСЬ, а не в ~/.codex/config.toml: скан исполняется в
+# изолированном CODEX_HOME, который генерирует сам codex-security, и таблицу
+# model_providers туда никто не копирует. Эти же значения уходят в `--codex`.
+codex:
+  model: deepseek-v4.1-flash
+  model_provider: opencode-go
+  model_reasoning_effort: high
+  model_providers:
+    opencode-go:
+      name: OpenCode Go
+      base_url: https://opencode.ai/inference/go/openai/v1
+      env_key: CODEX_API_KEY
+      wire_api: responses
+      http_headers:
+        # Без этого заголовка гейтвей отвечает 400 MissingSessionID.
+        x-opencode-session: 0456f57e-ff5b-470d-a490-42018e66fd77
+
+policy:
+  # Exit 1 только на critical/high — иначе шум ломает CI.
+  fail_on_severity: high

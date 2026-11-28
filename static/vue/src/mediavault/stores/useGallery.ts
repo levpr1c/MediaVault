@@ -81,6 +81,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 
 import { fetchGalleryCollection } from '../views/gallery/core/data/media'
+import { matchesMetaTag, metaTagKeyOf } from '../views/gallery/core/meta-tags'
 import {
   canNext as canNextPage,
   canPrev as canPrevPage,
@@ -223,11 +224,33 @@ function matchesQuery(item: GalleryFile, needle: string): boolean {
   return tagSegments(item.tags).some((segment) => segment.includes(needle))
 }
 
-/** Every selected tag must be present as a WHOLE segment — never a substring. */
+/**
+ * One selected key, against one row.
+ *
+ * TWO KINDS OF KEY, ONE PREDICATE — and that is the whole design of the META
+ * search (owner, 2026-11-29). `video` and `photo` are META words the reader
+ * types into the same field as a tag, so they travel through `selectedTags`
+ * like any other key: they become a chip, they survive the persisted settings
+ * round-trip exactly as a tag does, they clear with «Clear all», and they AND
+ * with real tags. Teaching THIS
+ * function about them is what makes all of that true without a second filter
+ * anywhere — `filtered`, the pager and the empty state keep describing the set
+ * they actually divide, because they were never told a pseudo-tag exists.
+ *
+ * The row answers them from its own `type` / `fetched` (`core/meta-tags.ts`),
+ * never from a copy of the backend's meta-tag list.
+ */
+function carriesTag(item: GalleryFile, segments: ReadonlySet<string>, needle: string): boolean {
+  const meta = metaTagKeyOf(needle)
+  if (meta !== null) return matchesMetaTag(meta, item)
+  return segments.has(needle)
+}
+
+/** Every selected key must survive — whole CSV segment for a tag, row field for a META word. */
 function carriesAllTags(item: GalleryFile, needles: readonly string[]): boolean {
   if (needles.length === 0) return true
   const segments = new Set(tagSegments(item.tags))
-  return needles.every((needle) => segments.has(needle))
+  return needles.every((needle) => carriesTag(item, segments, needle))
 }
 
 /**

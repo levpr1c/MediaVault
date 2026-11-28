@@ -225,10 +225,22 @@ describe('search block · the combobox contract', () => {
     expect(listboxOpen()).toBe(true)
   })
 
-  it('never offers the META tag the live corpus is 96% made of', async () => {
+  it('never offers the META tag the live corpus is 96% made of — as a TAG', async () => {
+    // SUPERSEDED IN PART, 2026-11-29. This used to assert that typing `photo`
+    // opened NOTHING, because `countTags` drops `META_TAGS` and `photo` was
+    // therefore absent from the vocabulary. The owner then typed `video` and
+    // `photo` himself and got an empty menu, and ruled that both belong here —
+    // see `GalleryUiSidebarMetaSearch.test.ts` for the META group's own suite.
+    //
+    // What survives is the half that was always about the SIDEBAR: `photo` is
+    // never a chip in a tag group and never a TAG suggestion, because 96% of the
+    // corpus carries it and a pill on almost every card says nothing. On `photo`
+    // the menu is now one META row and NO tag rows at all.
     mountSearch()
     await type('photo')
-    expect(listboxOpen()).toBe(false)
+    expect(listboxOpen()).toBe(true)
+    expect(optionTags(), 'no TAG row may be offered for a META word').toEqual([])
+    expect(wrapper?.findAll('[data-testid="sidebar-suggestion-meta"]')).toHaveLength(1)
   })
 
   it('offers each tag once, ranked count-descending then alphabetically', async () => {

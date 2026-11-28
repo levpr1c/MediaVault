@@ -70,7 +70,10 @@ function item(overrides: Partial<GalleryFile> = {}): GalleryFile {
 
 /**
  * 180 gallery rows (`path` with no separator → `folder_type: 'gallery'`), every
- * third carrying `sunset, photo`, the rest `night, photo`, plus one downloads row
+ * third carrying `sunset, wallpaper, photo`, the rest `night, wallpaper, photo`
+ * (`wallpaper` is a REAL tag every row carries; `photo` is the META tag the live
+ * corpus really does stamp on rows, kept here so the fixtures stay honest about
+ * it), plus one downloads row
  * so the folder clause has something to exclude. At the default page size of 30
  * that is six unfiltered pages — enough for a page-position assertion to mean
  * something.
@@ -80,7 +83,7 @@ function corpus(): GalleryFile[] {
     item({
       path: `row-${index}.jpg`,
       name: `row-${index}.jpg`,
-      tags: index % 3 === 0 ? 'sunset,photo' : 'night,photo',
+      tags: index % 3 === 0 ? 'sunset,wallpaper,photo' : 'night,wallpaper,photo',
       mtime: 1_700_000_000 + index,
     }),
   )
@@ -88,7 +91,7 @@ function corpus(): GalleryFile[] {
     item({
       path: 'downloads/deep/one.jpg',
       name: 'downloads-one.jpg',
-      tags: 'sunset,photo',
+      tags: 'sunset,wallpaper,photo',
       source_site: 'rule34',
     }),
   )
@@ -155,9 +158,9 @@ describe('tag selection narrows the loaded wall', () => {
   it('ANDs the tags and composes with the query, the folder and the sort', async () => {
     const store = await mountFilteredWall()
 
-    setSelection(['sunset', 'photo'])
+    setSelection(['sunset', 'wallpaper'])
     await nextTick()
-    expect(store.selectedTags).toEqual(['sunset', 'photo'])
+    expect(store.selectedTags).toEqual(['sunset', 'wallpaper'])
 
     // 60 gallery rows + the one downloads row carry `sunset`.
     expect(store.filtered).toHaveLength(61)
@@ -187,9 +190,12 @@ describe('tag selection narrows the loaded wall', () => {
 
     expect(store.selectedTags).toEqual(['NIGHT'])
     expect(store.filtered).toHaveLength(120)
-    // `photo` is a META tag every row carries; it must not behave like a
-    // wildcard even though it is present everywhere.
-    setSelection(['night', 'photo'])
+    // `wallpaper` is a REAL tag every row carries; it must not behave like a
+    // wildcard even though it is present everywhere. (`photo` — the META tag the
+    // same rows also carry — is no longer the example here: since 2026-11-29 it
+    // is a pseudo-tag of the gallery's own search and answers «an image with no
+    // real tag», which is the `GalleryUiSidebarMetaSearch` suite's subject.)
+    setSelection(['night', 'wallpaper'])
     await nextTick()
     expect(store.filtered).toHaveLength(120)
     // `igh` is a substring of `night` and matches nothing as a tag.
@@ -272,11 +278,11 @@ describe('deselect restores the list exactly', () => {
     const store = await mountFilteredWall()
     const before = store.filtered.map((row) => row.path)
 
-    setSelection(['sunset', 'photo'])
+    setSelection(['sunset', 'wallpaper'])
     await nextTick()
     expect(store.filtered).toHaveLength(61)
 
-    toggleSharedTag('photo')
+    toggleSharedTag('wallpaper')
     await nextTick()
     expect(store.filtered).toHaveLength(61)
 

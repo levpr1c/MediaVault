@@ -65,10 +65,33 @@
 // The one asymmetry worth naming: the menu is computed from `draft`, NOT from
 // `store.query`. For the 300ms of the debounce those differ by design, and a
 // menu that waited for the store would lag the reader's own typing by 300ms.
+//
+// ── THE META GROUP (owner, 2026-11-29) ───────────────────────────────────────
+// The owner typed `video` and `photo` into this field and got nothing. Both are
+// META tags — `photo` is stamped on every image that carries no real tag, and
+// `video` is a media type rather than a row in the tag tables — so the very gate
+// that keeps them out of the sidebar's chips (`countTags` drops `META_TAGS`) was
+// also keeping the two words a reader is most likely to try out of this menu.
+//
+// They are offered here, in one row under their own heading, and they enter the
+// filter through the SAME `store.toggleTag` every other pick uses: the key lands
+// in `selectedTags`, so the chip, the persistence, «Clear all», the pager, the
+// empty state and the AND with real tags are the machinery that already exists
+// instead of a second path beside it. `core/meta-tags.ts` owns what each key
+// means and the store's predicate reads it, so the wall answers `video` exactly
+// as it answers a tag — which is also why nothing downstream has to know that
+// two of the keys in the basket are not tags.
+//
+// EXACT WORD, trimmed, case-insensitive (`metaTagKeyOf`). NOT a prefix and NOT a
+// plural: tag aliases were deleted from this project because nothing consumed
+// them, so `videos` is a word this gallery does not reinterpret. The heading is
+// the visible statement that the row is not a tag, and each row's `aria-label`
+// says it in words for a reader who never sees the heading.
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { useGalleryStore } from '../../../stores/useGallery'
+import { countMetaTag, metaTagKeyOf, type MetaTagKey } from '../core/meta-tags'
 import { t } from './gallery-i18n'
 import {
   countTags,
@@ -97,19 +120,105 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 const libraryCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.items))
 const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(libraryCounts.value, draft.value))
 
+/**
+ * How many rows each META word would keep, for the number printed beside it.
+ *
+ * OVER `store.filtered`, NOT `store.items`, and the difference is not pedantic:
+ * the wall's default folder axis is «everything that is not a comic», so a
+ * library-wide count of `photo` reads 2192 while the pick can only keep the 504
+ * that survive that axis. A row whose count is 4× the set the pick divides is
+ * exactly the «the number describes a different set» defect this build records
+ * against `fetched` — so the count is taken over the array the pager divides.
+ *
+ * It follows the CURRENT filter, which is the honest reading of «how many rows
+ * this pick would leave»: with `video` already chosen, `photo` shows 0 because
+ * no row is both. (`countTags` above stays library-wide on purpose — a tag chip
+ * is vocabulary, and its count must not re-rank itself as the reader picks.)
+ */
+const metaCounts = computed<Readonly<Record<MetaTagKey, number>>>(() => ({
+  video: countMetaTag(store.filtered, 'video'),
+  photo: countMetaTag(store.filtered, 'photo'),
+}))
+
+/**
+ * One row of the menu, from either vocabulary. `meta` is the discriminator the
+ * template renders the heading and the hint from — a real tag can never carry
+ * one, because `countTags` has already dropped every META key.
+ */
+interface SuggestionRow {
+  /** The identity `store.toggleTag` receives, and the chip's `data-tag`. */
+  readonly key: string
+  readonly label: string
+  readonly count: number
+  readonly meta: MetaTagKey | null
+}
+
+/**
+ * The rows, in render order: the META row first (when the needle names one),
+ * then the tag suggestions.
+ *
+ * ONE list for the menu and for the keyboard is the point. Two lists would give
+ * `active` two index spaces, and an `aria-activedescendant` that names the
+ * wrong option is the one failure a combobox cannot recover from.
+ */
+const rows = computed<readonly SuggestionRow[]>(() => {
+  const meta = metaTagKeyOf(draft.value)
+  const list: SuggestionRow[] = []
+  if (meta !== null) list.push({ key: meta, label: meta, count: metaCounts.value[meta], meta })
+  for (const chip of suggestions.value) {
+    list.push({ key: chip.tag, label: chip.label, count: chip.count, meta: null })
+  }
+  return list
+})
+
 /** Whether the reader has asked for the menu. View state, never a stored value. */
 const open = ref(false)
-/** Index into `suggestions`, or `-1` for "nothing is pointed at". */
+/** Index into `rows` — META row included — or `-1` for "nothing is pointed at". */
 const active = ref(-1)
 
 // The panel is open only when there is something in it. An empty field and an
 // unmatched needle both produce no suggestions, so both leave `role="listbox"`
 // out of the DOM rather than announcing an empty list.
-const panelOpen = computed<boolean>(() => open.value && suggestions.value.length > 0)
+const panelOpen = computed<boolean>(() => open.value && rows.value.length > 0)
+
+/** The META row's hint, in the reader's language — «all video files», «images without tags». */
+function metaHint(key: MetaTagKey): string {
+  return t(`mv.gallery.metaHint.${key}`)
+}
+
+/**
+ * The row's accessible name. A TAG row keeps the contract it had (named only
+ * once it is already filtering, because the text content is its name until
+ * then); a META row always states what it is, since the heading above it is
+ * `role="presentation"` and a screen reader may never read it out.
+ */
+function optionLabel(row: SuggestionRow): string | undefined {
+  if (row.meta === null) {
+    return isFiltered(row.key)
+      ? t('mv.gallery.suggestionFilteredLabel', { label: row.label, count: row.count })
+      : undefined
+  }
+  const named = { label: row.label, hint: metaHint(row.meta), count: row.count }
+  return isFiltered(row.key)
+    ? t('mv.gallery.metaOptionFilteredLabel', named)
+    : t('mv.gallery.metaOptionLabel', named)
+}
+
+/** The pointer tooltip: what a META pick keeps, or why a tag pick removes. */
+function optionTitle(row: SuggestionRow): string | undefined {
+  if (row.meta !== null) return metaHint(row.meta)
+  return isFiltered(row.key) ? t('mv.gallery.suggestionFiltered') : undefined
+}
 
 /** The chips. A projection, never a copy that is written to. */
-const selectedChips = computed<readonly { tag: string; label: string }[]>(() =>
-  store.selectedTags.map((tag) => ({ tag, label: tagDisplayName(tag) })),
+const selectedChips = computed<readonly { tag: string; label: string; hint: string | undefined }[]>(() =>
+  store.selectedTags.map((tag) => {
+    const meta = metaTagKeyOf(tag)
+    // The LABEL stays `tagDisplayName`'s answer for every key, pseudo-tag or
+    // not — one spelling of a chip in this panel, and `video` / `photo` are
+    // already words. The hint is the tooltip that says which rows it keeps.
+    return { tag, label: tagDisplayName(tag), hint: meta === null ? undefined : metaHint(meta) }
+  }),
 )
 
 /**
@@ -173,14 +282,16 @@ function clearNeedle(): void {
 }
 
 /**
- * Choosing a suggestion is a TAG FILTER, not a submit — and it is the SAME tag
- * filter the group list below applies, because it is the same store action.
+ * Choosing a row is a TAG FILTER, not a submit — and it is the SAME tag filter
+ * the group list below applies, because it is the same store action.
  *
- * The RAW key goes in, never `chip.label`: `reiko_kaneko` filters and
+ * The RAW key goes in, never `row.label`: `reiko_kaneko` filters and
  * `reiko kaneko` matches nothing, which is the same split `GallerySidebar.vue`
- * documents for a chip's label.
+ * documents for a chip's label. For a META row the key is `video` / `photo`,
+ * and it is the store's own predicate that reads it as one — this function does
+ * not know the difference, which is what keeps the two vocabularies one path.
  *
- * Toggle, so a second pick of the same tag REMOVES it. Idempotent-add was the
+ * Toggle, so a second pick of the same row REMOVES it. Idempotent-add was the
  * alternative and it was rejected: it would give one tag two meanings depending
  * on which of the two surfaces answered, and the group chip's own `toggleTag`
  * removes. Because the outcome differs by state, an option that is already
@@ -190,10 +301,10 @@ function clearNeedle(): void {
  * The trailing debounce is cancelled rather than left to fire: it would write the
  * needle this pick just replaced, 300ms after the reader had already committed.
  */
-function selectSuggestion(chip: SidebarChip): void {
+function pick(key: string): void {
   cancelPending()
   closePanel()
-  store.toggleTag(chip.tag)
+  store.toggleTag(key)
   clearNeedle()
 }
 
@@ -225,7 +336,7 @@ function clear(): void {
  * their text to a keystroke that advertised nothing else.
  */
 function onKeydown(event: KeyboardEvent): void {
-  const count = suggestions.value.length
+  const count = rows.value.length
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault()
@@ -240,8 +351,8 @@ function onKeydown(event: KeyboardEvent): void {
     case 'Enter':
       if (panelOpen.value && active.value >= 0 && active.value < count) {
         event.preventDefault()
-        const chip = suggestions.value[active.value]
-        if (chip !== undefined) selectSuggestion(chip)
+        const row = rows.value[active.value]
+        if (row !== undefined) pick(row.key)
         return
       }
       onSubmit()
@@ -353,51 +464,77 @@ onBeforeUnmount(cancelPending)
         role="listbox"
         :aria-label="t('mv.gallery.searchSuggest')"
       >
-        <li
-          v-for="(chip, index) in suggestions"
-          :id="optionId(index)"
-          :key="chip.tag"
-          class="gsb-option"
-          role="option"
-          :aria-selected="index === active"
-          :data-tag="chip.tag"
-          :data-filtered="isFiltered(chip.tag) ? 'true' : undefined"
-          :title="isFiltered(chip.tag) ? t('mv.gallery.suggestionFiltered') : undefined"
-          :aria-label="isFiltered(chip.tag)
-            ? t('mv.gallery.suggestionFilteredLabel', { label: chip.label, count: chip.count })
-            : undefined"
-          data-testid="sidebar-suggestion"
-          @mousedown.prevent
-          @click="selectSuggestion(chip)"
-        >
+        <template v-for="(row, index) in rows" :key="row.meta === null ? row.key : `meta:${row.key}`">
           <!--
-            The "this one is already filtering, choosing it removes it" mark.
+            THE GROUP HEADINGS. Presentational, and the only thing that makes a
+            META row look different from a tag in this menu: the owner's ask is
+            that `video` / `photo` be offered without pretending to be tags, and
+            a heading over their one row is the cheapest honest way to say so.
 
-            Its own class and its own glyph rather than a wash, because the wash is
-            already the ACTIVE option's (`[aria-selected='true']` below) and a row
-            can be both. Rendered on EVERY row and hidden by CSS until the row is
-            marked, so no label is indented relative to its neighbours; `aria-hidden`
-            throughout, so the `aria-label` above stays the row's description and a
-            screen reader never reads a path.
+            A heading is a `li` with `role="presentation"` rather than a
+            `role="group"` wrapper: the options stay DIRECT children of the
+            listbox, so `aria-activedescendant` and every keyboard index keep
+            addressing a flat list. The words are not lost to a screen reader
+            either — a META option's own `aria-label` says what it is.
           -->
-          <svg
-            class="gsb-option-mark"
-            width="10"
-            height="10"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="3"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            focusable="false"
+          <li
+            v-if="row.meta !== null"
+            class="gsb-group-head"
+            role="presentation"
+            data-testid="sidebar-suggestion-meta-head"
+          >{{ t('mv.gallery.metaGroup') }}</li>
+          <li
+            v-else-if="rows[index - 1]?.meta != null"
+            class="gsb-group-head"
+            role="presentation"
+            data-testid="sidebar-suggestion-tag-head"
+          >{{ t('mv.gallery.searchSuggest') }}</li>
+          <li
+            :id="optionId(index)"
+            class="gsb-option"
+            role="option"
+            :aria-selected="index === active"
+            :data-tag="row.key"
+            :data-meta="row.meta === null ? undefined : 'true'"
+            :data-filtered="isFiltered(row.key) ? 'true' : undefined"
+            :title="optionTitle(row)"
+            :aria-label="optionLabel(row)"
+            :data-testid="row.meta === null ? 'sidebar-suggestion' : 'sidebar-suggestion-meta'"
+            @mousedown.prevent
+            @click="pick(row.key)"
           >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-          <span class="gsb-option-label">{{ chip.label }}</span>
-          <span class="gsb-option-count">{{ chip.count }}</span>
-        </li>
+            <!--
+              The "this one is already filtering, choosing it removes it" mark.
+
+              Its own class and its own glyph rather than a wash, because the wash is
+              already the ACTIVE option's (`[aria-selected='true']` below) and a row
+              can be both. Rendered on EVERY row and hidden by CSS until the row is
+              marked, so no label is indented relative to its neighbours; `aria-hidden`
+              throughout, so the `aria-label` above stays the row's description and a
+              screen reader never reads a path.
+            -->
+            <svg
+              class="gsb-option-mark"
+              width="10"
+              height="10"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="3"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+            <span class="gsb-option-label">{{ row.label }}<span
+              v-if="row.meta !== null"
+              class="gsb-option-hint"
+            >{{ metaHint(row.meta) }}</span></span>
+            <span class="gsb-option-count">{{ row.count }}</span>
+          </li>
+        </template>
       </ul>
     </div>
 
@@ -421,6 +558,8 @@ onBeforeUnmount(cancelPending)
         class="gsb-chip"
         data-testid="sidebar-filter-chip"
         :data-tag="chip.tag"
+        :data-meta="chip.hint === undefined ? undefined : 'true'"
+        :title="chip.hint"
       >
         <span class="gsb-chip-label">{{ chip.label }}</span>
         <button
@@ -648,6 +787,37 @@ onBeforeUnmount(cancelPending)
   overflow-wrap: anywhere;
 }
 
+/* ---------- the META group ----------
+   `video` / `photo` are not tags, and the menu has to SAY so rather than rely on
+   a colour the reader has to learn. Two marks, both quiet: a heading over the
+   group, and a hint after the word itself (`all video files`, `images without
+   tags`). No accent colour and no badge — an accent would read as a category the
+   taxonomy does not have.
+
+   `role="presentation"` on the heading (see the template), so it is a caption to
+   the eye and NOT a list item to the keyboard: the options stay the listbox's
+   own children and `active` stays one flat index. */
+.gsb-group-head {
+  padding: 3px 6px 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--v2c-on-surface-variant);
+  opacity: 0.7;
+  list-style: none;
+  cursor: default;
+}
+
+/* The hint sits INSIDE `.gsb-option-label`, so a long word wraps the pair
+   together instead of leaving the hint stranded on its own line. */
+.gsb-option-hint {
+  margin-left: 6px;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 11px;
+  opacity: 0.65;
+}
+
 /* The count states the body token itself, the way `GallerySidebar.css:552` does
    for the sidebar's own chip counter — a `<span>` inside a control inherits that
    control's computed family, which is correct today only because
@@ -771,4 +941,31 @@ onBeforeUnmount(cancelPending)
 
 /* No transition on any control here, so no reduced-motion gate is owed — and
    `GalleryUiFxMotionGates` pins this file's gate count at exactly 0. */
+
+/* ---------- the phone: a menu row is a finger target ----------
+   One component on both surfaces, but a 26px row is a POINTER row. In the drawer
+   (below 600px, `GallerySidebar.css`) the reader is a thumb, so an option takes
+   the 44px floor `MobileChrome.css` sets for every other control on that screen.
+   The listbox's own `max-height` is unchanged, so the menu scrolls to make up the
+   difference instead of growing the card. No width is sniffed: the drawer's own
+   breakpoint is the query. */
+@media (max-width: 599.98px) {
+  .gsb-option {
+    min-height: 44px;
+    align-items: center;
+    padding: 6px 8px;
+  }
+
+  /* Six 44px rows instead of eight 24px ones: the desktop cap is arithmetic for
+     a 218px card, and the drawer is 844px tall — the same cap there would hide
+     the tag suggestions behind a scroll after two rows. */
+  .gsb-listbox {
+    max-height: 280px;
+  }
+
+  .gsb-group-head {
+    padding-top: 8px;
+  }
+}
+
 </style>

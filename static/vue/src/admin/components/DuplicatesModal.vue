@@ -3,10 +3,15 @@
  * DuplicatesModal — поиск и удаление дубликатов (админка).
  *
  * Группы приходят из `POST /api/find-duplicates` (кладстеринг по phash, кросс-папочный)
- * и рендерятся как СРАВНЕНИЕ: каждый файл — карточка с картинкой в фиксированном боксе
- * (`object-fit: contain`, как в SamplesModal) и метаданными. Ни один файл не помечается
- * к удалению без того, чтобы это было видно: у каждой группы один хранитель (radio) и
- * чекбокс «в корзину» на каждый файл.
+ * и рендерятся как СРАВНЕНИЕ: каждый файл — карточка, у которой ФОТО живёт в своей
+ * области сверху (фиксированный бокс, `object-fit: contain`), а блок информации
+ * отделён от неё линией и занимает всю ширину карточки. Разделение сделано ради
+ * пути: в узкой колонке рядом с тегами строка пути рвалась и не читалась.
+ *
+ * Путь показывается ОТНОСИТЕЛЬНО корня хранилища, потому что он уже такой:
+ * `files.path` пишется как `os.path.relpath(..., media_dir)`, а читается
+ * склеиванием с `media_dir` (`_safe_media_path` в `routes/dedup.py`). Так что
+ * корень вычитать не нужно — делим по последнему «/» на папку и имя.
  *
  * Хранителя предлагает бэкенд (`DupFile.keeper`): сортировка идёт по
  * `(is_sample, нет_настоящих_тегов, -size)`, затем keeper = «есть теги», если в группе
@@ -116,6 +121,22 @@ function tagList(tags: string | null | undefined): string[] {
 
 function isVideo(f: DupFile): boolean {
   return f.type === 'video'
+}
+
+/**
+ * Путь относительно хранилища, разложенный на папку и имя.
+ *
+ * `files.path` уже относителен `media_dir` (бэкенд пишет `os.path.relpath`, а при
+ * поиске дубликатов склеивает обратно через `_safe_media_path`), поэтому корень
+ * хранилища вычитать не надо. Делим по ПОСЛЕДНЕМУ «/»: папка (с завершающим
+ * слэшем) идёт дим-текстом и переносится, имя — обычным начертанием. Файл в
+ * корне даёт пустую папку. Абсолютный путь, если такой когда-нибудь придёт,
+ * делится так же и читается не хуже — просто первая часть будет длиннее.
+ */
+function pathParts(path: string): { dir: string; name: string } {
+  const cut = path.lastIndexOf('/')
+  if (cut < 0) return { dir: '', name: path }
+  return { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) }
 }
 
 /* ── SFW mode ──────────────────────────────────────────────────────────────
@@ -241,7 +262,7 @@ defineExpose({ open: openFindDuplicates })
   <ModalShell
     v-if="dupModal"
     overlay-class="db-modal"
-    panel-class="db-modal-box db-modal-wide"
+    panel-class="db-modal-box db-modal-wide db-modal-xl db-modal-tall"
     @close="dupModal = false"
   >
     <div class="db-modal-header">
@@ -281,70 +302,78 @@ defineExpose({ open: openFindDuplicates })
                 }"
                 :data-dup-path="f.path"
               >
-                <div
-                  class="dp-box"
-                  :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
-                  :role="isMasked(f) ? 'button' : undefined"
-                  :tabindex="isMasked(f) ? 0 : undefined"
-                  @click="revealDup(f)"
-                  @keydown.enter.prevent="revealDup(f)"
-                  @keydown.space.prevent="revealDup(f)"
-                >
-                  <img
-                    v-if="!isVideo(f) && !brokenThumbs[f.path]"
-                    :src="thumbUrl(f)"
-                    :alt="f.name"
-                    loading="lazy"
-                    @error="brokenThumbs[f.path] = true"
-                  />
-                  <span v-else class="dp-placeholder">{{ f.type || '—' }}</span>
-                  <span v-if="isMasked(f)" class="dp-sfw">
-                    <SfwPlate :interactive="false" />
-                  </span>
-                </div>
-
-                <div class="dp-meta">
-                  <span class="dp-name" :title="f.path">{{ f.name }}</span>
-                  <!-- Путь обрезается СЛЕВА (direction:rtl), полное значение — в title. -->
-                  <span class="dp-path" :title="f.path"><bdi>{{ f.path }}</bdi></span>
-                  <span class="dp-kv">
-                    {{ t('admin.database.dupSize') }}: {{ formatBytes(f.size) }}
-                  </span>
-                  <span v-if="f.width && f.height" class="dp-kv dp-dims">
-                    {{ f.width }}×{{ f.height }}
-                  </span>
-                  <span class="dp-kv dp-tags">
-                    {{ t('admin.database.dupTags') }}:
-                    <template v-if="tagList(f.tags).length">
-                      <span
-                        v-for="tag in tagList(f.tags)"
-                        :key="tag"
-                        class="dp-chip"
-                        :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
-                      >{{ tag }}</span>
-                    </template>
-                    <template v-else>{{ t('admin.database.dupNoTags') }}</template>
-                  </span>
-                </div>
-
-                <div class="dp-controls">
-                  <label class="dp-radio">
-                    <input
-                      type="radio"
-                      :name="`dp-keeper-${g.key}`"
-                      :checked="keeperOf(g) === f.path"
-                      @change="chooseKeeper(g, f)"
+                <div class="dp-photo">
+                  <div
+                    class="dp-box"
+                    :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
+                    :role="isMasked(f) ? 'button' : undefined"
+                    :tabindex="isMasked(f) ? 0 : undefined"
+                    @click="revealDup(f)"
+                    @keydown.enter.prevent="revealDup(f)"
+                    @keydown.space.prevent="revealDup(f)"
+                  >
+                    <img
+                      v-if="!isVideo(f) && !brokenThumbs[f.path]"
+                      :src="thumbUrl(f)"
+                      :alt="f.name"
+                      loading="lazy"
+                      @error="brokenThumbs[f.path] = true"
                     />
-                    <span>
-                      {{ t('admin.database.dupKeep') }}
-                      <span v-if="keeperOf(g) === f.path" class="dp-badge dp-badge-keeper">
-                        {{ t('admin.database.dupKeeper') }}
-                      </span>
+                    <span v-else class="dp-placeholder">{{ f.type || '—' }}</span>
+                    <span v-if="isMasked(f)" class="dp-sfw">
+                      <SfwPlate :interactive="false" />
                     </span>
-                  </label>
-                  <span v-if="f.is_sample" class="dp-badge dp-badge-sample">
-                    {{ t('admin.database.dupSample') }}
-                  </span>
+                  </div>
+                </div>
+
+                <div class="dp-info">
+                  <div class="dp-meta">
+                    <span class="dp-name" :title="f.path">{{ f.name }}</span>
+                    <!-- Путь относителен хранилища и переносится целиком; полное
+                         значение — в title, `dir="auto"` + `<bdi>` держат
+                         кириллицу и латиницу в правильном порядке. -->
+                    <span class="dp-path" :title="f.path" dir="auto">
+                      <bdi class="dp-dir">{{ pathParts(f.path).dir }}</bdi><bdi class="dp-base">{{ pathParts(f.path).name }}</bdi>
+                    </span>
+                    <span class="dp-kv">
+                      {{ t('admin.database.dupSize') }}: {{ formatBytes(f.size) }}
+                    </span>
+                    <span v-if="f.width && f.height" class="dp-kv dp-dims">
+                      {{ f.width }}×{{ f.height }}
+                    </span>
+                    <span class="dp-kv dp-tags">
+                      {{ t('admin.database.dupTags') }}:
+                      <template v-if="tagList(f.tags).length">
+                        <span
+                          v-for="tag in tagList(f.tags)"
+                          :key="tag"
+                          class="dp-chip"
+                          :data-sfw-mask="isMasked(f) ? 'true' : 'false'"
+                        >{{ tag }}</span>
+                      </template>
+                      <template v-else>{{ t('admin.database.dupNoTags') }}</template>
+                    </span>
+                  </div>
+
+                  <div class="dp-controls">
+                    <label class="dp-radio">
+                      <input
+                        type="radio"
+                        :name="`dp-keeper-${g.key}`"
+                        :checked="keeperOf(g) === f.path"
+                        @change="chooseKeeper(g, f)"
+                      />
+                      <span>
+                        {{ t('admin.database.dupKeep') }}
+                        <span v-if="keeperOf(g) === f.path" class="dp-badge dp-badge-keeper">
+                          {{ t('admin.database.dupKeeper') }}
+                        </span>
+                      </span>
+                    </label>
+                    <span v-if="f.is_sample" class="dp-badge dp-badge-sample">
+                      {{ t('admin.database.dupSample') }}
+                    </span>
+                  </div>
                 </div>
               </article>
             </div>
@@ -391,8 +420,6 @@ defineExpose({ open: openFindDuplicates })
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 52vh;
-  overflow-y: auto;
 }
 
 .dp-group {
@@ -406,7 +433,7 @@ defineExpose({ open: openFindDuplicates })
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .dp-group-key {
@@ -422,21 +449,24 @@ defineExpose({ open: openFindDuplicates })
   white-space: nowrap;
 }
 
+/* `auto-fill`, а не `auto-fit`: группа из двух файлов не растягивает две карточки
+   на всю ширину модалки — размер карточки одинаков в любой группе, поэтому фото
+   в одном ряду сравнимы. */
 .dp-files {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
+  align-items: start;
   gap: 12px;
 }
 
 .dp-file {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
-  padding: 8px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
+  overflow: hidden;
 }
 
 .dp-file-keeper {
@@ -448,12 +478,29 @@ defineExpose({ open: openFindDuplicates })
   border-color: color-mix(in srgb, var(--danger) 45%, transparent);
 }
 
+/* ФОТО — своя область: только картинка и её площадка, ничего из инфы.
+   Прозрачный фон, чтобы подсветка хранителя/корзины читалась по всей карточке. */
+.dp-photo {
+  flex: 0 0 auto;
+  padding: 8px;
+}
+
+.dp-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
 /* Фиксированный бокс, картинка вписывается в него: панели не разъезжаются по высоте. */
 .dp-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 170px;
+  height: 220px;
   border-radius: 6px;
   overflow: hidden;
   background: var(--surface2);
@@ -509,7 +556,7 @@ defineExpose({ open: openFindDuplicates })
 .dp-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   font-size: 12px;
   color: var(--text2);
   min-width: 0;
@@ -521,16 +568,26 @@ defineExpose({ open: openFindDuplicates })
   word-break: break-all;
 }
 
-/* Обрезка слева: хвост пути (имя файла) всегда виден, начало уезжает в «…». */
+/* Путь: папка дим-текстом и с переносами, имя — обычным. `direction: rtl` здесь
+   больше нет: оно обрезало НАЧАЛО пути и переставляло знаки в кириллических
+   именах. Полная строка — в `title`; `<bdi>` изолирует два сегмента друг от
+   друга, поэтому смешанная кириллица/латиница не переупорядочивается. */
 .dp-path {
   display: block;
-  direction: rtl;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-family: monospace;
   font-size: 11px;
+  line-height: 1.4;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+
+.dp-dir {
+  color: var(--text2);
+}
+
+.dp-base {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .dp-kv {
@@ -604,6 +661,10 @@ defineExpose({ open: openFindDuplicates })
 @media (max-width: 620px) {
   .dp-files {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dp-box {
+    height: 180px;
   }
 
   .dp-actions-note {

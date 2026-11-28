@@ -483,6 +483,35 @@ a:hover {
   max-width: 720px;
 }
 
+/* Широкая витрина сравнения (DuplicatesModal). 1180px: при 1440px во вьюпорте
+   остаётся по 130px воздуха с каждой стороны, а группа из четырёх карточек
+   (232px минимум) встаёт в один ряд без переносов. */
+.db-modal-xl {
+  max-width: 1180px;
+}
+
+/* Высокая модалка: панель — колонка фиксированной высоты, и ЕДИНСТВЕННЫЙ
+   скроллер — тело, а не список внутри него. Без этого группы скроллились
+   дважды и шапка с кнопками уезжали за край на 900px. */
+.db-modal-tall {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+}
+
+.db-modal-tall > .db-modal-header,
+.db-modal-tall > .db-modal-actions {
+  flex: 0 0 auto;
+}
+
+.db-modal-tall > .db-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .db-modal-header {
   display: flex;
   align-items: center;

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import i18n from '../i18n'
 import DuplicatesModal from '../admin/components/DuplicatesModal.vue'
@@ -55,9 +57,9 @@ const groups = [
   },
 ]
 
-function stubFetch(): ReturnType<typeof vi.fn> {
+function stubFetch(payload: unknown = groups): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn((url: string) => {
-    if (url === '/api/find-duplicates') return Promise.resolve(okJson({ ok: true, groups }))
+    if (url === '/api/find-duplicates') return Promise.resolve(okJson({ ok: true, groups: payload }))
     if (url === '/api/remove-duplicates') return Promise.resolve(okJson({ ok: true, removed: 2 }))
     return Promise.resolve(okJson({ ok: true }))
   })
@@ -210,5 +212,81 @@ describe('DuplicatesModal', () => {
     await flushPromises()
     // Empty result keeps the old behaviour: the modal closes.
     expect(wrapper.find('.db-modal').exists()).toBe(false)
+  })
+
+  // ── photo / info split + storage-relative path (owner, 2026-11-28) ──────────
+
+  it('(h) keeps the photo in its own area, apart from the info block', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+    const first = wrapper.findAll('.dp-file')[0]
+
+    const photo = first.find('.dp-photo')
+    expect(photo.exists()).toBe(true)
+    expect(photo.find('.dp-box img').exists()).toBe(true)
+    // The picture area holds the picture and NOTHING from the info block: that is
+    // the split — the path is no longer squeezed into a column beside the tags.
+    expect(photo.find('.dp-meta').exists()).toBe(false)
+    expect(photo.find('.dp-path').exists()).toBe(false)
+
+    const info = first.find('.dp-info')
+    expect(info.exists()).toBe(true)
+    expect(info.find('.dp-box').exists()).toBe(false)
+    expect(info.find('.dp-name').exists()).toBe(true)
+    expect(info.find('.dp-path').exists()).toBe(true)
+    expect(info.find('.dp-tags').exists()).toBe(true)
+    expect(info.find('.dp-controls input[type="radio"]').exists()).toBe(true)
+  })
+
+  it('(i) splits the storage-relative path into folder + name, LTR-safe', async () => {
+    // `files.path` is stored relative to `media_dir` (`os.path.relpath` in the scan
+    // and in `routes/dedup.py`), so the component must not strip a media root.
+    stubFetch([
+      {
+        key: 'phash:cccc3333',
+        files: [
+          file({ path: 'Архив/Галерея/Кириллица 2024/кадр_01.jpg', keeper: true }),
+          file({ path: 'root_level.jpg' }),
+        ],
+      },
+    ])
+    const wrapper = await openModal()
+    const paths = wrapper.findAll('.dp-path')
+
+    expect(paths[0].attributes('title')).toBe('Архив/Галерея/Кириллица 2024/кадр_01.jpg')
+    // `dir="auto"` + `<bdi>` keep a mixed Cyrillic/Latin name from being reordered.
+    expect(paths[0].attributes('dir')).toBe('auto')
+    expect(paths[0].find('.dp-dir').text()).toBe('Архив/Галерея/Кириллица 2024/')
+    expect(paths[0].find('.dp-base').text()).toBe('кадр_01.jpg')
+    // Nothing is truncated away: folder and name read as the whole relative path.
+    expect(paths[0].text()).toBe('Архив/Галерея/Кириллица 2024/кадр_01.jpg')
+
+    // A file at the storage root has an empty folder part, not a mangled name.
+    expect(paths[1].find('.dp-dir').text()).toBe('')
+    expect(paths[1].find('.dp-base').text()).toBe('root_level.jpg')
+  })
+
+  it('(j) asks for the widened panel, with the body as the only scroller', async () => {
+    stubFetch()
+    const wrapper = await openModal()
+
+    const panel = wrapper.find('.mv-modal-panel')
+    expect(panel.classes()).toContain('db-modal-xl')
+    expect(panel.classes()).toContain('db-modal-tall')
+
+    const css = readFileSync(join(__dirname, '..', 'admin', 'style.css'), 'utf8')
+    expect(css).toMatch(/\.db-modal-xl\s*\{[^}]*max-width:\s*1180px/)
+    expect(css).toMatch(/\.db-modal-tall\s*\{[^}]*max-height:\s*calc\(100vh - 32px\)/)
+    expect(css).toMatch(/\.db-modal-tall\s*>\s*\.db-modal-body\s*\{[^}]*overflow-y:\s*auto/)
+
+    // The group list must NOT be a second scroller any more (the old 52vh cap);
+    // when it was, a group of four scrolled inside a body that also scrolled.
+    const sfc = readFileSync(
+      join(__dirname, '..', 'admin', 'components', 'DuplicatesModal.vue'),
+      'utf8',
+    )
+    const groupsBlock = sfc.match(/\.dp-groups\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(groupsBlock).not.toContain('max-height')
+    expect(groupsBlock).not.toContain('overflow-y')
   })
 })

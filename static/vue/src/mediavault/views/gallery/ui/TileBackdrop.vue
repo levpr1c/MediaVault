@@ -10,15 +10,36 @@
  * where a blurred copy of the thumbnail sits. None of that is packer geometry,
  * so nothing in this file can move a tile or resize one.
  *
- * ── `filter: blur`, NOT A BLUR OF THE WALL BEHIND ───────────────────────────
- * `filter` blurs THIS ELEMENT'S OWN pixels — the copy of the thumbnail painted
- * into it. That is one blurred surface per row, and it is what the reference
- * does. The other property re-samples everything painted BEHIND an element,
- * which for a tile is the animated blob wall: N tiles each asking the
- * compositor to re-blur the wall underneath is precisely the jank this project
- * banned when it refused to copy vision 2f's glass tiles literally. The
- * distinction is load-bearing, and it is why this is a child CARRYING ITS OWN
- * IMAGE rather than a bare box sitting over the photo.
+ * ── A PRE-BAKED BLUR BITMAP, NOT A `filter` ─────────────────────────────────
+ * The blur is real AVIF from `/api/thumbnail?…&blur=16` (`blurUrl`), not a CSS
+ * filter over the sharp preview. `filter: blur()` used to sit on this rule and it
+ * was measured OUT (2026-11-29). Chromium, 390×844 CSS px at DPR 3, software
+ * raster (`--disable-gpu`, ONE raster thread), the live 30-tile page, 3000 px of
+ * scripted scroll, TEN interleaved pairs on the same page (condition toggled
+ * between rounds so the shared machine's load hits both sides):
+ *
+ *     `filter: blur(16px) brightness(.5) saturate(.5)` ground
+ *         median `RasterTask` 46.9 ms   (range 30.0 – 362.2 across load spikes)
+ *     baked-bitmap ground (this file)
+ *         median `RasterTask` 24.8 ms   (range 14.0 – 52.3)
+ *     paired median ratio 2.10×  (1.77 – 6.93)
+ *
+ * The absolute numbers move with the machine's load; the RATIO is the result, and
+ * it is ONE surface per tile — a tile-sized `filter` layer that `.gv-media` covers
+ * completely once the photograph paints.
+ *
+ * `core/data/media.ts` records the same law from the page flight («the price is
+ * the number of filtered SURFACES, not the radius»), and `blurUrl` is the answer
+ * it already ships: a blur baked once, server-side, into a bitmap the wall warms
+ * for every on-screen tile before a flight needs it. So this element spends no
+ * filter, allocates no filter surface, and asks for no URL the wall was not
+ * already fetching.
+ *
+ * `backdrop-filter` remains banned on every gallery surface, and it was never
+ * this layer's property: it re-samples everything painted BEHIND the element —
+ * the wall — which is the jank the project refused when it declined to copy
+ * vision 2f's glass tiles literally. After this change there is no `filter` on
+ * this layer at all.
  *
  * ── IT ADDS NO CONTAINING BLOCK ─────────────────────────────────────────────
  * `inset: -30px` resolves against the nearest positioned ancestor. Legacy's
@@ -54,18 +75,23 @@
 
 import { computed } from 'vue'
 
+import { blurUrl } from '../core/data/media'
 import type { GalleryFile } from '../core/types'
 import { orientationOf, type Orientation } from './use-gallery-priority-tags'
 
 const props = withDefaults(
   defineProps<{
-    /** The row. Only `width` / `height` are read; the URL arrives as its own prop. */
+    /**
+     * The row. `width` / `height` decide the `background-position`, and `path` is
+     * what `blurUrl` bakes the blur from; the sharp URI still arrives as its own prop.
+     */
     item: GalleryFile
     /**
-     * The item's SMALL preview URI (`thumbs.ts:76`, ~200px) — never the 720px
-     * original. A backdrop is a blurred colour wash: the blur destroys every
-     * high-frequency detail the original would have added, so a full-size source
-     * per tile buys nothing and costs roughly 13× the decode on a 30-tile page.
+     * The item's SMALL preview URI — the PRESENCE check, not the bitmap: an empty
+     * string means "this row has no thumbnail", and this layer does not mount for
+     * it. The pixels come from `blurUrl(item)` (the baked twin of this same preview,
+     * `core/data/media.ts`), never from the original: a blurred wash pays 13× the
+     * decode per tile for detail the blur destroys.
      */
     source: string
     /**
@@ -141,11 +167,16 @@ const orientation = computed<Orientation | undefined>(() =>
  * `height` is published ONLY in `below`. `0` — the default, and what `card` and
  * `simple` pass — omits the key entirely, so the sheet's `inset: -30px` keeps
  * owning all four edges and those two modes are byte-for-byte unchanged.
+ *
+ * The bitmap published is the PRE-BAKED defocused twin (`blurUrl`), not the sharp
+ * preview: see the sheet's WHY (`filter` is gone from this layer).
  */
+const blurSource = computed<string>(() => blurUrl(props.item))
+
 const style = computed<Record<string, string>>(() => {
   const known = orientation.value
   return {
-    '--gv-backdrop-image': `url("${props.source}")`,
+    '--gv-backdrop-image': `url("${blurSource.value}")`,
     ...(known === undefined ? {} : { '--gv-bg-pos': BACKGROUND_POSITION[known] }),
     ...(props.mediaHeight > 0 ? { height: `${props.mediaHeight + BACKDROP_BLEED}px` } : {}),
   }
@@ -184,69 +215,54 @@ const style = computed<Record<string, string>>(() => {
   position: absolute;
   inset: -30px;
   z-index: 0;
-  background-image: var(--gv-backdrop-image);
+  background-image:
+    linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)),
+    var(--gv-backdrop-image);
   background-repeat: no-repeat;
   background-size: cover;
   background-position: var(--gv-bg-pos, center bottom);
   /*
-    ── `brightness` + `saturate`, PORTED — NOT INVENTED ───────────────────────
-    `mediavault-home-pages/src/vision2f/HomeVision2f.vue:541-543`:
-    `.v2c-tile--on .v2c-glow-wrap { filter: brightness(0.5) saturate(0.5) }` — the
-    same two values, on the same role: the BACKGROUND layer under a text surface,
-    dimmed and desaturated so what sits on top of it does not have to fight it.
+    ── NO `filter` ON THIS LAYER (2026-11-29, MOBILE SCROLL PASS) ──────────────
+    It used to carry `blur(16px) brightness(0.5) saturate(0.5)`. Measured out: the
+    file header carries the experiment (ten interleaved pairs, same page) —
+    `RasterTask` 46.9 ms as a CSS-filter layer against 24.8 ms as a baked bitmap,
+    paired median 2.10×. `core/data/media.ts` had already recorded the same law for
+    the page flight («the price is the number of filtered SURFACES, not the
+    radius») and answered it with `blurUrl`. This layer now does what the flight
+    does. The caption band the reader actually sees — `.gv-media::before` in
+    `GalleryTile.vue` — keeps its filter and is UNCHANGED; it is masked to a ~96 px
+    strip and was never the expensive one.
 
-    A `filter`, which blurs and recolours THIS ELEMENT'S OWN pixels. NOT
-    `backdrop-filter`, which would re-sample the animated blob wall behind every
-    one of 30–90 tiles; that is banned outright in this gallery and both sheets
-    assert its absence. `blur(16px)` is what makes this layer a wash at all, and it
-    is UNCHANGED on purpose — see the note above the rule for why its own pixels
-    are the right ones to blur.
+    WHY IT IS SAFE FOR THIS LAYER SPECIFICALLY, and it is the whole reason the fix
+    lands here and not on the visible wash: `.gv-media` is `z-index: 1` at `inset: 0`
+    with a 100 %×100 % `<img>`, so once the photograph has painted it COVERS this
+    element completely. It is the ground only while the preview decodes, or when
+    `/api/thumbnail` answers with the original and the `<img>` cannot fill the box.
+    So the LOOK AT REST is untouched — the pixels behind the photograph are still
+    exactly the same wash, and nobody was looking at them.
 
-    THE RADIUS DOES NOT MOVE, and that is a measurement rather than a preference.
-    Legibility here is a LUMINANCE problem, not a detail-frequency one: `blur(16px)`
-    on a ~200px preview has already destroyed every high-frequency edge there is,
-    and the quantity that decides whether a tag reads is how much of the photograph
-    is suppressed under it. Raising the radius would cost real paint on every tile
-    in the wall and move the contrast by nothing. What moved instead is the light:
-    `brightness(0.5)` halves whatever preview produced, which is what turns a
-    white thumbnail into a mid-grey field the chips can sit on.
+    THE DIM IS NOW A GRADIENT, NOT A FILTER. `brightness(0.5)` over a surface is
+    exactly `50 % black painted over it` (alpha compositing), so the luminance —
+    the quantity the measured 6.00:1 → 6.27:1 floor was about — is identical, and
+    it costs a second background layer instead of a filter pass. `saturate(0.5)`
+    has no filter-free equivalent and is DROPPED: the layer is a decode-window
+    placeholder that a photograph covers, and a slightly more chromatic ground for
+    one frame is the cheapest thing this fix trades away. Stated, not hidden.
 
-    WHAT THIS LAYER ACTUALLY AFFECTS, stated plainly because the stacking makes it
-    easy to overstate: `.gv-backdrop` is `z-index: 0` and `.gv-media` is
-    `z-index: 1` at `inset: 0` with a 100%×100% `<img>` inside it, so once the
-    photograph has painted it COVERS this layer completely. It is the ground only
-    while the preview is still decoding, or when a thumbnail 404s and
-    `/api/thumbnail` falls back to serving the original. Measured there — that
-    worst case over all ten category/theme pairs — the dim lifts the floor from
-    6.00:1 to 6.27:1.
+    THE BLUR RADIUS MOVES from a CSS `16px` to the endpoint's own `16`
+    (`BLUR_RADIUS` in `core/data/media.ts`, one of `config._THUMB_BLUR_RADII`), baked
+    into a bitmap the wall ALREADY warms for every on-screen tile
+    (`GalleryGrid.scheduleIdleWarm` pushes `blurUrl(item)` before the flight needs
+    it), so this element adds no request the page was not already making.
 
-    ── AND IT IS NOT THE BLUR THE READER SEES ───────────────────────────────────
-    OWNER DECISION 2026-10-14: «и ты сделал только затемнение, блюра нету». An earlier
-    version of this note claimed that reach was the WHOLE of the declaration, which
-    was accurate about this element and wrong about the design: a wash that only
-    exists for the decode window is not a treatment, and the owner's screenshot was
-    right — a crisp photograph under a dark gradient, no blur anywhere.
+    The visible caption wash (`.gv-media::before`, `GalleryTile.vue`) KEEPS its
+    `filter` and is untouched: it is masked to a ~96 px band, so it measured 8 ms of
+    the 96 ms the same experiment attributed — the expensive one was always this
+    full-tile ground.
 
-    The visible wash is `.gv-media::before` in `GalleryTile.vue` — a second copy of
-    this same image, at the same `inset` bleed, the same filter and the same
-    `opacity`, painted at `z-index: 0` INSIDE `.gv-media`'s stacking context, so it
-    lands above the photograph and below the caption. This layer stays exactly where
-    it is and keeps exactly the job it was written for: it is the ground that exists
-    before the photograph does, which is also the only thing that is there when
-    `/api/thumbnail` answers with the original instead of a thumbnail.
-
-    So there are TWO blurred surfaces per tile in `card` / `simple`. That is a real
-    cost and it is recorded rather than hidden: `filter: blur` on a static
-    background is rasterised once into a composited layer rather than re-run per
-    frame, which is the entire difference from the banned `backdrop-filter`, but two
-    of them is still two of them. `GalleryTileCaptionBlurSurface` §3 pins the two
-    copies' `filter` and `opacity` EQUAL, so they cannot drift apart.
-
-    The recorded `d12cad7` failure is not repeated here: `brightness()` on this
-    layer cannot burn a tile to black the way it did the deleted bento photo zone,
-    because the darkened surface here is a DECODE-WINDOW PLACEHOLDER and darker is
-    the direction this work wants. */
-  filter: blur(16px) brightness(0.5) saturate(0.5);
+    `brightness()` on this layer cannot burn a tile to black the way it did the
+    deleted bento photo zone (`d12cad7`): the darkened surface is a DECODE-WINDOW
+    PLACEHOLDER, and darker is the direction this work wants. */
   opacity: 0.85;
   transition: opacity 300ms;
   pointer-events: none;

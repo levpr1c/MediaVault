@@ -62,6 +62,7 @@ import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
 import { galleryCaptionLinesFor, useGalleryCardStyle } from './use-gallery-card-style'
+import { scrollParentOf } from './scroll-container'
 import { sidebarColumn, sidebarToggleDelta } from './use-gallery-sidebar-geometry'
 import { t } from './gallery-i18n'
 
@@ -452,6 +453,14 @@ function samePlacedBoxes(a: readonly Placement[], b: readonly Placement[]): bool
  */
 function setWall(element: Element | ComponentPublicInstance | null): void {
   containerRef.value = element instanceof HTMLElement ? element : null
+  // The warm queue's scroll gate follows the wall: attach on mount, re-attach if
+  // the element is ever replaced, release on unmount. Found, never named — the
+  // scroller belongs to the shell (see `scroll-container.ts`).
+  detachWarmScrollGate()
+  if (containerRef.value !== null) {
+    warmScroller = scrollParentOf(containerRef.value)
+    warmScroller?.addEventListener('scroll', onWallScroll, { passive: true })
+  }
 }
 
 const flight = useGridTransition({
@@ -767,6 +776,9 @@ function neighbourPageUrls(page: number, band: number): string[] {
 
 function scheduleIdleWarm(): void {
   cancelIdleWarm()
+  // A scroll gesture owns the frames: `onWallScroll` re-arms this itself once the
+  // gesture has been quiet for `WARM_SCROLL_QUIET_MS`, so returning here loses nothing.
+  if (warmAfterScroll !== null) return
   if (phase.value !== 'idle') return
   warmTimer = setTimeout(() => {
     warmTimer = null
@@ -822,7 +834,61 @@ watch(
   { flush: 'post' },
 )
 
-onBeforeUnmount(cancelIdleWarm)
+/**
+ * ── A SCROLL IN FLIGHT IS NOT IDLE: THE WARM QUEUE STANDS DOWN (2026-11-29) ──
+ * The queue above is work for the reader's REST — its own header says so, and the
+ * landing delay exists because a burst inside the gesture's tail measured 16 ms
+ * worse than no warm queue at all. That argument applies to the OTHER gesture too,
+ * and it was never wired: `requestIdleCallback` reports a page idle WHILE A FINGER
+ * IS SCROLLING on a phone, so a tap-and-fling opened with up to `perCallback`
+ * thumbnail requests, their decodes, and the `Image` allocates, all landing in the
+ * frames the reader is using. Nothing here was measuring that before — the desktop
+ * profile fetches the whole page's thumbnails before a scroll begins (the
+ * `background-image` ground asks for each one eagerly), so the burst only exists
+ * where the network is slow, which is the device this is for.
+ *
+ * The gate is the scroller's own `scroll` event — found by `scrollParentOf`, never
+ * named (see `scroll-container.ts`) — plus a short quiet window, because a touch
+ * fling keeps firing events and a queue re-armed between two of them is back
+ * inside the gesture.
+ *
+ * `WARM_SCROLL_QUIET_MS` is 250: the same order as `defocusWarmDelay` (the
+ * landing's re-raster has to finish before the burst is useful) and longer than
+ * the gap between two frames of a decelerating fling on any phone that still
+ * dispatches `scroll` at all. A reader who scrolls for ten seconds therefore
+ * pauses warming for ten seconds and gets it back a quarter second after stopping.
+ */
+const WARM_SCROLL_QUIET_MS = 250
+
+/** Non-null while a gesture is in flight, or within its quiet window. */
+let warmAfterScroll: ReturnType<typeof setTimeout> | null = null
+let warmScroller: HTMLElement | null = null
+
+function onWallScroll(): void {
+  // A running queue is spending exactly the frames the reader is using.
+  cancelIdleWarm()
+  if (warmAfterScroll !== null) clearTimeout(warmAfterScroll)
+  warmAfterScroll = setTimeout(() => {
+    warmAfterScroll = null
+    if (phase.value === 'idle') scheduleIdleWarm()
+  }, WARM_SCROLL_QUIET_MS)
+}
+
+function detachWarmScrollGate(): void {
+  if (warmScroller !== null) {
+    warmScroller.removeEventListener('scroll', onWallScroll)
+    warmScroller = null
+  }
+  if (warmAfterScroll !== null) {
+    clearTimeout(warmAfterScroll)
+    warmAfterScroll = null
+  }
+}
+
+onBeforeUnmount(() => {
+  cancelIdleWarm()
+  detachWarmScrollGate()
+})
 
 /**
  * Which tiles get the defocus layer during a flight: THE ONES ON SCREEN.

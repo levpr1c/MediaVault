@@ -222,7 +222,16 @@ describe('the blurred copy is one image, and it is not a fourth layer', () => {
     const backdrop = cssBlock(BACKDROP_CSS, '.gv-backdrop')
     expect(declaration(backdrop, 'z-index')).toBe('0')
     expect(declaration(backdrop, 'inset')).toBe('-30px')
-    expect(declaration(backdrop, 'filter')).toBe('blur(16px) brightness(0.5) saturate(0.5)')
+    // NO `filter` here any more — the blur is baked into the bitmap (2026-11-29).
+    // A full-tile filtered surface cost 2.10× the raster of the same layer as a
+    // baked bitmap (46.9 ms → 24.8 ms median, ten interleaved pairs), and this
+    // element is completely covered by `.gv-media` once the photograph paints. The
+    // dim is now a 50 % black layer in the same `background-image`, which is what
+    // `brightness(0.5)` composited to anyway.
+    expect(declaration(backdrop, 'filter')).toBeNull()
+    expect(declaration(backdrop, 'background-image')).toBe(
+      'linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5)), var(--gv-backdrop-image)',
+    )
     expect(TILE_CSS).not.toMatch(/\.gv-backdrop[^{]*\{[^}]*z-index/)
   })
 })
@@ -247,7 +256,7 @@ describe('the blurred copy is the SAME image as the preview, not a second source
     }
   })
 
-  it('and `.gv-backdrop` publishes the SAME url and the SAME position for every orientation', () => {
+  it('and `.gv-backdrop` publishes the SAME position, but the PRE-BAKED blur url', () => {
     // Two maps in two files (`BACKDROP_POSITION` in the tile, `BACKGROUND_POSITION`
     // in the backdrop). Custom properties inherit DOWN and not sideways, so the
     // media box has to publish its own copy of the pair; this row is what stops
@@ -264,8 +273,11 @@ describe('the blurred copy is the SAME image as the preview, not a second source
         const wrapper = mountTile(mode, row)
         const media = wrapper.get('.gv-media')
         const backdrop = wrapper.get('.gv-backdrop')
-        expect(publishedUrl(media), `${shape.width}x${shape.height} · ${mode}`).toBe(
-          publishedUrl(backdrop),
+        // Same resource/position agreement as before, one deliberate difference:
+        // the ground paints the SERVER-BAKED twin (`&blur=16`) so it costs no
+        // filter pass, and the wash inside `.gv-media` keeps the sharp preview.
+        expect(publishedUrl(backdrop), `${shape.width}x${shape.height} · ${mode}`).toBe(
+          `${publishedUrl(media)}&blur=16`,
         )
         expect(publishedPosition(media), `${shape.width}x${shape.height} · ${mode}`).toBe(
           publishedPosition(backdrop),
@@ -282,13 +294,15 @@ describe('the blurred copy is the SAME image as the preview, not a second source
     expect(declaration(blurRule(), 'background-repeat')).toBe('no-repeat')
   })
 
-  it('contract snapshot: it carries the SAME filter and opacity as the reference layer', () => {
-    // `mediavault.css:109-117`: `blur(16px)` at `opacity: .85`. Two declarations
-    // in two files now, so they are pinned EQUAL — the point of a reference layer
-    // is that the two copies cannot drift into looking like two systems.
-    expect(declaration(blurRule(), 'filter')).toBe(
-      declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter'),
-    )
+  it('contract snapshot: the reference layer keeps the filter, the ground does not', () => {
+    // `mediavault.css:109-117`: `blur(16px)` at `opacity: .85`. The headline copy —
+    // the masked BAND the reader actually sees — keeps both declarations unchanged.
+    // The ground is the decode-window layer under it, and it traded its filter for
+    // a baked bitmap: the two still agree on `opacity`, and the ONE place they are
+    // allowed to differ is the blur mechanism, because the ground is occluded at
+    // rest and the band is not. Pinned in both directions so neither can drift.
+    expect(declaration(blurRule(), 'filter')).toBe('blur(16px) brightness(0.5) saturate(0.5)')
+    expect(declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter')).toBeNull()
     expect(declaration(blurRule(), 'opacity')).toBe(
       declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'opacity'),
     )

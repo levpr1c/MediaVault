@@ -266,18 +266,22 @@ describe('the backdrop stops at the image edge in `below`, and only there', () =
 /* ── 4 · THE BANS THAT SURVIVE ────────────────────────────────────── */
 
 describe('the caption row changed no project ban', () => {
-  it('contract snapshot: no new blur — the backdrop keeps `blur(16px)` and nothing gains a backdrop-filter', () => {
-    // STALE-PIN REWRITE, 2026-10-14. This row pinned the filter to the literal
-    // `blur(16px)`, which is now only its FIRST function: the layer also carries
-    // vision2f's `brightness(0.5) saturate(0.5)` (`HomeVision2f.vue:541-543`).
-    // "No NEW blur" and "no new BLUR RADIUS" are different claims: the radius is still
-    // 16px, and the only additions recolour this layer's own pixels rather than
-    // resampling what is behind it — the distinction from `backdrop-filter` that the
-    // whole design rests on. The contrast cost is measured in
-    // `GalleryTileCaptionLegibility.test.ts`.
-    const filter = declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter') ?? ''
-    expect(filter).toContain('blur(16px)')
-    expect(filter).toBe('blur(16px) brightness(0.5) saturate(0.5)')
+  it('contract snapshot: no new blur, and the ground carries no filter at all', () => {
+    // REWRITE, 2026-11-29 (mobile scroll pass). The 2026-10-14 row pinned this
+    // layer's filter to `blur(16px) brightness(0.5) saturate(0.5)`. That filter is
+    // GONE: the same layer as a baked bitmap measured 24.8 ms of `RasterTask` against
+    // 46.9 ms (Chromium 390×844 @ DPR 3, software raster, ten interleaved pairs,
+    // paired median 2.10×), and `.gv-media` covers this layer completely once the
+    // photograph paints. The 16px blur still exists — BAKED into the bitmap
+    // (`blurUrl`, `BLUR_RADIUS = 16`), the same mechanism the page flight already
+    // uses — and the dim is a 50 % black layer in the same `background-image`,
+    // which is what `brightness(0.5)` composited to. The measurable band copy in
+    // `GalleryTileCaptionBlurSurface` §3 pins the wash's own filter unchanged.
+    expect(declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'filter')).toBeNull()
+    expect(declaration(cssBlock(BACKDROP_CSS, '.gv-backdrop'), 'background-image')).toContain(
+      'var(--gv-backdrop-image)',
+    )
+    expect(BACKDROP_CSS).toMatch(/blurUrl\(props\.item\)/)
     // The project-wide bans are asserted here; `window.innerWidth` /
     // `prefers-color-scheme` / `9999px` are already guarded by
     // `GalleryTileCaptionBlurSurface`, `GalleryUiStyleTokens` and `MediaVaultCorners`.

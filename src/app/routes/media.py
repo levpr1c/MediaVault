@@ -8,16 +8,19 @@ import contextlib
 import ipaddress
 import os
 import socket
+import time
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from sqlalchemy import text
 
 from ..auth import require_admin, require_auth
 from ..config import _THUMB_BLUR_RADII
-from ..config import HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, proxy_client_kwargs
+from ..config import HTTP_TIMEOUT_SHORT, UA, _norm_path, _safe_media_path, is_restricted_path, proxy_client_kwargs
 from ..config import load_settings as _get_settings
+from ..database import get_async_session
 from ..logging_setup import get_logger
 from ..schemas import (
     BrowseResponse,
@@ -29,15 +32,13 @@ from ..schemas import (
 from ..services.media_fetch import fetch_file_tags
 from ..services.media_gallery import query_gallery
 from ..services.media_helpers import (
-    _cache_control_header,
     _list_dir_sync,
-    _relocate_or_clean,
     file_info,
     pick_folder,
 )
-from ..services.media_serve import SafeStreamingResponse, serve_media_file
+from ..services.media_serve import SafeStreamingResponse, library_cache_control, serve_media_file
 from ..services.thumbnail import get_thumbnail, get_thumbnail_blurred
-from .admin import require_any_permission
+from .admin import has_permission, require_any_permission
 
 log = get_logger(__name__)
 
@@ -80,10 +81,32 @@ media_router = APIRouter()
 # ВСЮ библиотеку из `/api/gallery` (2832 строки с путями и тегами), хотя его
 # страница показывает только превью конкретных файлов.
 #
-# Чтение байтов по ИЗВЕСТНОМУ пути остаётся у всех шести прав: это и есть
-# работа этих страниц, и путь каждая из них знает из своих же данных.
+# Вторая правка (codex-security MEDIUM, 2026-11-29) закрыла остаток того же
+# круга, и вот её доказательство, а не осторожность:
+#
+#   * `/api/media` отдаёт ОРИГИНАЛ файла, а не превью. Поверхность `search`
+#     (`/mediavault/search`, `/mediavault/new`) его не зовёт вообще: её
+#     локальные превью идут через `/api/thumbnail` (`SearchSamplesOverlay.vue`),
+#     а удалённые картинки — через `proxiedCdnUrl` (`/api/cdn`) или прямой
+#     remote-URL (`shared/cdnProxy.ts`, `views/new/lightbox.ts`). Поэтому
+#     `search` вынесен из набора `/api/media` и остаётся на `/api/thumbnail` —
+#     «только превью», ровно как просит находка.
+#   * `Comics/` и `nhentai/` (`config._RESTRICTED_FOLDERS`) — это не «ещё одна
+#     папка», это ОРИГИНАЛЫ комиксов. Их читает тот, чья страница работает с
+#     комиксами: `comics` (ридер `/mediavault/comics`) или `comics-edit`
+#     (редактор). Поэтому для restricted-пути `/api/media` дополнительно требует
+#     одно из этих прав; превью остаётся доступным всем читателям, иначе у
+#     view-only аккаунта плитка комикса в галерее стала бы битой.
+#     admin/god проходят по роли, как и везде.
+#
+# Чтение НЕ-restricted байтов по известному пути остаётся у всех прав набора:
+# это и есть работа этих страниц, и путь каждая из них знает из своих данных.
 _LIBRARY_ENUMERATE_PERMS = ('view', 'tag', 'comics-edit', 'admin')
 _LIBRARY_READ_PERMS = ('view', 'comics', 'search', 'tag', 'comics-edit', 'admin')
+#: `/api/media` = ОРИГИНАЛ. Без `search`: его страница просит только превью.
+_LIBRARY_ORIGINAL_PERMS = ('view', 'comics', 'tag', 'comics-edit', 'admin')
+#: Права страниц, которые РАБОТАЮТ С КОМИКСАМИ (ридер и редактор).
+_COMICS_ORIGINAL_PERMS = ('comics', 'comics-edit')
 
 
 def _forbidden_to_detail(dep_name: str):
@@ -130,13 +153,53 @@ def require_library_enumerate():
 def require_library_read():
     """Depends: require_auth + ЛЮБОЕ право страницы, читающей байты библиотеки.
 
-    Чтение ОДНОГО известного пути: `/api/media`, `/api/thumbnail`,
-    `/api/fileinfo`. Набор — объединение прав всех страниц, которые библиотеку
-    рендерят (см. комментарий выше).
+    Чтение ОДНОГО известного пути: `/api/thumbnail`, `/api/fileinfo`. Набор —
+    объединение прав всех страниц, которые библиотеку рендерят (см. комментарий
+    выше). `/api/media` (оригинал) держит более узкий
+    `require_library_original()`.
     """
     return _forbidden_to_detail('read')(
         require_any_permission(*_LIBRARY_READ_PERMS)
     )
+
+
+def require_library_original():
+    """Depends: require_auth + право читать ОРИГИНАЛ файла библиотеки.
+
+    `/api/media` отдаёт полный файл, поэтому `search` (страница которого просит
+    только превью) в набор не входит. Restricted-папки дополнительно проверяются
+    в самом хендлере — там известен РАЗРЕШЁННЫЙ путь.
+    """
+    return _forbidden_to_detail('original')(
+        require_any_permission(*_LIBRARY_ORIGINAL_PERMS)
+    )
+
+
+async def _may_read_restricted_original(request: Request, user: dict) -> bool:
+    """True, когда вызывающий вправе читать ОРИГИНАЛ из `Comics/`/`nhentai/`.
+
+    Роль admin/god проходит без запроса, как и в `require_admin`. Остальным нужен
+    `comics` или `comics-edit` — права страниц, которые с комиксами работают.
+    Один `SELECT users.permissions` на запрос, и только для restricted-пути:
+    именно столько же, сколько уже делает `require_any_permission` для гейта.
+    """
+    if user.get('role') in ('god', 'admin'):
+        return True
+    permissions = None
+    uid = request.session.get('user_id')
+    if uid is not None:
+        try:
+            async with get_async_session() as session:
+                row = (
+                    await session.execute(
+                        text('SELECT permissions FROM users WHERE id = :id'),
+                        {'id': uid},
+                    )
+                ).fetchone()
+                permissions = row[0] if row else None
+        except Exception:
+            permissions = None
+    return any(has_permission(user.get('role'), permissions, p) for p in _COMICS_ORIGINAL_PERMS)
 
 # ── HTTP proxy constants ──
 PROXY_HEADERS = {
@@ -205,10 +268,55 @@ def _is_external_media_url_allowed(url: str) -> bool:
     return (parsed.hostname or '').lower() in _EXTERNAL_MEDIA_ALLOWED_HOSTS
 
 
-def _relocated_within_roots(found: str | None, settings: dict) -> str | None:
-    """Re-validate a `_relocate_or_clean` candidate AFTER resolving it.
+async def _relocate_readonly(old_rel_path: str, settings: dict) -> str | None:
+    """Найти файл по basename для ОТВЕТА — без единой записи в БД.
 
-    `_relocate_or_clean` matches a BASENAME during `os.walk` and returns
+    GET обязан быть read-only (codex-security MEDIUM, 2026-11-29). Прежний
+    `media_helpers._relocate_or_clean` на этом пути ещё и `UPDATE files.path`
+    либо `DELETE FROM files/file_tags` для устаревшей строки, то есть
+    кросс-сайтовая навигация на `/api/media?path=…` могла переписать или удалить
+    строку библиотеки (сессионная кука едет на GET).
+
+    Персистентная половина уже живёт в фоновых реконсиляторах — стартовый
+    `tasks/pipeline` (`full_scan`, `tasks/scan_full.py:159`) и админский
+    `scan-quick` (`tasks/scan_quick.quick_scan()`, пост-хуки импорта/экспорта):
+    каждый за ОДИН обход дерева делает и relocation, и удаление устаревших строк
+    в одной транзакции. Здесь остаётся только нахождение кандидата для ответа;
+    кэш промахов — тот же, что у `_relocate_or_clean` (полный `os.walk` по
+    FUSE-монтированию дорог, и без него каждая 404-плитка повторяла бы обход).
+    """
+    from ..services import media_helpers as _mh
+
+    md = settings.get('media_dir', '')
+    if not md or not os.path.isdir(md):
+        return None
+    basename = os.path.basename(old_rel_path)
+    cache_key = (md, basename)
+    if time.monotonic() - _mh._relocate_negative_cache.get(cache_key, 0.0) < _mh._RELOCATE_NEGATIVE_TTL:
+        return None
+
+    def _walk_find():
+        for root, _, files in os.walk(md):
+            for f in files:
+                if f == basename:
+                    return os.path.join(root, f)
+        return None
+
+    found = await asyncio.to_thread(_walk_find)
+    if found:
+        _mh._relocate_negative_cache.pop(cache_key, None)
+        return found
+    if len(_mh._relocate_negative_cache) > 512:
+        _mh._relocate_negative_cache.clear()
+    _mh._relocate_negative_cache[cache_key] = time.monotonic()
+    return None
+
+
+def _relocated_within_roots(found: str | None, settings: dict) -> str | None:
+    """Re-validate a relocation candidate AFTER resolving it.
+
+    `_relocate_readonly` (and the background `_relocate_or_clean`) matches a
+    BASENAME during `os.walk` and returns
     ``os.path.join(root, name)`` — the LINK, not its target. `os.walk` lists
     symlinked files, so a symlink planted inside ``media_dir`` (say
     ``escape.jpg → /etc/passwd``) makes relocation happily return a path that
@@ -648,8 +756,18 @@ async def api_browse(request: Request, user: dict = Depends(require_admin)):
 
 
 @media_router.api_route('/api/media', methods=['GET', 'HEAD'])
-async def api_media(request: Request, user: dict = Depends(require_library_read())):
-    """Serve media file with Range support for video."""
+async def api_media(request: Request, user: dict = Depends(require_library_original())):
+    """Serve media file with Range support for video.
+
+    ГЕЙТ: ``require_library_original()`` — ОРИГИНАЛ одного известного пути.
+    Без ``search`` (его страница просит только превью, см. комментарий над
+    наборами прав), и для ``Comics/``/``nhentai/`` дополнительно нужно право
+    страницы, которая с комиксами работает (``comics`` или ``comics-edit``).
+
+    GET НЕ ПИШЕТ. Файл, найденный по basename, отдаётся из памяти; персистентный
+    relocation и чистка устаревших строк — работа фонового
+    ``tasks/scan_quick.quick_scan()``, а не побочный эффект чтения.
+    """
     from .. import state as _state
     _vm = _state.vault_manager
     if _vm is not None:
@@ -664,11 +782,11 @@ async def api_media(request: Request, user: dict = Depends(require_library_read(
     settings = _get_settings()
     safe = _safe_media_path(filepath, settings, allow_restricted=True)
     if not safe or not os.path.exists(safe):
-        # HTTP URLs should skip _relocate_or_clean — it does os.walk across entire media_dir
+        # HTTP URLs should skip relocation — it does os.walk across entire media_dir
         if not filepath.startswith('http'):
             # Relocation matches a basename, so the candidate must be re-checked
             # after realpath: a symlink inside media_dir may point outside it.
-            safe = _relocated_within_roots(await _relocate_or_clean(filepath, settings), settings)
+            safe = _relocated_within_roots(await _relocate_readonly(filepath, settings), settings)
         if not safe:
             if filepath.startswith('http'):
                 log.debug('api_media: proxying external', url=filepath)
@@ -676,6 +794,12 @@ async def api_media(request: Request, user: dict = Depends(require_library_read(
             log.debug('api_media: not found', path=filepath)
             raise HTTPException(404)
         log.debug('api_media: relocated →', path=filepath, safe=safe)
+    if is_restricted_path(safe) and not await _may_read_restricted_original(request, user):
+        log.debug(
+            'api_media: restricted original without a comics permission — refusing',
+            path=safe,
+        )
+        raise HTTPException(status_code=403, detail='forbidden')
     return serve_media_file(request, filepath, safe, settings)
 
 
@@ -819,7 +943,7 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
     if not safe or not os.path.exists(safe):
         # A relocated candidate is matched by basename; re-run containment on the
         # RESOLVED path so a symlink inside media_dir cannot point outside it.
-        safe = _relocated_within_roots(await _relocate_or_clean(filepath, settings), settings)
+        safe = _relocated_within_roots(await _relocate_readonly(filepath, settings), settings)
         if not safe:
             log.debug('api_thumbnail: not found', path=filepath)
             raise HTTPException(404)
@@ -831,7 +955,10 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
     else:
         data = await asyncio.to_thread(get_thumbnail, safe)
     if data:
-        cache_control = _cache_control_header(settings)
+        # AUTHENTICATED bytes: `private`, never `public` (and `no-store` on the
+        # vault mount) — a shared cache must not relay one session's preview to
+        # the next. `Vary: Cookie` states the same thing to the cache.
+        cache_control = library_cache_control(settings, safe)
         # The radius is part of the ETag because it is part of the entity: the same
         # path answers two different byte streams, and a shared validator would let
         # a proxy hand the sharp file to a request that asked for the blurred one.
@@ -844,6 +971,7 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
                 'Cache-Control': cache_control,
                 'ETag': etag,
                 'Content-Length': str(len(data)),
+                'Vary': 'Cookie',
             },
         )
     # ── NO ORIGINAL FALLBACK: this endpoint answers only with bytes IT produced ──

@@ -160,3 +160,222 @@ def test_relocated_candidate_inside_the_root_is_still_served(auth_client, served
 
     assert resp.status_code == 200
     assert resp.headers['content-type'] == 'image/avif'
+
+
+# ── 3. GET may relocate in memory, never write (codex-security MEDIUM) ────
+#
+# `_relocate_or_clean` was called from `/api/media` and `/api/thumbnail`, both
+# GET, and it could `UPDATE files.path` or `DELETE FROM files/file_tags`. A
+# cross-site navigation therefore could rewrite or delete a library row: the
+# session cookie rides on GET. The persisted half now belongs to the existing
+# background reconciler `tasks/scan_quick.quick_scan()` (startup pipeline, admin
+# «scan», import/export post-hooks), which walks the tree once and does both in
+# one transaction (`tasks/scan_quick.quick_scan()` and the startup
+# `tasks/pipeline` full scan). The GET keeps the in-memory lookup so a moved
+# file still displays.
+#
+# Mutation: put `_relocate_or_clean` back on the route → the session spy records
+# the UPDATE and this test goes red.
+
+
+class _NoWriteSession:
+    """Session factory that records every statement and refuses to be written to."""
+
+    def __init__(self, issued: list[str]) -> None:
+        self.issued = issued
+
+    async def __aenter__(self):
+        self.issued.append('<session>')
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def execute(self, statement, params=None):  # noqa: ARG002
+        self.issued.append(str(statement))
+        raise AssertionError(f'GET issued SQL: {statement}')
+
+    async def commit(self):
+        self.issued.append('COMMIT')
+
+
+def test_media_get_relocates_without_touching_the_database(auth_client, served_media, monkeypatch):
+    """A stale path is served from the walk result; the DB sees no statement."""
+    from app.services import media_helpers
+
+    issued: list[str] = []
+    factory = lambda: _NoWriteSession(issued)  # noqa: E731
+    monkeypatch.setattr('app.routes.media.get_async_session', factory)
+    monkeypatch.setattr('app.services.media_helpers.get_async_session', factory)
+    media_helpers._relocate_negative_cache.clear()
+
+    resp = auth_client.get('/api/media', params={'path': '/old/disk/ok.png'})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers['content-type'] == 'image/png'
+    assert issued == [], f'the GET wrote to the DB: {issued}'
+
+
+def test_thumbnail_get_relocates_without_touching_the_database(auth_client, served_media, monkeypatch):
+    """The same guarantee on the preview endpoint."""
+    from app.services import media_helpers
+
+    issued: list[str] = []
+    factory = lambda: _NoWriteSession(issued)  # noqa: E731
+    monkeypatch.setattr('app.routes.media.get_async_session', factory)
+    monkeypatch.setattr('app.services.media_helpers.get_async_session', factory)
+    media_helpers._relocate_negative_cache.clear()
+
+    resp = auth_client.get('/api/thumbnail', params={'path': '/old/disk/ok.png'})
+
+    assert resp.status_code == 200, resp.text
+    assert issued == [], f'the GET wrote to the DB: {issued}'
+
+
+# ── 4. Authenticated library bytes are private, not publicly cacheable (LOW) ──
+#
+# `_cache_control_header` answers `public, max-age=86400, immutable` by default,
+# which is right for anonymous static assets and wrong for a file that sits
+# behind a session: a shared proxy may hand one user's bytes to the next. The
+# operator's `browser_cache` mode still applies, downgraded to `private`, and
+# vault content is `no-store` because it must not outlive the unlock.
+
+
+def test_library_bytes_are_private_and_vary_on_cookie(auth_client, served_media):
+    media = auth_client.get('/api/media', params={'path': 'ok.png'})
+
+    assert media.status_code == 200
+    assert media.headers['cache-control'].startswith('private')
+    assert 'public' not in media.headers['cache-control']
+    assert 'cookie' in media.headers['vary'].lower()
+
+    thumb = auth_client.get('/api/thumbnail', params={'path': 'ok.png'})
+
+    assert thumb.status_code == 200
+    assert thumb.headers['cache-control'].startswith('private')
+    assert 'public' not in thumb.headers['cache-control']
+    assert 'cookie' in thumb.headers['vary'].lower()
+
+
+def test_vault_content_is_no_store(auth_client, tmp_path, monkeypatch):
+    """Bytes from the Cryptomator mount are not stored anywhere, at any age."""
+    from app.routes import media as media_routes
+
+    vault = tmp_path / 'vault'
+    vault.mkdir()
+    _write_png(vault / 'vault.png')
+    monkeypatch.setattr(
+        media_routes,
+        '_get_settings',
+        lambda: {
+            'media_dir': str(vault),
+            'downloads_dir': 'Downloads',
+            'vault_path': str(tmp_path / 'encrypted'),
+            'vault_mountpoint': str(vault),
+        },
+    )
+
+    resp = auth_client.get('/api/media', params={'path': 'vault.png'})
+
+    assert resp.status_code == 200
+    assert resp.headers['cache-control'] == 'no-store'
+
+
+# ── 5. Only comics pages read Comics/nhentai ORIGINALS (MEDIUM) ───────────
+#
+# `/api/media` hands out the full file, so `search` was dropped from its set:
+# the search page's own surface asks only for previews (`/api/thumbnail`) — its
+# local samples via SearchSamplesOverlay and its remote posts via the CDN proxy
+# or the remote URL itself, never `/api/media`. Restricted folders additionally
+# require a permission whose page works with comics (`comics` reader or
+# `comics-edit` editor); previews stay available to every reader so a view-only
+# account's tile does not become a broken image.
+#
+# Mutations: put `search` back into `_LIBRARY_ORIGINAL_PERMS` → the search-only
+# case answers 200, red. Drop the `is_restricted_path` check → the view-only and
+# tag-only cases answer 200, red.
+
+
+def _create_permission_user(client, username: str, perms: dict[str, bool]) -> None:
+    resp = client.post('/api/admin/access', json={
+        'username': username, 'password': 'pass1234', 'role': 'user',
+    })
+    assert resp.status_code == 200, resp.text
+    user = next(u for u in client.get('/api/admin/access').json()['users'] if u['username'] == username)
+    resp = client.post(f"/api/admin/access/{user['id']}/role", json={
+        'role': 'user', 'permissions': perms,
+    })
+    assert resp.status_code == 200, resp.text
+
+
+def _login_as(client, username: str) -> None:
+    client.post('/api/logout')
+    resp = client.post('/api/login', json={'username': username, 'password': 'pass1234'})
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.fixture
+def restricted_media(tmp_path, monkeypatch):
+    """`media_dir` with a root-level image and a page under `Comics/`."""
+    from app.routes import media as media_routes
+
+    media_dir = tmp_path / 'media'
+    (media_dir / 'Comics').mkdir(parents=True)
+    _write_png(media_dir / 'ok.png')
+    _write_png(media_dir / 'Comics' / 'page.png')
+    monkeypatch.setattr(
+        media_routes,
+        '_get_settings',
+        lambda: {'media_dir': str(media_dir), 'downloads_dir': 'Downloads'},
+    )
+    return media_dir
+
+
+def test_search_only_cannot_read_an_original_but_keeps_its_thumbnails(auth_client, restricted_media):
+    _create_permission_user(auth_client, 'guard_search_only', {'search': True})
+    _login_as(auth_client, 'guard_search_only')
+
+    assert auth_client.get('/api/media', params={'path': 'ok.png'}).status_code == 403
+    # Its OWN surface: previews of files it already knows.
+    thumb = auth_client.get('/api/thumbnail', params={'path': 'ok.png'})
+    assert thumb.status_code == 200, thumb.text
+
+
+def test_view_only_reads_originals_but_not_comics_originals(auth_client, restricted_media):
+    _create_permission_user(auth_client, 'guard_view_only', {'view': True})
+    _login_as(auth_client, 'guard_view_only')
+
+    assert auth_client.get('/api/media', params={'path': 'ok.png'}).status_code == 200
+    # The gallery tile is still a preview; only the ORIGINAL is refused.
+    assert auth_client.get('/api/thumbnail', params={'path': 'Comics/page.png'}).status_code == 200
+    denied = auth_client.get('/api/media', params={'path': 'Comics/page.png'})
+    assert denied.status_code == 403, denied.text
+    assert denied.json() == {'error': 'forbidden'}
+
+
+def test_tag_only_cannot_read_comics_originals(auth_client, restricted_media):
+    _create_permission_user(auth_client, 'guard_tag_only', {'tag': True})
+    _login_as(auth_client, 'guard_tag_only')
+
+    assert auth_client.get('/api/media', params={'path': 'ok.png'}).status_code == 200
+    assert auth_client.get('/api/media', params={'path': 'Comics/page.png'}).status_code == 403
+
+
+def test_comics_reader_reads_comics_originals(auth_client, restricted_media):
+    _create_permission_user(auth_client, 'guard_comics_only', {'comics': True})
+    _login_as(auth_client, 'guard_comics_only')
+
+    resp = auth_client.get('/api/media', params={'path': 'Comics/page.png'})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers['content-type'] == 'image/png'
+
+
+def test_comics_editor_reads_comics_originals(auth_client, restricted_media):
+    """`comics-edit` is the editor's permission; the editor previews page originals."""
+    _create_permission_user(auth_client, 'guard_comics_edit', {'comics-edit': True})
+    _login_as(auth_client, 'guard_comics_edit')
+
+    resp = auth_client.get('/api/media', params={'path': 'Comics/page.png'})
+
+    assert resp.status_code == 200, resp.text

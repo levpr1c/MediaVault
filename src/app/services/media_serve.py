@@ -1,6 +1,7 @@
 """Media file serving: SafeFileResponse/SafeStreamingResponse + serve_media_file.
 
-Экспорт: SafeFileResponse, SafeStreamingResponse, serve_media_file
+Экспорт: SafeFileResponse, SafeStreamingResponse, serve_media_file,
+         library_cache_control
 """
 
 import os
@@ -58,6 +59,44 @@ assert set(_INLINE_MIME_BY_EXT).issuperset(_IMAGE_EXTS | _VIDEO_EXTS)
 # re-interpret an opaque `application/octet-stream` as HTML or as an image.
 _NOSNIFF = {'X-Content-Type-Options': 'nosniff'}
 
+#: Session-dependent bytes: a shared cache MUST NOT reuse this response for
+#: another user, so every library-byte response carries `Vary: Cookie`.
+_VARY_COOKIE = {'Vary': 'Cookie'}
+
+
+def _is_vault_content(settings: dict, safe_path: str) -> bool:
+    """True when the file lives on the Cryptomator mount point.
+
+    Vault bytes exist only while the vault is unlocked; a stored copy would
+    outlive the thing that made it readable, so they are `no-store` outright.
+    """
+    if not (settings.get('vault_path') or '').strip():
+        return False
+    mount = (settings.get('vault_mountpoint') or settings.get('media_dir') or '').strip()
+    if not mount:
+        return False
+    try:
+        return os.path.realpath(safe_path).startswith(os.path.realpath(mount).rstrip('/') + '/')
+    except OSError:
+        return False
+
+
+def library_cache_control(settings: dict, safe_path: str) -> str:
+    """`Cache-Control` for AUTHENTICATED library bytes — never `public`.
+
+    The library sits behind a session, so `public, immutable` (`_cache_control_header`'s
+    default) invites a shared proxy to hand one user's file to the next caller. The
+    operator's `browser_cache` choice still applies, only downgraded to `private`;
+    vault content is `no-store`. Anonymous assets (`/static/**`) keep their public
+    caching — they are not served through this function.
+    """
+    if _is_vault_content(settings, safe_path):
+        return 'no-store'
+    base = _cache_control_header(settings)
+    if base.startswith('public'):
+        return 'private' + base[len('public'):]
+    return f'private, {base}'
+
 
 def _attachment_disposition(path: str) -> str:
     """`Content-Disposition` that forces a download for a non-media file.
@@ -107,7 +146,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
     fsize = os.path.getsize(safe)
     mtime = os.path.getmtime(safe)
     etag = f'"{int(mtime)}-{fsize}"'
-    cache_control = _cache_control_header(settings)
+    cache_control = library_cache_control(settings, safe)
     is_head = request.method == 'HEAD'
     # Inline only for the allow-list above; anything else (`.html`, `.svg`, an
     # unknown/absent extension) is forced to download as opaque bytes.
@@ -138,6 +177,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Cache-Control': cache_control,
                 'ETag': etag,
                 **_NOSNIFF,
+                **_VARY_COOKIE,
                 **disposition_headers,
             }
             if is_head:
@@ -182,6 +222,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                     'Cache-Control': cache_control,
                     'ETag': etag,
                     **_NOSNIFF,
+                    **_VARY_COOKIE,
                     **disposition_headers,
                 },
             )
@@ -207,6 +248,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Cache-Control': cache_control,
                 'ETag': etag,
                 **_NOSNIFF,
+                **_VARY_COOKIE,
                 **disposition_headers,
             },
         )
@@ -224,6 +266,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
                 'Cache-Control': cache_control,
                 'ETag': etag,
                 **_NOSNIFF,
+                **_VARY_COOKIE,
                 **disposition_headers,
             },
         )
@@ -234,6 +277,7 @@ def serve_media_file(request: Request, filepath: str, safe: str, settings: dict)
             'Cache-Control': cache_control,
             'ETag': etag,
             **_NOSNIFF,
+            **_VARY_COOKIE,
             **disposition_headers,
         },
     )

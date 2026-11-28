@@ -3,13 +3,18 @@
 Экспорт: get_thumbnail, get_thumbnail_async, get_thumbnail_blurred
 """
 
+import contextlib
 import hashlib
 import io
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
+import tempfile
+import threading
 import time
+import warnings
 
 from PIL import Image, ImageFilter
 from sqlalchemy import text
@@ -21,8 +26,10 @@ from ..config import (
     _THUMB_BLUR_LONG,
     _THUMB_BLUR_Q,
     _THUMB_BLUR_RADII,
+    _THUMB_GENERATION_CONCURRENCY,
     _THUMB_LARGE,
     _THUMB_LONG,
+    _THUMB_MAX_SOURCE_PIXELS,
     _THUMB_Q_CROPPED,
     _THUMB_Q_NORMAL,
     _THUMB_RATIO_LIMIT,
@@ -34,6 +41,68 @@ from ..logging_setup import get_logger
 from .media_helpers import compute_dhash as _compute_dhash
 
 log = get_logger(__name__)
+
+
+# ── Границы генерации (codex-security MEDIUM, 2026-11-29) ─────────────────
+#
+# Два барьера, оба на ОДНОЙ функции `_make_thumbnail_bytes` (единственном
+# производителе AVIF-байтов), поэтому второй копии, которую надо держать в
+# синхроне, по-прежнему нет.
+#
+# Один слот = один PIL-декод+энкод ИЛИ один ffmpeg-вызов. Значение и его
+# обоснование — в `config._THUMB_GENERATION_CONCURRENCY`. Process-pool путь
+# (`workers.generate_thumbnail_async`) ограничен собственным `max_workers`, а
+# этот семафор держит путь `asyncio.to_thread`, которым ходит `/api/thumbnail`.
+_GEN_SEM = threading.BoundedSemaphore(_THUMB_GENERATION_CONCURRENCY)
+
+#: Негативный кэш видео: path+mtime → момент неудачи. Короткий, чтобы
+#: починенный/перекодированный файл (другой mtime) не ждал истечения TTL.
+_VIDEO_FAILURE_TTL = 300.0
+_video_failure_cache: dict[tuple[str, int], float] = {}
+
+
+class _SourceTooLarge(Exception):
+    """Заявленный в заголовке размер больше `_THUMB_MAX_SOURCE_PIXELS`."""
+
+
+@contextlib.contextmanager
+def _bomb_guard():
+    """Прижать порог Pillow к нашему бюджету и сделать предупреждение фатальным.
+
+    Pillow предупреждает (`DecompressionBombWarning`) на `MAX_IMAGE_PIXELS`
+    (дефолт ~89.4 MP) и падает (`DecompressionBombError`) на 2x от него. Дефолтный
+    порог предупреждения НИЖЕ трёх реальных файлов библиотеки, поэтому оставлять
+    его как есть нельзя: поднятие до бюджета делает слово «бомба» ровно тем, что
+    этот модуль отказывается декодировать, и позволяет считать предупреждение
+    ошибкой без ложного отказа настоящей картинке. Все потоки ставят одно и то же
+    значение, поэтому временная глобальная подмена безопасна.
+    """
+    previous = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = _THUMB_MAX_SOURCE_PIXELS
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous
+
+
+def _check_declared_pixels(img: Image.Image, filepath: str) -> None:
+    """Отказ ДО `load()`: `Image.open` прочитал только заголовок.
+
+    Это второй барьер после `_bomb_guard` и работает для форматов, которые не
+    проходят через проверку размера Pillow на `open` (или если она отключена
+    вызывающим).
+    """
+    w, h = img.size
+    if w > 0 and h > 0 and w * h > _THUMB_MAX_SOURCE_PIXELS:
+        raise _SourceTooLarge(f'{w}x{h} = {w * h} px > {_THUMB_MAX_SOURCE_PIXELS}')
+
+
+def _remember_video_failure(key: tuple[str, int]) -> None:
+    if len(_video_failure_cache) > 512:
+        _video_failure_cache.clear()
+    _video_failure_cache[key] = time.monotonic()
 
 
 def _prepare_image_thumb(img: Image.Image) -> tuple[Image.Image, bool]:
@@ -87,14 +156,34 @@ def _prepare_image_thumb(img: Image.Image) -> tuple[Image.Image, bool]:
     return img, cropped
 
 
-def _make_thumbnail_bytes(filepath: str) -> bytes | None:
-    """Generate AVIF thumbnail bytes for an image or video file."""
-    ext = os.path.splitext(filepath)[1].lower()
-    if ext in _VIDEO_EXTS:
-        try:
-            import tempfile
+def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
+    """Один кадр ffmpeg → AVIF; КАЖДЫЙ выход убирает временный файл.
 
-            t0 = time.time()
+    Темп-файл удалялся только на успешной строке, так что таймаут или
+    отсутствующий кодек оставляли по одному `*.avif` в системном temp на каждую
+    неудачу. Теперь это `try/finally`, а ffmpeg проверяется ДО создания файла:
+    машина без ffmpeg не должна выделять под него ни байта. Неудача запоминается
+    на `_VIDEO_FAILURE_TTL` секунд по path+mtime, чтобы битое видео в стене из 40
+    плиток не форкало 40 ffmpeg-процессов на каждую прокрутку.
+    """
+    if shutil.which('ffmpeg') is None:
+        log.debug('_make_thumbnail VIDEO NO FFMPEG', path=filepath)
+        return None
+    try:
+        stamp = int(os.path.getmtime(filepath))
+    except OSError:
+        stamp = 0
+    failure_key = (filepath, stamp)
+    if time.monotonic() - _video_failure_cache.get(failure_key, 0.0) < _VIDEO_FAILURE_TTL:
+        log.debug('_make_thumbnail VIDEO NEGATIVE CACHED', path=filepath)
+        return None
+
+    with _GEN_SEM:
+        t0 = time.time()
+        data = b''
+        vid_res = '?'
+        tmp = None
+        try:
             fd, tmp = tempfile.mkstemp(suffix='.avif')
             os.close(fd)
             env = {**os.environ, 'FONTCONFIG_PATH': '/etc/fonts'}
@@ -107,38 +196,58 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
                  f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)
-            elapsed = time.time() - t0
             stderr = r.stderr.decode('utf-8', errors='replace') if r.stderr else ''
             # Extract resolution from ffmpeg output
             res_match = re.search(r'Stream.*Video.* (\d+)x(\d+)', stderr)
             vid_res = 'x'.join(res_match.groups()) if res_match else '?'
             with open(tmp, 'rb') as f:
                 data = f.read()
-            os.unlink(tmp)
-            if data:
-                log.debug(
-                    '_make_thumbnail VIDEO',
-                    path=filepath,
-                    res=vid_res,
-                    thumb=len(data),
-                    time=elapsed,
-                )
-                return data
-            log.debug('_make_thumbnail VIDEO EMPTY', path=filepath, res=vid_res, time=elapsed)
         except subprocess.TimeoutExpired:
             log.debug('_make_thumbnail VIDEO TIMEOUT', path=filepath)
         except Exception as e:
             log.debug('_make_thumbnail VIDEO ERROR', path=filepath, error=e)
-        return None
+        finally:
+            if tmp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+        elapsed = time.time() - t0
+        if data:
+            _video_failure_cache.pop(failure_key, None)
+            log.debug(
+                '_make_thumbnail VIDEO',
+                path=filepath,
+                res=vid_res,
+                thumb=len(data),
+                time=elapsed,
+            )
+            return data
+
+    _remember_video_failure(failure_key)
+    log.debug('_make_thumbnail VIDEO EMPTY', path=filepath, res=vid_res, time=elapsed)
+    return None
+
+
+def _make_thumbnail_bytes(filepath: str) -> bytes | None:
+    """Generate AVIF thumbnail bytes for an image or video file.
+
+    Both branches are bounded: at most `_THUMB_GENERATION_CONCURRENCY` generations
+    run at once, and an image is refused from its HEADER once the declared pixel
+    count exceeds `_THUMB_MAX_SOURCE_PIXELS` — the decode never starts for it.
+    """
+    ext = os.path.splitext(filepath)[1].lower()
+    if ext in _VIDEO_EXTS:
+        return _make_video_thumbnail_bytes(filepath)
     try:
         t0 = time.time()
-        img = Image.open(filepath)
-        orig_res = f'{img.size[0]}x{img.size[1]}'
-        img, cropped = _prepare_image_thumb(img)
-        quality = _THUMB_Q_CROPPED if cropped else _THUMB_Q_NORMAL
-        buf = io.BytesIO()
-        img.save(buf, 'AVIF', quality=quality)
-        data = buf.getvalue()
+        with _GEN_SEM, _bomb_guard():
+            img = Image.open(filepath)
+            _check_declared_pixels(img, filepath)
+            orig_res = f'{img.size[0]}x{img.size[1]}'
+            img, cropped = _prepare_image_thumb(img)
+            quality = _THUMB_Q_CROPPED if cropped else _THUMB_Q_NORMAL
+            buf = io.BytesIO()
+            img.save(buf, 'AVIF', quality=quality)
+            data = buf.getvalue()
         elapsed = time.time() - t0
         log.debug(
             '_make_thumbnail IMAGE',
@@ -151,6 +260,13 @@ def _make_thumbnail_bytes(filepath: str) -> bytes | None:
             time=elapsed,
         )
         return data
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, _SourceTooLarge) as e:
+        log.warning(
+            '_make_thumbnail IMAGE REFUSED: declared size above budget',
+            path=filepath,
+            error=e,
+        )
+        return None
     except Exception as e:
         log.debug('_make_thumbnail IMAGE ERROR', path=filepath, error=e)
         return None
@@ -207,8 +323,10 @@ def _make_blurred_thumbnail_bytes(filepath: str, radius: int) -> bytes | None:
                 return None
             img = Image.open(io.BytesIO(frame))
         else:
-            img = Image.open(filepath)
-            img, _ = _prepare_image_thumb(img)
+            with _GEN_SEM, _bomb_guard():
+                img = Image.open(filepath)
+                _check_declared_pixels(img, filepath)
+                img, _ = _prepare_image_thumb(img)
         img = _blur_and_shrink(img, radius)
         buf = io.BytesIO()
         img.save(buf, 'AVIF', quality=_THUMB_BLUR_Q)

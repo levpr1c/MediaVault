@@ -201,8 +201,29 @@ class _FakeClient:
     async def __aexit__(self, *exc):
         return False
 
+    async def aclose(self):
+        """The task keeps one client for the whole job (`download_pages`)."""
+
     async def get(self, *args, **kwargs):
         return _FakeResp()
+
+    def stream(self, *args, **kwargs):
+        return _FakePageStream()
+
+
+class _FakePageStream:
+    """One page body over the shared client: the shape `_fetch_page` reads."""
+
+    status_code = 200
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def aiter_bytes(self, chunk_size=8192):
+        yield b'\x89PNG\r\n\x1a\n'
 
 
 class _FakeResult:
@@ -235,15 +256,9 @@ async def test_a_numeric_id_still_downloads_into_the_library(tmp_path, monkeypat
     monkeypatch.setattr(task_mod, 'httpx', _FakeHttpx())
     indexed = []
 
-    async def _fake_fetch(url, path, settings=None, timeout=None):
-        with open(path, 'wb') as fh:
-            fh.write(b'\x89PNG\r\n\x1a\n')
-        return True
-
     async def _fake_index(**kwargs):
         indexed.append(kwargs['target_path'])
 
-    monkeypatch.setattr(task_mod, 'fetch_original', _fake_fetch)
     monkeypatch.setattr(task_mod, 'index_download', _fake_index)
 
     res = await task_mod.bg_download_manga('177013', '12345', 1, 'Some Title', 'tag')

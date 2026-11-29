@@ -1,13 +1,16 @@
 """bg_download_manga: загрузка nhentai-галереи с индексацией в БД.
 
-Мульти-файловый случай, как и JoyReactor: страницы качаются параллельно
-(``asyncio.gather``), а строки пишутся последовательно — обе половины берутся
-из общего пути ``services.download_post`` (``fetch_original`` / ``index_download``).
-Здесь остаётся только manga-специфика: метаданные галереи (дата поста и
-типизированные теги), каталог поста, строка ``comics`` и её страницы.
+Мульти-файловый случай, как и JoyReactor: страницы качаются параллельно, а
+строки пишутся последовательно — обе половины берутся из общего пути
+``services.download_post`` (``index_download`` для записи). Сами тела страниц
+идут через ``services.content_search_manga.download_pages``: ОДИН клиент на всю
+галерею и не больше ``MANGA_PAGE_CONCURRENCY`` запросов в полёте (находка
+codex-security MEDIUM: ``num_pages`` ограничивал работу, но не одновременность,
+и ``asyncio.gather`` по всем URL поднимал до 2000 клиентов разом). Здесь
+остаётся только manga-специфика: метаданные галереи (дата поста и типизированные
+теги), каталог поста, строка ``comics`` и её страницы.
 """
 
-import asyncio
 import os
 import time
 from typing import cast
@@ -16,16 +19,18 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
+from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, pinned_transport
 from ..database import _NHENTAI_TYPE_MAP, get_async_session
 from ..logging_setup import get_logger
 from ..services.content_search_manga import (
+    MANGA_PAGE_CONCURRENCY,
     MAX_MANGA_PAGES,
     clamp_page_count,
+    download_pages,
     is_numeric_id,
     resolve_manga_dir,
 )
-from ..services.download_post import fetch_original, index_download, require_storage
+from ..services.download_post import index_download, require_storage
 from ..services.trash import trash_file
 
 log = get_logger(__name__)
@@ -81,10 +86,26 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     # metadata call fails, so `files.post_date` stays NULL rather than being
     # faked from the download time.
     gallery_post_date = None
+    downloaded = {}
+    errors = 0
+    peak_in_flight = 0
+    fetched_pages = 0
+    total_pages = 0
+    # ONE client for the WHOLE task: the gallery metadata and every page body.
+    # `download_post.fetch_original` (the single-file path) builds its own client
+    # per call, so using it here opened one client — and one TCP/TLS handshake —
+    # per page. `download_pages` takes this client and bounds the fan-out instead.
+    client = httpx.AsyncClient(
+        transport=pinned_transport(s),
+        timeout=HTTP_TIMEOUT_MEDIUM,
+        follow_redirects=False,
+    )
     try:
-        async with httpx.AsyncClient(**proxy_client_kwargs(s)) as client:
-            r = await client.get(f'https://nhentai.net/api/v2/galleries/{gid}', timeout=HTTP_TIMEOUT_MEDIUM,
-                                headers={'User-Agent': UA})
+        try:
+            r = await client.get(
+                f'https://nhentai.net/api/v2/galleries/{gid}',
+                headers={'User-Agent': UA},
+            )
             if r.status_code == 200:
                 d = r.json()
                 gallery_post_date = d.get('upload_date')
@@ -99,65 +120,77 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
                     path = pg.get('path', '')
                     if path:
                         page_urls.append(f"https://i.nhentai.net/{path}")
-    except Exception:
-        pass
-    # Merge frontend tags with API tags
-    if api_tags:
-        all_tags = set()
-        if tags_str:
-            all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
-        all_tags.update(api_tags)
-        tags_str = ','.join(sorted(all_tags))
-        log.debug(
-            '[BgTask] manga: merged API tags with frontend tags -> total',
-            gid=gid,
-            api_tags=len(api_tags),
-            all_tags=len(all_tags),
-        )
-    if not page_urls:
-        for i in range(1, num_pages + 1):
-            page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
-    # The page list can also arrive from the site's own metadata, so the bound
-    # applies to the RESULT, not to `num_pages` alone: this task creates one
-    # file and one DB row per entry.
-    page_urls = page_urls[:MAX_MANGA_PAGES]
-
-    async def _dl(url, path):
-        # One body download, shared with every other download path.
-        return await fetch_original(
-            url, path, settings=s, timeout=HTTP_TIMEOUT_MEDIUM,
-        )
-
-    downloaded = {}
-    errors = 0
-    dl_tasks = []
-    dl_meta = []
-    for n, url in enumerate(page_urls, 1):
-        ext = url.rsplit('.', 1)[-1]
-        filename = str(n) + '.' + ext
-        target_path = os.path.join(target_dir, filename)
-        if os.path.exists(target_path):
-            downloaded[n] = (target_path, filename, ext)
-            continue
-        dl_tasks.append(_dl(url, target_path))
-        dl_meta.append((n, filename, ext))
-    total_pages = len(page_urls)
-    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
-    for (n, filename, ext), result in zip(dl_meta, dl_results):
-        if isinstance(result, Exception):
-            log.error('[BgTask] manga: page FAILED', gid=gid, page=n, error=result)
-            errors += 1
-        else:
-            downloaded[n] = (os.path.join(target_dir, filename), filename, ext)
-            done = len(downloaded)
+        except Exception:
+            pass
+        # Merge frontend tags with API tags
+        if api_tags:
+            all_tags = set()
+            if tags_str:
+                all_tags.update(t.strip() for t in tags_str.split(',') if t.strip())
+            all_tags.update(api_tags)
+            tags_str = ','.join(sorted(all_tags))
             log.debug(
-                '[BgTask] manga: page downloaded',
+                '[BgTask] manga: merged API tags with frontend tags -> total',
                 gid=gid,
-                page=n,
-                total_pages=total_pages,
-                done=done,
-                total_pages_1=total_pages,
+                api_tags=len(api_tags),
+                all_tags=len(all_tags),
             )
+        if not page_urls:
+            for i in range(1, num_pages + 1):
+                page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
+        # The page list can also arrive from the site's own metadata, so the bound
+        # applies to the RESULT, not to `num_pages` alone: this task creates one
+        # file and one DB row per entry. This bounds the WORK; `download_pages`
+        # below bounds the CONCURRENCY — the two are not substitutes.
+        page_urls = page_urls[:MAX_MANGA_PAGES]
+
+        jobs = []
+        for n, url in enumerate(page_urls, 1):
+            ext = url.rsplit('.', 1)[-1]
+            filename = str(n) + '.' + ext
+            target_path = os.path.join(target_dir, filename)
+            if os.path.exists(target_path):
+                downloaded[n] = (target_path, filename, ext)
+                continue
+            jobs.append((n, url, target_path, filename, ext))
+        total_pages = len(page_urls)
+
+        results, peak_in_flight = await download_pages(
+            [(url, target_path) for _n, url, target_path, _f, _e in jobs],
+            settings=s,
+            client=client,
+            concurrency=MANGA_PAGE_CONCURRENCY,
+        )
+        fetched_pages = len(jobs)
+        for (n, _url, target_path, filename, ext), result in zip(jobs, results, strict=True):
+            if result is not None:
+                log.error('[BgTask] manga: page FAILED', gid=gid, page=n, error=result)
+                errors += 1
+            else:
+                downloaded[n] = (target_path, filename, ext)
+                done = len(downloaded)
+                log.debug(
+                    '[BgTask] manga: page downloaded',
+                    gid=gid,
+                    page=n,
+                    total_pages=total_pages,
+                    done=done,
+                    total_pages_1=total_pages,
+                )
+    finally:
+        await client.aclose()
+
+    # The measured concurrency, not the configured one: this is the line the
+    # live check reads back.
+    log.info(
+        '[BgTask] manga: page batch done',
+        gid=gid,
+        total_pages=total_pages,
+        fetched=fetched_pages,
+        concurrency=MANGA_PAGE_CONCURRENCY,
+        peak_in_flight=peak_in_flight,
+        errors=errors,
+    )
 
     count = 0
     log.debug('[BgTask] manga: saving pages to DB', gid=gid, count=len(downloaded))

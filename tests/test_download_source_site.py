@@ -150,6 +150,9 @@ class _FakeMangaClient:
     async def __aexit__(self, *exc_info):
         return False
 
+    async def aclose(self):
+        """The task owns the client for the whole job and closes it itself."""
+
     async def get(self, *args, **kwargs):
         return _FakeMangaResp()
 

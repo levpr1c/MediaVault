@@ -54,7 +54,15 @@ from ..services.setup_ops import (
 )
 from ..static_cache import app_extra_css
 from ..tasks.find_originals import find_sample_originals_task
+
+# `require_library_enumerate` is the SAME dependency `/api/gallery` holds
+# (`view|tag|comics-edit|admin`, and its 403 body is the project's
+# `{'error': 'forbidden'}`). Importing it keeps ONE set and ONE 403 shape;
+# copying the tuple here would be a second answer to one question. No cycle:
+# `routes/media.py` imports no router module, and this module already imports
+# `routes/admin.py` at module level.
 from .admin import require_permission
+from .media import require_library_enumerate
 
 log = get_logger(__name__)
 
@@ -578,7 +586,24 @@ async def api_effects(request: Request, user: dict = Depends(require_auth)):
 
 
 @misc_router.get('/api/content-mgmt/files-without-tags', response_model=FilesWithoutTagsResponse)
-async def api_files_without_tags(request: Request, user: dict = Depends(require_auth)):
+async def api_files_without_tags(request: Request, user: dict = Depends(require_library_enumerate())):
+    """Строки `files` без единого НЕ-meta тега.
+
+    Гейт — `require_library_enumerate()`, тот же, что у `/api/gallery`: этот
+    ответ перечисляет ВСЮ библиотеку (путь, имя, тип, теги, размеры одной строки
+    на каждый файл), поэтому вопрос у него ровно один и тот же — «дай список
+    библиотеки». До правки здесь стоял `require_auth`: аккаунт без `view`/`tag`/
+    `comics-edit`/`admin` (например, только `search`) получал полный список
+    строк, обходя гейт перечисления, который уже несли `/api/gallery` и
+    теггер (codex-security MEDIUM, 2026-11-29).
+
+    Живых вызывающих у эндпоинта НЕТ: теггер (`content-mgmt`, `tag`) перестал
+    его звать — его счётчик «Без тегов» теперь спрашивает `/api/gallery?
+    untagged=true&comics_scope=exclude&per_page=1`, потому что этот эндпоинт
+    ничего не фильтрует и считал страницы комиксов. Значит расширения чьих-то
+    прав правка не отнимает: единственные аккаунты, которые могли его звать,
+    — те же, кому перечисление и так разрешено.
+    """
     async with get_async_session() as session:
         rows = (await session.execute(text("SELECT path, name, type, COALESCE(tags,'') as tags, width, height, mtime FROM files ORDER BY name ASC"))).fetchall()
         result = []
@@ -586,6 +611,7 @@ async def api_files_without_tags(request: Request, user: dict = Depends(require_
             if not _has_non_meta_tags(tags):
                 result.append({'path': path, 'name': name, 'type': ftype, 'tags': tags, 'width': width, 'height': height, 'mtime': mtime})
         return {'ok': True, 'files': result}
+
 
 
 # ── Find Originals (sample_XXX → MD5 → booru API) ──

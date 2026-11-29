@@ -22,16 +22,44 @@ Two controls, both here:
 2. `resolve_manga_dir` — `realpath` + `commonpath` containment under
    `<media_dir>/<downloads_dir>`, run BEFORE `os.makedirs` or any write. This
    rejects absolute ids, `..`, and a symlinked parent that points outside.
+
+Finding (codex-security MEDIUM, 2026-11-29): «`num_pages` is treated as a work
+count but not as a concurrency budget. The fallback path can manufacture the
+maximum number of page URLs, and the task awaits one gather over every URL with
+no semaphore or global task cap.» `MAX_MANGA_PAGES` bounds the WORK (files and
+rows); it says nothing about how many of those bodies are in flight at once, and
+the task's `asyncio.gather` over every URL asked the CDN for 2000 pages in the
+same tick. `download_pages` below is the concurrency budget, and it is the only
+place in the codebase that opens a client for manga pages.
 """
 
+import asyncio
 import os
 import re
+from collections.abc import Iterable
 
+import httpx
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ..config import load_settings
+from ..config import (
+    HTTP_TIMEOUT_MEDIUM,
+    MAX_DOWNLOAD_BYTES,
+    UA,
+    SSRFBlocked,
+    load_settings,
+    pinned_transport,
+)
 from ..database import get_async_session
+from .download_post import DownloadError, _discard_partial, _new_partial_path
+
+# The line above imports the atomic-write rule (dot-prefixed temp file next to
+# the destination, then `os.replace`) and the failure type from `download_post`
+# rather than copying them: that module owns them, and a `.mvdl-*.part` leftover
+# is what every walker in this app skips by name. The private helpers are
+# reached for deliberately — renaming one must break this import loudly instead
+# of silently forking the rule.
+
 
 #: Идентификатор поста на сайте — ТОЛЬКО ASCII-цифры. Он становится именем
 #: каталога, поэтому `..`, `/`, абсолютный путь и `1e5` отвергаются на границе.
@@ -42,6 +70,27 @@ _NUMERIC_ID_RE = re.compile(r'[0-9]+')
 #: здесь, а не надеждой на благоразумие вызывающего (иначе `num_pages` задаёт,
 #: сколько строк и файлов создаст задача).
 MAX_MANGA_PAGES = 2000
+
+#: Сколько страниц ОДНОЙ галереи качается ОДНОВРЕМЕННО.
+#:
+#: Число выбрано против трёх ограничений, а не «на глаз»:
+#:
+#: * **сайт** — свой же ридер nhentai красит ~8 превью разом, так что шесть
+#:   одновременных запросов к `i.nhentai.net` — не всплеск, а будничный профиль
+#:   одной открытой галереи;
+#: * **рантайм** — `run.py:91` жёстко ставит `workers=1`, то есть этот пул живёт
+#:   в ТОЙ ЖЕ петле, что API, SSE-прогресс и индексация, а каждая страница ещё и
+#:   пишется на диск БЛОКИРУЮЩИМ `handle.write` (ровно как в
+#:   `download_post.fetch_original`). Шесть тел по ~150–400 КБ — единицы
+#:   мегабайт и шесть коротких блокирующих записей, а не 2000;
+#: * **пиннинг** — `PinnedAsyncTransport` резолвит имя в `asyncio.to_thread` на
+#:   КАЖДЫЙ запрос, а дефолтный executor — `min(32, cpu+4)`; шесть остаются
+#:   далеко от его насыщения.
+#:
+#: Потолок и бюджет — РАЗНЫЕ вещи: `MAX_MANGA_PAGES` ограничивает работу (файлы и
+#: строки), это число ограничивает одновременность. 2000 страниц по шесть в
+#: полёте — это ~333 волны, а не 2000 сокетов.
+MANGA_PAGE_CONCURRENCY = 6
 
 #: Подкаталог, в который пишет manga-загрузчик (историческое имя сайта).
 _MANGA_SUBDIR = 'nHentai'
@@ -158,3 +207,128 @@ async def check_manga_dir(gid: str, title: str) -> dict | JSONResponse:
         'dir': target_dir,
         'comics': existing_comics
     }
+
+
+# ── Page bodies: ONE client, bounded fan-out ─────────────────────────────
+#
+# `download_post.fetch_original` is the single-file path and it opens its OWN
+# `httpx.AsyncClient` per call. That is correct for one file and wrong for a
+# gallery: 2000 pages meant 2000 clients and 2000 TCP/TLS handshakes against
+# one CDN. The batch below therefore takes a client the caller already opened
+# (the task's metadata client) or opens exactly one, and bounds the fan-out
+# with a semaphore. The body rules — pinned transport, `MAX_DOWNLOAD_BYTES`,
+# dot-prefixed temp file + `os.replace` — are the SAME objects, imported from
+# `download_post`/`config`, so this is a second caller of the rule, not a fork
+# of it.
+
+
+async def _fetch_page(client: httpx.AsyncClient, url: str, dest_path: str) -> int:
+    """Stream one page body into *dest_path* through the shared *client*.
+
+    Byte-for-byte the same contract as `download_post.fetch_original`, with the
+    client supplied instead of constructed: non-200 and every transport failure
+    become `DownloadError`, the body is capped at `MAX_DOWNLOAD_BYTES`, and the
+    destination appears only by an atomic `os.replace` of a complete body.
+    """
+    headers = {'User-Agent': UA}
+    written = 0
+    partial_path: str | None = None
+    try:
+        async with client.stream('GET', url, headers=headers) as response:
+            if response.status_code != 200:
+                raise DownloadError(f'HTTP {response.status_code}')
+            headers_map = getattr(response, 'headers', None) or {}
+            declared = headers_map.get('content-length', '')
+            if declared.isdigit() and int(declared) > MAX_DOWNLOAD_BYTES:
+                raise DownloadError('too_large')
+            partial_path = _new_partial_path(dest_path)
+            with open(partial_path, 'wb') as handle:
+                async for chunk in response.aiter_bytes(chunk_size=8192):
+                    written += len(chunk)
+                    if written > MAX_DOWNLOAD_BYTES:
+                        raise DownloadError('too_large')
+                    handle.write(chunk)
+        # Response fully consumed AND closed: only now may the complete body
+        # take the destination's name (same filesystem, hence atomic).
+        os.replace(partial_path, dest_path)
+        partial_path = None
+    except DownloadError:
+        _discard_partial(partial_path)
+        raise
+    except SSRFBlocked as exc:
+        _discard_partial(partial_path)
+        raise DownloadError('blocked_url') from exc
+    except Exception as exc:  # noqa: BLE001 — transport/OS errors share one outcome
+        _discard_partial(partial_path)
+        raise DownloadError(f'download_failed: {type(exc).__name__}') from exc
+    except BaseException:
+        # Cancellation is not an Exception: the temp file must go anyway and the
+        # cancellation itself must still propagate.
+        _discard_partial(partial_path)
+        raise
+    return written
+
+
+async def download_pages(
+    jobs: Iterable[tuple[str, str]],
+    *,
+    settings: dict,
+    client: httpx.AsyncClient | None = None,
+    concurrency: int = MANGA_PAGE_CONCURRENCY,
+    fetch=None,
+) -> tuple[list[Exception | None], int]:
+    """Fetch every `(url, dest_path)` job with at most *concurrency* in flight.
+
+    Returns `(results, peak)`: `results[i]` is `None` when that page landed and
+    the exception when it did not, aligned with *jobs*; `peak` is the highest
+    number of requests that were open at the same time — the number a test
+    asserts, because the bound is a claim about concurrency and otherwise it is
+    only a claim about the source.
+
+    One page failing is one entry, never an abort: the coroutine catches, so a
+    `DownloadError` cannot cancel its siblings. `CancelledError` is not an
+    `Exception` and still cancels the whole batch.
+
+    *client* is the caller's opened client — the task passes the one it used for
+    the gallery metadata, which is how a whole gallery stays at ONE client. When
+    it is absent exactly one is opened and closed for the batch. *fetch* exists
+    so a test can drive the pool without a transport; the live path leaves it
+    `None` and goes through `_fetch_page`.
+    """
+    job_list = list(jobs)
+    if not job_list:
+        return [], 0
+
+    peak = 0
+    in_flight = 0
+    semaphore = asyncio.Semaphore(concurrency)
+
+    async def _one(url: str, dest_path: str) -> Exception | None:
+        nonlocal peak, in_flight
+        async with semaphore:
+            in_flight += 1
+            peak = max(peak, in_flight)
+            try:
+                if fetch is None:
+                    await _fetch_page(shared_client, url, dest_path)
+                else:
+                    await fetch(url, dest_path)
+                return None
+            except Exception as exc:  # noqa: BLE001 — reported per page, below
+                return exc
+            finally:
+                in_flight -= 1
+
+    if client is not None:
+        shared_client = client
+        results = await asyncio.gather(*(_one(url, dest) for url, dest in job_list))
+    else:
+        async with httpx.AsyncClient(
+            transport=pinned_transport(settings),
+            timeout=HTTP_TIMEOUT_MEDIUM,
+            follow_redirects=False,
+        ) as opened:
+            shared_client = opened
+            results = await asyncio.gather(*(_one(url, dest) for url, dest in job_list))
+    return list(results), peak
+

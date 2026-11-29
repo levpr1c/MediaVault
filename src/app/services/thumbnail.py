@@ -39,6 +39,12 @@ from ..config import (
 from ..database import get_async_session
 from ..logging_setup import get_logger
 
+# Re-export, NOT a use: `tests/test_media_helpers_dedup.py` pins that every
+# dHash entry point in this tree is the SAME function object, and this module
+# used to compute its own. Removing the import because `ruff` calls it unused
+# breaks that guarantee, which is the whole point of the test.
+from .media_helpers import compute_dhash as _compute_dhash  # noqa: F401
+
 log = get_logger(__name__)
 
 

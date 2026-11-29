@@ -9,6 +9,7 @@ services/download_original.py; background coroutine in tasks/find_originals.py.
 import html
 import json
 import os
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -360,7 +361,62 @@ async def setup_submit(request: Request):
 # The keys that never leave the server for a non-admin. `secret_key` is in the list
 # because it signs the session cookie: leaking it is not "revealing a config value",
 # it is handing out the ability to mint `{"authenticated": true, "role": "god"}`.
+#
+# `credentials` is the one container for every SITE secret — `rule34.uid`/`.key`,
+# `danbooru.login`/`.key`, `nhentai.key`, `ehentai.key` and
+# `joyreactor.username`/`.password` — so covering that one key covers the whole
+# settings-file surface that embeds cookies/keys (`config.py`, `_PER_SITE` in
+# `api_set_credential_backend` below). `metrics_token` is the Prometheus scrape
+# bearer. `plugin_credentials` is a persisted leftover of the deleted plugin layer
+# (still written and edited, so it stays in the redaction tuple).
+#
+# `proxy_url` used to be missing even though `config.resolve_proxy_url` documents
+# that the URL may carry credentials (`socks5h://user:secret@host:1080`), so a
+# `settings`-permission user could read the proxy password straight out of the
+# JSON API or the HTML page's `data-settings`. It cannot simply be dropped —
+# the page needs to know whether a proxy is configured — so it is REDACTED below.
 _SETTINGS_SECRET_KEYS = ('secret_key', 'credentials', 'plugin_credentials', 'metrics_token')
+
+
+def _redact_proxy_url(value: object) -> str:
+    """Structural form of a proxy URL: ``scheme://host[:port]``, userinfo dropped.
+
+    The settings file is the only place the outbound proxy can live
+    (`config.resolve_proxy_url`), and it may embed a username and password. A
+    non-admin projection keeps enough for a UI to say "configured" without
+    handing out the credential. Anything unparseable collapses to ``''`` — a
+    value we cannot describe is a value we must not echo.
+    """
+    text = str(value or '').strip()
+    if not text:
+        return ''
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname or ''
+    except ValueError:
+        return ''
+    if not host:
+        return ''
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    scheme = (parts.scheme or 'http').lower()
+    return f'{scheme}://{host}:{port}' if port else f'{scheme}://{host}'
+
+
+def _non_admin_settings(s: dict) -> dict:
+    """The non-admin projection: secrets removed, `proxy_url` redacted.
+
+    ONE function for both surfaces — `/api/settings` and the `/settings` page —
+    because they used to answer the question differently and only one of the
+    answers was safe. `proxy_configured` is explicit so redacting the URL does
+    not erase the only fact the page can act on.
+    """
+    projected = {k: v for k, v in s.items() if k not in _SETTINGS_SECRET_KEYS}
+    projected['proxy_url'] = _redact_proxy_url(s.get('proxy_url'))
+    projected['proxy_configured'] = bool(str(s.get('proxy_url') or '').strip())
+    return projected
 
 
 def _settings_for(request: Request, s: dict) -> dict:
@@ -376,7 +432,7 @@ def _settings_for(request: Request, s: dict) -> dict:
     """
     if request.session.get('role') in ('admin', 'god'):
         return s
-    return {k: v for k, v in s.items() if k not in _SETTINGS_SECRET_KEYS}
+    return _non_admin_settings(s)
 
 
 @misc_router.get('/settings')

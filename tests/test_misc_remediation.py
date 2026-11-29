@@ -241,6 +241,117 @@ def test_credential_status_works_authed(auth_client):
     assert 'available' in data
 
 
+# ── proxy_url is a credential for NON-admins (codex-security HIGH) ──────────
+#
+# `config.resolve_proxy_url` accepts `socks5h://user:secret@host:1080`, and the
+# non-admin projection used to treat only (secret_key, credentials,
+# plugin_credentials, metrics_token) as secret — so a `settings`-permission user
+# could read the proxy password out of `/api/settings` AND out of the
+# `/settings` page's `data-settings`. The projection now redacts `proxy_url` to
+# scheme://host:port and adds `proxy_configured`, through ONE function shared by
+# both surfaces (`misc._settings_for` → `misc._non_admin_settings`).
+#
+# Mutation: delete the `proxy_url` redaction from `_non_admin_settings` → the
+# password assertions below go red on BOTH the API and the HTML page.
+
+_PROXY_WITH_CREDS = 'socks5h://proxyuser:proxysecret@proxy.example.net:1080'
+_PROXY_REDACTED = 'socks5h://proxy.example.net:1080'
+
+
+def _snapshot_settings_file() -> bytes:
+    with open(SETTINGS_FILE, 'rb') as f:
+        return f.read()
+
+
+def _restore_settings_file(blob: bytes) -> None:
+    import app.state as _state
+
+    with open(SETTINGS_FILE, 'wb') as f:
+        f.write(blob)
+    fresh = load_settings()
+    _state.settings.clear()
+    _state.settings.update(fresh)
+
+
+def _save_proxy_url(value: str) -> None:
+    s = load_settings()
+    s['proxy_url'] = value
+    save_settings(s)
+    import app.state as _state
+
+    _state.settings.clear()
+    _state.settings.update(load_settings())
+
+
+def test_settings_get_regular_user_redacts_proxy_credentials(user_client):
+    """(HIGH) non-admin API projection: no userinfo, enough left to say 'configured'."""
+    blob = _snapshot_settings_file()
+    try:
+        _save_proxy_url(_PROXY_WITH_CREDS)
+        resp = user_client.get('/api/settings')
+        assert resp.status_code == 200, resp.text
+        assert 'proxysecret' not in resp.text
+        assert 'proxyuser' not in resp.text
+        data = resp.json()
+        assert data['proxy_url'] == _PROXY_REDACTED
+        assert data['proxy_configured'] is True
+    finally:
+        _restore_settings_file(blob)
+
+
+def test_settings_page_regular_user_redacts_proxy_credentials(user_client):
+    """(HIGH) the HTML page uses the SAME projection — no password in data-settings."""
+    blob = _snapshot_settings_file()
+    try:
+        _save_proxy_url(_PROXY_WITH_CREDS)
+        resp = user_client.get('/settings')
+        assert resp.status_code == 200, resp.text
+        assert 'proxysecret' not in resp.text
+        assert 'proxyuser' not in resp.text
+        assert _PROXY_REDACTED in resp.text
+    finally:
+        _restore_settings_file(blob)
+
+
+def test_settings_get_admin_sees_the_real_proxy_url(auth_client):
+    """(HIGH) admin/god keep the full value — the proxy has to stay editable."""
+    blob = _snapshot_settings_file()
+    try:
+        _save_proxy_url(_PROXY_WITH_CREDS)
+        data = auth_client.get('/api/settings').json()
+        assert data['proxy_url'] == _PROXY_WITH_CREDS
+        page = auth_client.get('/settings')
+        assert page.status_code == 200, page.text
+        assert _PROXY_WITH_CREDS in page.text
+    finally:
+        _restore_settings_file(blob)
+
+
+def test_settings_projection_keeps_the_configured_flag_for_an_empty_proxy(user_client):
+    """No proxy configured stays an honest, non-secret empty value."""
+    blob = _snapshot_settings_file()
+    try:
+        _save_proxy_url('')
+        data = user_client.get('/api/settings').json()
+        assert data['proxy_url'] == ''
+        assert data['proxy_configured'] is False
+    finally:
+        _restore_settings_file(blob)
+
+
+def test_settings_projection_does_not_echo_an_unparseable_proxy_value(user_client):
+    """A value we cannot describe must not be echoed back verbatim."""
+    blob = _snapshot_settings_file()
+    try:
+        _save_proxy_url('proxysecret@@not-a-url')
+        data = user_client.get('/api/settings').json()
+        assert 'proxysecret' not in json.dumps(data)
+        assert data['proxy_url'] == ''
+        assert data['proxy_configured'] is True
+    finally:
+        _restore_settings_file(blob)
+
+
 # ── F-21: mediavault_lang cookie SameSite/Secure ────────────────────────────
 
 

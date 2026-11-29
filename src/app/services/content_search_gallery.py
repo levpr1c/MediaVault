@@ -17,8 +17,10 @@ from urllib.parse import quote
 
 from fastapi.responses import JSONResponse
 
-from ..config import load_settings
 from backends.joyreactor.factory import get_joyreactor_client
+
+from ..config import load_settings
+from .content_search_manga import is_numeric_id
 
 
 def _normalize_gallery_url(path: str) -> str:
@@ -138,7 +140,9 @@ _JR_PREFETCH_TTL = 300  # 5 minutes
 
 async def fetch_nhentai_gallery(gid: str) -> dict | JSONResponse:
     """Fetch full NHentai gallery metadata (tags by category + page URLs)."""
-    if not gid or not gid.isdigit():
+    # ONE numeric-id rule for every manga entry point (`isdigit()` accepts
+    # non-ASCII digits and the manga downloader already had to be tightened).
+    if not is_numeric_id(gid):
         return JSONResponse(status_code=400, content={'error': 'invalid gid'})
     settings = load_settings()
     from backends.api_raw import ApiRawBackend

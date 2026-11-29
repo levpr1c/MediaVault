@@ -268,6 +268,97 @@ def _is_external_media_url_allowed(url: str) -> bool:
     return (parsed.hostname or '').lower() in _EXTERNAL_MEDIA_ALLOWED_HOSTS
 
 
+# ── Relocation on the request path: bounded, budgeted, memoised ──────────────
+#
+# The fallback exists because paths move (`scan_quick` / startup `scan_full`
+# rewrite `files.path` in the background, but a link can be stale for a while).
+# It used to run a COMPLETE `os.walk` over `media_dir` for every miss, and its
+# only reuse control was a negative memo keyed by the caller's basename — so
+# `/api/thumbnail?path=no-such-<n>` forced one full tree walk per request for an
+# authenticated reader. Three controls now bound the cost, cheapest first:
+#
+#   1. the negative memo is keyed by the FULL requested path IN ADDITION to the
+#      basename, so a request that just missed is answered from the memo and two
+#      distinct paths sharing a basename do not each pay for a walk;
+#   2. the walk itself is BOUNDED — at most `_RELOCATE_WALK_MAX_ENTRIES` visited
+#      entries and `_RELOCATE_WALK_MAX_SECONDS` wall time — so even the one walk
+#      that is allowed can never become a hang on a slow FUSE mount;
+#   3. a token bucket (`_relocate_walk_tokens`) allows a burst of
+#      `_RELOCATE_WALK_BURST` walks and refills one token per
+#      `_RELOCATE_WALK_REFILL_SECONDS`, i.e. a steady-state cap of
+#      `60 / REFILL` walks per minute across the process. A walk that FINDS the
+#      file refunds its token: the budget meters misses, which are the only
+#      outcome that costs a full walk and produces no bytes. Past the budget the
+#      answer is the same cheap 404 it would have been, relocation is simply not
+#      attempted, and nothing is memoised (a request refused for budget reasons
+#      must not teach the next caller that the file is gone); the background
+#      reconcilers remain the authoritative repair.
+#
+# Why not reuse the `files` index (`ix_files_name`) instead of walking? It
+# cannot answer this question: the row for a moved file still carries the STALE
+# path until a reconciler rewrites it (that is the very path that just failed
+# containment), `files.name` is not unique, and the route's relocation is pinned
+# by `tests/test_media_serving_guards.py` to issue NO SQL at all on a GET. So the
+# bounded walk is the cheapest correct control here; the persistent half stays
+# with `tasks/scan_quick.quick_scan()`.
+_RELOCATE_WALK_BURST = 6
+_RELOCATE_WALK_REFILL_SECONDS = 10.0
+_RELOCATE_WALK_MAX_ENTRIES = 50_000
+_RELOCATE_WALK_MAX_SECONDS = 2.0
+_relocate_walk_tokens: float = float(_RELOCATE_WALK_BURST)
+_relocate_walk_refilled_at: float = 0.0
+
+
+def _relocate_walk_charge(now: float) -> bool:
+    """Take one walk from the bucket; False when the rate is exhausted."""
+    global _relocate_walk_tokens, _relocate_walk_refilled_at  # noqa: PLW0603
+    if _relocate_walk_refilled_at == 0.0:
+        _relocate_walk_refilled_at = now
+    elapsed = max(0.0, now - _relocate_walk_refilled_at)
+    if elapsed > 0.0:
+        _relocate_walk_tokens = min(
+            float(_RELOCATE_WALK_BURST),
+            _relocate_walk_tokens + elapsed / _RELOCATE_WALK_REFILL_SECONDS,
+        )
+        _relocate_walk_refilled_at = now
+    if _relocate_walk_tokens < 1.0:
+        return False
+    _relocate_walk_tokens -= 1.0
+    return True
+
+
+def _relocate_walk_refund() -> None:
+    """Return the token of a walk that found the file — hits never consume budget."""
+    global _relocate_walk_tokens  # noqa: PLW0603
+    _relocate_walk_tokens = min(float(_RELOCATE_WALK_BURST), _relocate_walk_tokens + 1.0)
+
+
+def _walk_find_bounded(media_dir: str, basename: str) -> str | None:
+    """`os.walk` capped by entry count and wall time — a miss stays finite."""
+    visited = 0
+    deadline = time.monotonic() + _RELOCATE_WALK_MAX_SECONDS
+    for root, _dirs, files in os.walk(media_dir):
+        for name in files:
+            visited += 1
+            if name == basename:
+                return os.path.join(root, name)
+            if visited >= _RELOCATE_WALK_MAX_ENTRIES:
+                log.warning(
+                    'relocation walk hit the entry cap — giving up on this miss',
+                    media_dir=media_dir,
+                    entries=visited,
+                )
+                return None
+        if time.monotonic() > deadline:
+            log.warning(
+                'relocation walk hit the time cap — giving up on this miss',
+                media_dir=media_dir,
+                entries=visited,
+            )
+            return None
+    return None
+
+
 async def _relocate_readonly(old_rel_path: str, settings: dict) -> str | None:
     """Найти файл по basename для ОТВЕТА — без единой записи в БД.
 
@@ -281,9 +372,10 @@ async def _relocate_readonly(old_rel_path: str, settings: dict) -> str | None:
     `tasks/pipeline` (`full_scan`, `tasks/scan_full.py:159`) и админский
     `scan-quick` (`tasks/scan_quick.quick_scan()`, пост-хуки импорта/экспорта):
     каждый за ОДИН обход дерева делает и relocation, и удаление устаревших строк
-    в одной транзакции. Здесь остаётся только нахождение кандидата для ответа;
-    кэш промахов — тот же, что у `_relocate_or_clean` (полный `os.walk` по
-    FUSE-монтированию дорог, и без него каждая 404-плитка повторяла бы обход).
+    в одной транзакции. Здесь остаётся только нахождение кандидата для ответа,
+    и оно ограничено тремя контролями выше: memo по полному пути + basename,
+    обход с потолком записей и времени, и token-bucket на обходы. См.
+    комментарий у `_RELOCATE_WALK_BURST`.
     """
     from ..services import media_helpers as _mh
 
@@ -291,24 +383,32 @@ async def _relocate_readonly(old_rel_path: str, settings: dict) -> str | None:
     if not md or not os.path.isdir(md):
         return None
     basename = os.path.basename(old_rel_path)
-    cache_key = (md, basename)
-    if time.monotonic() - _mh._relocate_negative_cache.get(cache_key, 0.0) < _mh._RELOCATE_NEGATIVE_TTL:
+    base_key = (md, basename)
+    # The `full:` prefix keeps a literal relative path from colliding with a
+    # bare basename in the shared memo (which `_relocate_or_clean` also fills).
+    full_key = (md, f'full:{old_rel_path}')
+    now = time.monotonic()
+    ttl = _mh._RELOCATE_NEGATIVE_TTL
+    if now - _mh._relocate_negative_cache.get(full_key, 0.0) < ttl:
         return None
-
-    def _walk_find():
-        for root, _, files in os.walk(md):
-            for f in files:
-                if f == basename:
-                    return os.path.join(root, f)
+    if now - _mh._relocate_negative_cache.get(base_key, 0.0) < ttl:
         return None
-
-    found = await asyncio.to_thread(_walk_find)
+    if not _relocate_walk_charge(now):
+        log.warning(
+            'relocation walk budget exhausted — answering 404 without walking',
+            media_dir=md,
+        )
+        return None
+    found = await asyncio.to_thread(_walk_find_bounded, md, basename)
     if found:
-        _mh._relocate_negative_cache.pop(cache_key, None)
+        _relocate_walk_refund()
+        _mh._relocate_negative_cache.pop(base_key, None)
+        _mh._relocate_negative_cache.pop(full_key, None)
         return found
-    if len(_mh._relocate_negative_cache) > 512:
+    if len(_mh._relocate_negative_cache) > 1024:
         _mh._relocate_negative_cache.clear()
-    _mh._relocate_negative_cache[cache_key] = time.monotonic()
+    _mh._relocate_negative_cache[base_key] = time.monotonic()
+    _mh._relocate_negative_cache[full_key] = time.monotonic()
     return None
 
 

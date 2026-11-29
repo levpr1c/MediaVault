@@ -21,6 +21,15 @@ What is pinned here, each test written so the OLD behaviour is red:
 4. A forced ffmpeg failure leaves the temp dir empty, and a machine without
    ffmpeg never creates the file at all. Mutation: restore the old
    `os.unlink(tmp)`-on-success-only → the temp dir holds the frame, red.
+5. The SAME pixel budget applies to video. Report: «the thumbnail service
+   explicitly budgets image pixels ... but dispatches video files to ffmpeg
+   before that budget is applied.» `ffmpeg -i … -vframes 1 -vf scale=…` decodes a
+   FULL frame before `scale` sees it, so a small file declaring 40000x30000
+   allocated the whole bitmap first. The first video stream's declared size is
+   now probed with ffprobe (the same probe that fills `files.width`/`height`) and
+   refused above `_THUMB_MAX_SOURCE_PIXELS`; `-max_pixels` is the second barrier,
+   inside ffmpeg. Mutation: delete the `declared > _THUMB_MAX_SOURCE_PIXELS`
+   branch → the first test in that block goes red (ffmpeg IS called with `-i`).
 
 The 200 MP header is forged (SOI + APP0 + SOF0 + EOI, ~60 bytes): `load()` on it
 would fail on truncated data anyway, which is exactly why the test spies on
@@ -186,7 +195,14 @@ def test_without_ffmpeg_no_temp_file_is_created(tmp_path, monkeypatch):
 
 
 def test_a_failed_video_is_not_respawned_within_the_ttl(tmp_path, monkeypatch):
-    """Negative results are cached per path+mtime, so a broken tile costs one spawn."""
+    """Negative results are cached per path+mtime, so a broken tile costs one spawn.
+
+    Two subprocess calls now happen BEFORE a refusal can be cached — one
+    `ffprobe` (declared frame size, see `_video_declared_pixels`) and one
+    `ffmpeg` — so the count is asserted on the DECODER. The probe is cheap by
+    design; what this test pins is that a broken tile does not fork a second
+    ffmpeg on every scroll.
+    """
     thumb_dir = tmp_path / 'tmp'
     thumb_dir.mkdir()
     monkeypatch.setattr(thumbnail_mod.tempfile, 'mkstemp', _fake_mkstemp(thumb_dir))
@@ -194,9 +210,9 @@ def test_a_failed_video_is_not_respawned_within_the_ttl(tmp_path, monkeypatch):
 
     spawns = []
 
-    def _timeout(*args, **kwargs):  # noqa: ARG001
-        spawns.append(1)
-        raise subprocess.TimeoutExpired(cmd='ffmpeg', timeout=30)
+    def _timeout(cmd, *args, **kwargs):  # noqa: ARG001
+        spawns.append(cmd[0])
+        raise subprocess.TimeoutExpired(cmd=cmd[0], timeout=30)
 
     monkeypatch.setattr(thumbnail_mod.subprocess, 'run', _timeout)
     thumbnail_mod._video_failure_cache.clear()
@@ -210,4 +226,119 @@ def test_a_failed_video_is_not_respawned_within_the_ttl(tmp_path, monkeypatch):
     for _ in range(2):
         thumbnail_mod._make_thumbnail_bytes(str(clip))
 
-    assert len(spawns) == 1
+    assert spawns.count('ffmpeg') == 1
+    assert spawns.count('ffprobe') == 1, 'the second attempt must not even probe'
+
+
+# ── Video: the SAME budget, applied before a frame is decoded ───────────────
+
+
+def _fake_run(probe_stdout, calls, frame_bytes=b''):
+    """`subprocess.run` double: ffprobe answers `probe_stdout`, ffmpeg writes a frame.
+
+    Values match what each call site expects: the probe is invoked with
+    `text=True` (`media_helpers._video_dimensions_sync`), while the decoder's
+    stderr is read as BYTES by `_make_video_thumbnail_bytes`.
+    """
+
+    def _run(cmd, *args, **kwargs):
+        calls.append(list(cmd))
+        if cmd and cmd[0] == 'ffprobe':
+            return subprocess.CompletedProcess(cmd, 0, stdout=probe_stdout, stderr='')
+        if frame_bytes:
+            with open(cmd[-1], 'wb') as fh:
+                fh.write(frame_bytes)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=b'', stderr=b'Stream #0:0: Video: h264, yuv420p, 1x1')
+
+    return _run
+
+
+@pytest.mark.parametrize(('width', 'height'), [(40000, 30000), (30000, 30000)])
+def test_an_absurd_video_frame_is_refused_before_ffmpeg_decodes(tmp_path, monkeypatch, width, height):
+    """A small file declaring 1.2 GP is refused from the PROBE — `-i` is never run."""
+    clip = tmp_path / 'clip.mp4'
+    clip.write_bytes(b'not really a video')
+    assert clip.stat().st_size < 1024, 'the fixture must be tiny: the payload is not the bomb'
+
+    calls = []
+    monkeypatch.setattr(thumbnail_mod.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(
+        thumbnail_mod.subprocess, 'run',
+        _fake_run(f'{width}x{height}\n', calls, frame_bytes=b'decoded-a-frame'),
+    )
+    thumbnail_mod._video_failure_cache.clear()
+
+    assert width * height > app_config._THUMB_MAX_SOURCE_PIXELS
+    assert thumbnail_mod._make_thumbnail_bytes(str(clip)) is None
+    assert calls and calls[0][0] == 'ffprobe', 'the size must be read before anything decodes'
+    assert [cmd for cmd in calls if '-i' in cmd] == [], 'ffmpeg decoded a frame it should have refused'
+    # The refusal is remembered (same 300 s path+mtime cache as any other
+    # failure) so a wall of such tiles costs one probe, not one probe per scroll.
+    assert (str(clip), int(clip.stat().st_mtime)) in thumbnail_mod._video_failure_cache
+
+
+def test_a_refused_video_that_does_not_exist_is_not_remembered(tmp_path, monkeypatch):
+    """The `0ad258c` rule: cache a failure only against a path that has an mtime."""
+    missing = tmp_path / 'gone.mp4'
+    calls = []
+    monkeypatch.setattr(thumbnail_mod.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(
+        thumbnail_mod.subprocess, 'run', _fake_run('40000x30000\n', calls, frame_bytes=b'x'))
+    thumbnail_mod._video_failure_cache.clear()
+
+    assert thumbnail_mod._make_thumbnail_bytes(str(missing)) is None
+    assert thumbnail_mod._video_failure_cache == {}
+
+
+def test_a_normal_video_still_gets_a_thumbnail(tmp_path, monkeypatch):
+    """1920x1080 is inside the budget: the frame is decoded and shaped as before."""
+    clip = tmp_path / 'clip.mp4'
+    clip.write_bytes(b'not really a video')
+    frame = io.BytesIO()
+    Image.new('RGB', (64, 36), (9, 9, 9)).save(frame, 'AVIF')
+
+    calls = []
+    monkeypatch.setattr(thumbnail_mod.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(
+        thumbnail_mod.subprocess, 'run',
+        _fake_run('1920x1080\n', calls, frame_bytes=frame.getvalue()),
+    )
+    thumbnail_mod._video_failure_cache.clear()
+
+    data = thumbnail_mod._make_thumbnail_bytes(str(clip))
+
+    assert data, 'a normal video must still produce a thumbnail'
+    ffmpeg_cmd = next(cmd for cmd in calls if '-i' in cmd)
+    # `scale` shapes the output; the RESOURCE control is the decoder's own
+    # `-max_pixels`, and one decoder thread keeps the buffer count flat.
+    assert ffmpeg_cmd[ffmpeg_cmd.index('-max_pixels') + 1] == str(app_config._THUMB_MAX_SOURCE_PIXELS)
+    assert ffmpeg_cmd[ffmpeg_cmd.index('-threads') + 1] == '1'
+    assert ffmpeg_cmd[ffmpeg_cmd.index('-vf') + 1].startswith('scale=')
+    with Image.open(io.BytesIO(data)) as thumb:
+        assert thumb.size == (64, 36)
+
+
+@pytest.mark.parametrize('probe_mode', ['nonzero', 'timeout', 'empty'])
+def test_an_unmeasurable_video_does_not_crash_the_request(tmp_path, monkeypatch, probe_mode):
+    """A failed probe degrades to 'unknown' and still reaches the decoder — no raise."""
+    clip = tmp_path / 'clip.mp4'
+    clip.write_bytes(b'not really a video')
+    calls = []
+
+    def _run(cmd, *args, **kwargs):
+        calls.append(list(cmd))
+        if cmd and cmd[0] == 'ffprobe':
+            if probe_mode == 'timeout':
+                raise subprocess.TimeoutExpired(cmd='ffprobe', timeout=5)
+            if probe_mode == 'nonzero':
+                return subprocess.CompletedProcess(cmd, 1, stdout='', stderr='Invalid data found')
+            return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+        return subprocess.CompletedProcess(cmd, 0, stdout=b'', stderr=b'no frame produced')
+
+    monkeypatch.setattr(thumbnail_mod.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(thumbnail_mod.subprocess, 'run', _run)
+    thumbnail_mod._video_failure_cache.clear()
+
+    assert thumbnail_mod._make_thumbnail_bytes(str(clip)) is None
+    assert any(cmd[0] == 'ffmpeg' for cmd in calls), 'an unmeasurable video still goes to the decoder'

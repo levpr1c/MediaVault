@@ -7,7 +7,6 @@ Export: content_search_router
 """
 
 import os
-import re
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -18,7 +17,7 @@ from ..logging_setup import get_logger
 from ..i18n import _t
 from ..schemas import (CheckMangaDirResponse, MountCheckResponse, TaskIdResponse,
                        TaskStatusResponse)
-from ..services.content_search_manga import check_manga_dir
+from ..services.content_search_manga import check_manga_dir, clamp_page_count, is_numeric_id
 from ..services.content_search_gallery import (
     fetch_hentaichan_gallery,
     fetch_joyreactor_gallery,
@@ -40,10 +39,10 @@ log = get_logger(__name__)
 
 content_search_router = APIRouter()
 
-# Идентификатор поста JoyReactor — только цифры. Он уходит в имя каталога
-# загрузки (tasks/content_search_dl_joyreactor.py), поэтому `..`, `/` и прочее
-# отвергаются здесь, на границе.
-_POST_ID_RE = re.compile(r'[0-9]+')
+# Идентификатор поста — только ASCII-цифры, и правило живёт ОДНОЙ функцией
+# (`services.content_search_manga.is_numeric_id`), потому что идентификаторы
+# обоих загрузчиков уходят в имена каталогов: `..`, `/` и абсолютный путь
+# отвергаются здесь, на границе, и повторно в самой задаче.
 
 
 @content_search_router.get('/api/content-mgmt/search', response_model=dict)
@@ -107,7 +106,6 @@ async def api_content_search_hentaichan_gallery(request: Request, user: dict = D
 async def api_content_search_check_manga_dir(request: Request, user: dict = Depends(require_server_download())):
     """Check if a manga folder already exists for this gid."""
     gid = (request.query_params.get('gid') or '').strip()
-    (request.query_params.get('media_id') or '').strip()
     title = (request.query_params.get('title') or '').strip()
     log.debug(
         '[ContentSearch] check_manga_dir',
@@ -160,9 +158,8 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})
-    gid = data.get('gid')
-    media_id = data.get('media_id')
-    num_pages = int(data.get('num_pages') or 1)
+    gid = str(data.get('gid') or '').strip()
+    media_id = str(data.get('media_id') or '').strip()
     title = (data.get('title') or '').strip()
     tags_str = (data.get('tags') or '').strip()
     overwrite = data.get('overwrite') is True
@@ -170,7 +167,7 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
         '[ContentSearch] download_manga_async',
         gid=gid,
         media_id=media_id,
-        pages=num_pages,
+        pages=data.get('num_pages'),
         title=title,
         overwrite=overwrite,
         user=user.get('username', ''),
@@ -178,6 +175,24 @@ async def api_content_search_download_manga_async(request: Request, user: dict =
     if not gid or not media_id:
         log.debug('[ContentSearch] download_manga_async: missing gid or media_id, returning 400')
         return JSONResponse(status_code=400, content={'error': 'Missing gid or media_id'})
+
+    # `gid` becomes the folder name of the download and `media_id` is built into
+    # the page URL template, so both are identifiers, not strings: `../../etc`,
+    # `/etc`, `12/../../x` and `1e5` are one refusal, and it happens BEFORE a
+    # background task exists. The same rule (`is_numeric_id`) is what the task's
+    # `resolve_manga_dir` re-applies to its own path.
+    if not is_numeric_id(gid) or not is_numeric_id(media_id):
+        log.debug(
+            '[ContentSearch] download_manga_async: non-numeric id, returning 400',
+            gid=gid,
+            media_id=media_id,
+        )
+        return JSONResponse(status_code=400, content={'error': 'invalid_id'})
+
+    num_pages = clamp_page_count(data.get('num_pages') or 1)
+    if num_pages == 0:
+        log.debug('[ContentSearch] download_manga_async: bad num_pages, returning 400')
+        return JSONResponse(status_code=400, content={'error': 'invalid_num_pages'})
 
     task_id = start_background_task('manga', bg_download_manga, gid, media_id, num_pages, title, tags_str, overwrite)
     log.debug('[ContentSearch] download_manga_async: started', task_id=task_id, gid=gid)
@@ -208,10 +223,10 @@ async def api_content_search_download_joyreactor(request: Request, user: dict = 
         user=user.get('username', ''),
     )
 
-    if not post_id or not _POST_ID_RE.fullmatch(post_id):
+    if not is_numeric_id(post_id):
         # Пустой id и любой нечисловой (в т.ч. `1e5`, `-1`, `../../etc`) — один
         # отказ: id участвует в пути каталога поста, а путь от вызывающего не
-        # принимается.
+        # принимается. Та же проверка, что у manga-загрузки (одна копия).
         log.debug('[ContentSearch] download_joyreactor: invalid post_id, returning 400', post_id=post_id)
         return JSONResponse(status_code=400, content={'error': 'invalid_id'})
 

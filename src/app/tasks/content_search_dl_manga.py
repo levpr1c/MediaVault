@@ -9,7 +9,6 @@
 
 import asyncio
 import os
-import re
 import time
 from typing import cast
 
@@ -20,6 +19,12 @@ from sqlalchemy.engine import CursorResult
 from ..config import HTTP_TIMEOUT_MEDIUM, UA, load_settings, proxy_client_kwargs
 from ..database import _NHENTAI_TYPE_MAP, get_async_session
 from ..logging_setup import get_logger
+from ..services.content_search_manga import (
+    MAX_MANGA_PAGES,
+    clamp_page_count,
+    is_numeric_id,
+    resolve_manga_dir,
+)
 from ..services.download_post import fetch_original, index_download, require_storage
 from ..services.trash import trash_file
 
@@ -31,13 +36,29 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     s = load_settings()
     media_dir = require_storage(s)
 
-    dl_dir = s.get('downloads_dir', 'Downloads')
-    folder_name = str(gid)
-    if title:
-        safe_title = re.sub(r'[^\w\s-]', '', title).strip().replace(' ', '_')[:80]
-        if safe_title:
-            folder_name = safe_title + '_' + str(gid)
-    target_dir = os.path.join(media_dir, dl_dir, 'nHentai', folder_name)
+    # The ONE containment point: `resolve_manga_dir` builds and validates the
+    # same path `check_manga_dir` reports, by `realpath` + `commonpath` under
+    # `<media_dir>/<downloads_dir>`. It runs BEFORE `os.makedirs` and before any
+    # byte is fetched, and `None` means "this id or this symlinked parent would
+    # write outside the library" — a refusal, not a fallback.
+    target_dir = resolve_manga_dir(gid, title, s)
+    if target_dir is None:
+        log.error(
+            '[BgTask] manga: refusing target outside the downloads root',
+            gid=gid,
+            title=title[:80],
+        )
+        raise ValueError('invalid_manga_target')
+
+    # Bounded before it decides how many files this task will create.
+    num_pages = clamp_page_count(num_pages) or 1
+
+    # `media_id` never becomes a path here, but it is interpolated into the
+    # fallback page URL — the identifier rule is applied at both ends so a
+    # direct caller cannot smuggle `../` or a host into that template either.
+    if not is_numeric_id(media_id):
+        log.error('[BgTask] manga: refusing non-numeric media_id', gid=gid)
+        raise ValueError('invalid_media_id')
 
     # If overwrite requested, move existing files to trash (never delete outright)
     if overwrite and os.path.isdir(target_dir):
@@ -96,6 +117,10 @@ async def bg_download_manga(gid, media_id, num_pages, title, tags_str, overwrite
     if not page_urls:
         for i in range(1, num_pages + 1):
             page_urls.append(f"https://i.nhentai.net/galleries/{media_id}/{i}.jpg")
+    # The page list can also arrive from the site's own metadata, so the bound
+    # applies to the RESULT, not to `num_pages` alone: this task creates one
+    # file and one DB row per entry.
+    page_urls = page_urls[:MAX_MANGA_PAGES]
 
     async def _dl(url, path):
         # One body download, shared with every other download path.

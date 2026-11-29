@@ -45,14 +45,28 @@ from ..logging_setup import get_logger
 # breaks that guarantee, which is the whole point of the test.
 from .media_helpers import compute_dhash as _compute_dhash  # noqa: F401
 
+# THE frame-size probe for the video branch, and the same function that fills
+# `files.width`/`height`. Imported rather than re-implemented: a second ffprobe
+# call site is a second thing to keep in sync with `-select_streams v:0` and the
+# `csv=s=x:p=0` answer format (`_VIDEO_DIM_RE` lives there, not here).
+from .media_helpers import _video_dimensions_sync
+
 log = get_logger(__name__)
 
 
 # ── Границы генерации (codex-security MEDIUM, 2026-11-29) ─────────────────
 #
-# Два барьера, оба на ОДНОЙ функции `_make_thumbnail_bytes` (единственном
-# производителе AVIF-байтов), поэтому второй копии, которую надо держать в
-# синхроне, по-прежнему нет.
+# ОДИН бюджет декодирования на ОБА класса медиа, и оба барьера стоят на
+# единственном производителе AVIF-байтов (`_make_thumbnail_bytes` /
+# `_make_video_thumbnail_bytes`), поэтому второй копии, которую надо держать
+# в синхроне, по-прежнему нет.
+#
+# Картинка читается из ЗАГОЛОВКА до `load()` (`_check_declared_pixels`), видео —
+# из ЗАГОЛОВКА КОНТЕЙНЕРА до декодирования кадра (`_video_declared_pixels` →
+# `media_helpers._video_dimensions_sync`), а вторым барьером у ffmpeg стоит
+# `-max_pixels`, который отказывает уже САМ декодер (см. аргументы вызова).
+# `-vf scale` остаётся ФОРМИРОВАНИЕМ ВЫХОДА, а не контролем ресурсов: он
+# применяется после того, как кадр распакован.
 #
 # Один слот = один PIL-декод+энкод ИЛИ один ffmpeg-вызов. Значение и его
 # обоснование — в `config._THUMB_GENERATION_CONCURRENCY`. Process-pool путь
@@ -102,6 +116,24 @@ def _check_declared_pixels(img: Image.Image, filepath: str) -> None:
     w, h = img.size
     if w > 0 and h > 0 and w * h > _THUMB_MAX_SOURCE_PIXELS:
         raise _SourceTooLarge(f'{w}x{h} = {w * h} px > {_THUMB_MAX_SOURCE_PIXELS}')
+
+
+def _video_declared_pixels(filepath: str) -> int:
+    """`width * height` первого видеопотока из ЗАГОЛОВКА контейнера; `0` — неизвестно.
+
+    Тот же зонд, которым библиотека заполняет `files.width`/`height`, поэтому
+    «заявленный размер» здесь и в БД — одно и то же число. `ffprobe` читает
+    заголовок потока (для mp4 — из moov), а не кадр, так что на бомбе это
+    несколько миллисекунд вместо гигабайтов RSS.
+
+    `0` означает «измерить не удалось»: битый файл, отсутствующий ffprobe,
+    таймаут зонда. Это НЕ отказ — отказом занимается барьер в самом ffmpeg
+    (`-max_pixels`), который работает и тогда, когда зонд молчит. Падение зонда
+    не должно ронять запрос: разницу между «не знаю» и «слишком много» решает
+    вызывающий.
+    """
+    w, h = _video_dimensions_sync(filepath)
+    return w * h if w > 0 and h > 0 else 0
 
 
 def _remember_video_failure(key: tuple[str, int] | None) -> None:
@@ -175,6 +207,16 @@ def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
     машина без ffmpeg не должна выделять под него ни байта. Неудача запоминается
     на `_VIDEO_FAILURE_TTL` секунд по path+mtime, чтобы битое видео в стене из 40
     плиток не форкало 40 ffmpeg-процессов на каждую прокрутку.
+
+    ТОТ ЖЕ БЮДЖЕТ, ЧТО У КАРТИНОК. Кадр декодируется ДО `scale`, поэтому
+    `-vf scale` — формирование выхода, а не контроль ресурсов: маленький
+    архивный файл, объявляющий 40000x30000, аллоцирует полный битмап (1.8 ГБ на
+    кадр в yuv420p, 3.6 ГБ в RGBA — и по одному на поток декодера) ещё до того,
+    как фильтр его уменьшит. Поэтому размер первого видеопотока читается из
+    ЗАГОЛОВКА (`_video_declared_pixels`) и сравнивается с
+    `_THUMB_MAX_SOURCE_PIXELS` ДО `ffmpeg`; в самом ffmpeg тот же потолок держит
+    `-max_pixels`. Отказ — тот же `None`, что и любая другая неудача этого пути,
+    и кэшируется он только для пути, у которого есть mtime.
     """
     if shutil.which('ffmpeg') is None:
         log.debug('_make_thumbnail VIDEO NO FFMPEG', path=filepath)
@@ -194,6 +236,17 @@ def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
 
     with _GEN_SEM:
         t0 = time.time()
+        declared = _video_declared_pixels(filepath)
+        if declared > _THUMB_MAX_SOURCE_PIXELS:
+            # Refusal BEFORE a frame is decoded, and remembered like any other
+            # failure: 300 s, keyed on path+mtime (so a re-encoded file is free).
+            _remember_video_failure(failure_key)
+            log.warning(
+                '_make_thumbnail VIDEO REFUSED: declared frame above budget',
+                path=filepath,
+                pixels=declared,
+            )
+            return None
         data = b''
         vid_res = '?'
         tmp = None
@@ -205,8 +258,15 @@ def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
             # as its value, so a dash-prefixed filename must be made non-option
             # via a `./` prefix (absolute paths already start with `/`).
             input_arg = filepath if not filepath.startswith('-') else './' + filepath
+            # `-max_pixels` (libavcodec, ED.VAS) is the SECOND barrier: the
+            # decoder refuses a frame above the budget before it allocates the
+            # bitmap, which is what still protects us when ffprobe is missing or
+            # the header lies. `-threads 1` keeps the decoder from opening one
+            # frame buffer per core. Neither is a memory cap for the whole
+            # process: container parsing and the filter graph are outside it.
             r = subprocess.run(
-                ['ffmpeg', '-y', '-i', input_arg, '-vframes', '1', '-vf',
+                ['ffmpeg', '-y', '-max_pixels', str(_THUMB_MAX_SOURCE_PIXELS),
+                 '-threads', '1', '-i', input_arg, '-vframes', '1', '-vf',
                  f'scale={_THUMB_LARGE}:-1', '-c:v', 'libsvtav1',
                  '-preset', '10', '-crf', '30', tmp],
                 capture_output=True, timeout=30, env=env)
@@ -244,9 +304,12 @@ def _make_video_thumbnail_bytes(filepath: str) -> bytes | None:
 def _make_thumbnail_bytes(filepath: str) -> bytes | None:
     """Generate AVIF thumbnail bytes for an image or video file.
 
-    Both branches are bounded: at most `_THUMB_GENERATION_CONCURRENCY` generations
-    run at once, and an image is refused from its HEADER once the declared pixel
-    count exceeds `_THUMB_MAX_SOURCE_PIXELS` — the decode never starts for it.
+    Both branches are bounded by the SAME decode budget: at most
+    `_THUMB_GENERATION_CONCURRENCY` generations run at once, and a source
+    (image header, or the first video stream's declared frame) is refused once
+    the declared pixel count exceeds `_THUMB_MAX_SOURCE_PIXELS` — the decode
+    never starts for it. The video branch adds ffmpeg's own `-max_pixels` as the
+    barrier that survives a missing or lying probe.
     """
     ext = os.path.splitext(filepath)[1].lower()
     if ext in _VIDEO_EXTS:

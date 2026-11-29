@@ -103,6 +103,26 @@ HTTP_TIMEOUT_MEDIUM = 30
 HTTP_TIMEOUT_LONG = 120
 BACKEND_REQUEST_TIMEOUT = 15
 
+# ── Aggregate size of ONE written original (bytes) ──
+#
+# One bound for every response body the app streams onto the media disk:
+# `services.download_post.fetch_original` (the wall button, the search
+# downloads, and the JoyReactor/nhentai multi-file paths) and
+# `services.replace_original` (sample → original). Both import THIS number;
+# there is no second one. The invariant is the same in both places: a declared
+# `Content-Length` above the cap is refused before the destination is opened,
+# a chunked body is counted and aborted the moment it crosses the cap, and the
+# partial file is removed — never a truncated file that merely looks downloaded.
+#
+# Why 1 GiB and not 64 MiB: measured against the live corpus on 2026-11-29, the
+# largest row in `files` is a 504_969_031-byte 1080p video (481.6 MiB) and the
+# second is 469_204_052 bytes (447.5 MiB); the largest image is 44_306_585
+# (42.3 MiB). TWO real videos exceed a 64 MiB cap, so that number would have
+# refused files the library legitimately holds. 1 GiB is 2.13x the measured
+# maximum — enough headroom for a larger legitimate original, small enough that
+# a looping or hostile response cannot fill the vault in one request.
+MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
+
 # ── Outbound HTTP proxy (single global, transport-only) ──
 # Booru traffic can go through the user's local proxy (e.g. Throne TUN mode
 # SOCKS at 127.0.0.1:2080; Danbooru is IP-blocked without it). Resolution:

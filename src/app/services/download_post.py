@@ -63,6 +63,7 @@
 """
 
 import asyncio
+import contextlib
 import os
 import re
 from collections.abc import Awaitable, Callable, Iterable
@@ -71,7 +72,7 @@ from urllib.parse import urlparse
 import httpx
 
 from .. import state as _state
-from ..config import HTTP_TIMEOUT_LONG, SSRFBlocked, UA, pinned_transport
+from ..config import HTTP_TIMEOUT_LONG, MAX_DOWNLOAD_BYTES, SSRFBlocked, UA, pinned_transport
 from ..database import _ensure_categories, get_async_session
 from ..logging_setup import get_logger
 from .content_search_download import _SOURCE_FOLDER, safe_download_extension
@@ -213,6 +214,14 @@ async def fetch_original(
     is the name, and httpcore takes the TLS server name from the same host),
     so the proxy resolves it itself. The gate then refuses any host outside
     `app.config.TRUSTED_PROXY_HOSTS` — an honest `blocked_url`, never a hang.
+
+    The body is bounded by ``config.MAX_DOWNLOAD_BYTES`` — the SAME aggregate
+    cap `services.replace_original` applies, imported from one place. A declared
+    `Content-Length` above it is refused before the destination is opened; a
+    chunked body (no declared length) is counted as it streams and aborted the
+    moment it crosses the cap. Either way the partial file is deleted and the
+    caller sees ``too_large``, so an authenticated request can never fill the
+    media disk with one response.
     """
     if validate_url and not await _url_allowed(file_url, settings):
         raise DownloadError('blocked_url')
@@ -234,11 +243,26 @@ async def fetch_original(
                 # socket that was opened. Every hop — including a redirect
                 # target, if `follow_redirects` is ever switched on — passes
                 # through the same transport, which validates and pins it.
+                # A declared length is an early refusal, not the bound: the
+                # counter below enforces the cap whatever the headers say, and
+                # a response with no header mapping simply declares nothing.
+                headers_map = getattr(response, 'headers', None) or {}
+                declared = headers_map.get('content-length', '')
+                if declared.isdigit() and int(declared) > MAX_DOWNLOAD_BYTES:
+                    raise DownloadError('too_large')
                 with open(dest_path, 'wb') as handle:
                     async for chunk in response.aiter_bytes(chunk_size=8192):
-                        handle.write(chunk)
                         written += len(chunk)
-    except DownloadError:
+                        if written > MAX_DOWNLOAD_BYTES:
+                            # Stop reading before the next chunk is written: the
+                            # loop aborts, `with open` closes the handle and the
+                            # cleanup below deletes what was written so far.
+                            raise DownloadError('too_large')
+                        handle.write(chunk)
+    except DownloadError as exc:
+        if str(exc) == 'too_large':
+            with contextlib.suppress(OSError):
+                os.remove(dest_path)
         raise
     except SSRFBlocked as exc:
         raise DownloadError('blocked_url') from exc

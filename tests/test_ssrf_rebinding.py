@@ -36,6 +36,7 @@ record what they were handed.
 import asyncio
 import time
 
+import httpx
 import pytest
 
 import app.config as app_config
@@ -541,3 +542,100 @@ async def test_mutation_restoring_name_passing_the_socks_proxy_sees_the_name(mon
 
         assert written == 4
         assert proxy.connects == [{'atyp': 3, 'address': 'files.yande.re', 'port': 80}]
+
+
+# ── one aggregate body cap for every written original ─────────────────────
+#
+# `fetch_original` is the ONE streaming download onto the media disk (wall
+# button → `bg_download_wall_post`, search downloads, and the JoyReactor /
+# nhentai multi-file paths). `services.replace_original` applies the same
+# invariant from the same constant (`config.MAX_DOWNLOAD_BYTES`), so these
+# tests pin the shared behaviour, not a route-local check. The cap is
+# monkeypatched on the module the function reads it from, so a few kilobytes
+# exercise what a hostile gigabyte would.
+
+
+def _wire_stream(monkeypatch, factory):
+    """Record the request and answer with a factory-built streaming response."""
+    seen: list[str] = []
+
+    async def _fake(self, request):
+        seen.append(str(request.url))
+        return factory(request)
+
+    monkeypatch.setattr(app_config.httpx.AsyncHTTPTransport, 'handle_async_request', _fake)
+    return seen
+
+
+async def test_declared_length_above_the_cap_is_refused_before_writing(monkeypatch, tmp_path):
+    """A declared oversized body is refused before the destination is opened."""
+    monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver([PUBLIC_A]))
+    monkeypatch.setattr(download_post, 'MAX_DOWNLOAD_BYTES', 1024)
+
+    async def _body():
+        yield b'never read'
+
+    seen = _wire_stream(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, headers={'content-length': '999999'}, content=_body(), request=request,
+        ),
+    )
+    dest = tmp_path / 'declared.jpg'
+
+    with pytest.raises(download_post.DownloadError, match='too_large'):
+        await _download('https://cdn.example/declared.jpg', dest)
+
+    assert len(seen) == 1, 'the response was received; the refusal is about its declaration'
+    assert not dest.exists(), 'no destination file — not even an empty one — may survive'
+
+
+async def test_chunked_body_crossing_the_cap_aborts_and_removes_the_partial(
+    monkeypatch, tmp_path,
+):
+    """No `Content-Length`: the counter must stop the stream and clean up."""
+    monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver([PUBLIC_A]))
+    monkeypatch.setattr(download_post, 'MAX_DOWNLOAD_BYTES', 1024)
+    pulled: list[int] = []
+
+    async def _body():
+        for index in range(200):          # 51 200 bytes total, 50x the cap
+            pulled.append(index)
+            yield b'x' * 256
+
+    response = _wire_stream(
+        monkeypatch,
+        lambda request: httpx.Response(200, content=_body(), request=request),
+    )
+    dest = tmp_path / 'chunked.jpg'
+
+    with pytest.raises(download_post.DownloadError, match='too_large'):
+        await _download('https://cdn.example/chunked.jpg', dest)
+
+    assert response, 'the body was requested'
+    assert not dest.exists(), 'the partial file must be deleted, not left half-written'
+    assert len(pulled) < 200, 'the read must abort, not run the body to its end'
+
+
+async def test_body_at_the_cap_still_downloads_byte_identically(monkeypatch, tmp_path):
+    """The bound is a maximum, not an off-by-one: exactly the cap is accepted."""
+    monkeypatch.setattr(app_config.socket, 'getaddrinfo', _resolver([PUBLIC_A]))
+    monkeypatch.setattr(download_post, 'MAX_DOWNLOAD_BYTES', 1024)
+    payload = bytes(range(256)) * 4
+
+    async def _body():
+        for offset in range(0, len(payload), 128):
+            yield payload[offset:offset + 128]
+
+    _wire_stream(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, headers={'content-length': str(len(payload))}, content=_body(), request=request,
+        ),
+    )
+    dest = tmp_path / 'small.jpg'
+
+    written = await _download('https://cdn.example/small.jpg', dest)
+
+    assert written == len(payload)
+    assert dest.read_bytes() == payload

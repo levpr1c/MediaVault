@@ -51,8 +51,8 @@ from backends.api_raw import ApiRawBackend
 from ..config import (
     BACKEND_REQUEST_TIMEOUT,
     HTTP_TIMEOUT_LONG,
-    SSRFBlocked,
     UA,
+    SSRFBlocked,
     _norm_path,
     _safe_media_path,
     load_settings,
@@ -100,9 +100,13 @@ REASON_BAD_PAYLOAD = 'bad_payload'
 _LOOKUP_ATTEMPTS = 3
 _LOOKUP_BACKOFF_SEC = 0.5
 
-#: Hard cap on one downloaded original. 64 MiB: an order of magnitude above the largest
-#: booru original in the live corpus, small enough that a hostile/looping response can
-#: never fill the vault.
+#: Hard cap on one REPLACED original — deliberately TIGHTER than the shared default.
+#: `config.MAX_DOWNLOAD_BYTES` (1 GiB) is sized for the other writer, which must be
+#: able to store the library's largest real file (504_969_031 bytes). This path is
+#: different: it fetches a booru ORIGINAL for a `sample_*` PREVIEW, and that is an
+#: image of a few megabytes. Keeping 64 MiB here is a second, stricter bound on a
+#: narrower path — not a second copy of the same number. `fetch_original` still
+#: enforces the 1 GiB aggregate for every caller; this one refuses far earlier.
 _MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 _DOWNLOAD_CHUNK = 1 << 16
 
@@ -546,23 +550,22 @@ async def _download_to_temp(url: str, directory: str, settings: dict) -> str:
         async with httpx.AsyncClient(
             timeout=HTTP_TIMEOUT_LONG, follow_redirects=False,
             transport=pinned_transport(settings),
-        ) as client:
-            async with client.stream('GET', url, headers={'User-Agent': UA}) as response:
-                if response.status_code != 200:
-                    raise _Refused(f'http_{response.status_code}')
-                # The transport pins every hop (resolve once, validate, dial that
-                # address), so there is no post-request URL re-check here: it
-                # resolved the name a third time and spoke about the name rather
-                # than the socket.
-                declared = response.headers.get('content-length')
-                if declared and _as_int(declared) is not None and int(declared) > _MAX_DOWNLOAD_BYTES:
-                    raise _Refused('too_large')
-                with open(tmp_path, 'wb') as handle:
-                    async for chunk in response.aiter_bytes(_DOWNLOAD_CHUNK):
-                        written += len(chunk)
-                        if written > _MAX_DOWNLOAD_BYTES:
-                            raise _Refused('too_large')
-                        handle.write(chunk)
+        ) as client, client.stream('GET', url, headers={'User-Agent': UA}) as response:
+            if response.status_code != 200:
+                raise _Refused(f'http_{response.status_code}')
+            # The transport pins every hop (resolve once, validate, dial that
+            # address), so there is no post-request URL re-check here: it
+            # resolved the name a third time and spoke about the name rather
+            # than the socket.
+            declared = response.headers.get('content-length')
+            if declared and _as_int(declared) is not None and int(declared) > _MAX_DOWNLOAD_BYTES:
+                raise _Refused('too_large')
+            with open(tmp_path, 'wb') as handle:
+                async for chunk in response.aiter_bytes(_DOWNLOAD_CHUNK):
+                    written += len(chunk)
+                    if written > _MAX_DOWNLOAD_BYTES:
+                        raise _Refused('too_large')
+                    handle.write(chunk)
     except _Refused:
         _silent_unlink(tmp_path)
         raise

@@ -61,6 +61,11 @@ const props = defineProps<{
   phase: DownloadPhase
   /** The server's own sentence for a failed download, shown as a tooltip. */
   detail: string
+  /**
+   * The account may start a SERVER download (backend `require_server_download`).
+   * `false` means the action is not offered at all — see `WallView.vue`.
+   */
+  downloadAllowed: boolean
   /** The first screenful loads eagerly; everything else stays lazy. */
   eager: boolean
 }>()
@@ -210,12 +215,14 @@ function onLoad(event: Event): void {
 
       <!--
         The download is a SIBLING of the picture button (never a child) and it sits
-        over the picture's bottom edge. While the endpoint is absent its own label
+        over the picture's bottom edge. It is NOT drawn when the account lacks the
+        server-download permission: the backend would 403, so offering the press
+        would only produce a failure. While the endpoint is absent its own label
         says so and the control is disabled — a live-looking button that does nothing
         is the defect the brief names.
       -->
       <button
-        v-else
+        v-else-if="downloadAllowed"
         class="nww-dl"
         type="button"
         data-testid="nww-download"

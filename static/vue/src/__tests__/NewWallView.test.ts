@@ -155,9 +155,28 @@ function body(): HTMLElement {
 
 let wrappers: VueWrapper[] = []
 
+/**
+ * The wall reads the shell payload synchronously (`utils/shellAuth`), exactly as
+ * the served template renders it before the bundle runs. A bare mount has no such
+ * element, which is the fail-closed `unknown` state — so every page mount gets the
+ * real thing, and the permission test flips it to a role that may not download.
+ */
+function setShell(role: string, permissions = ''): void {
+  let shell = document.getElementById('app')
+  if (shell === null) {
+    shell = document.createElement('div')
+    shell.id = 'app'
+    document.body.appendChild(shell)
+  }
+  shell.dataset.role = role
+  shell.dataset.permissions = permissions
+}
+
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   localStorage.clear()
+  document.body.innerHTML = ''
+  setShell('admin')
   server = {
     wallStatus: 200,
     wallBody: (params) =>
@@ -419,6 +438,37 @@ describe('a tile', () => {
     expect(missing.attributes('data-state')).toBe('missing')
     expect(missing.text()).toContain('not connected')
     expect(missing.attributes('disabled')).toBeDefined()
+  })
+
+  it('offers no download action to an account without the server-download permission', async () => {
+    // `user` is not in the default `download_server_roles` — the backend would 403,
+    // so the action is not offered at all (badge or disabled button would lie).
+    setShell('user')
+    const { wrapper } = await mountPage('/new?tags=shaihu')
+
+    expect(wrapper.findAll('[data-testid="nww-tile"]').length).toBeGreaterThan(0)
+    expect(wrapper.find('[data-testid="nww-download"]').exists()).toBe(false)
+  })
+
+  it('offers no download action when the role may download but the permission is revoked', async () => {
+    // Same policy, the other half: a listed role with an explicit `download: false`.
+    setShell('admin', JSON.stringify({ download: false }))
+    const { wrapper } = await mountPage('/new?tags=shaihu')
+
+    expect(wrapper.find('[data-testid="nww-download"]').exists()).toBe(false)
+  })
+
+  it('passes no onDownload to the viewer for an account that may not download', async () => {
+    setShell('user')
+    const open = vi.fn()
+    ;(window as unknown as { Lb: unknown }).Lb = { open, close: vi.fn() }
+
+    const { wrapper } = await mountPage('/new?tags=shaihu')
+    await wrapper.findAll('[data-testid="nww-open"]')[0].trigger('click')
+
+    expect(open).toHaveBeenCalledTimes(1)
+    const options = open.mock.calls[0][2] as Record<string, unknown>
+    expect(options.onDownload).toBeUndefined()
   })
 })
 

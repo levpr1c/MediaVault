@@ -7,8 +7,13 @@
   ``tasks.content_search_manager.start_background_task``, и опрашивается он
   УЖЕ существующим ``GET /api/content-mgmt/search/task/{task_id}``
   (``routes/content_search.py``). Второго канала не заводится.
-* **Гейт** — ``require_permission('search')``: то же право, что у самой
-  страницы ``/mediavault/new`` и у ``GET /api/new/feed/{tag}``.
+* **Гейт** — ``require_server_download()`` (W5-7), та же политика, что у восьми
+  download-эндпоинтов ``routes/content_search.py``: роль в
+  ``download_server_roles`` И право ``download``, ``god`` всегда. Права
+  ``search`` для этого МАЛО: страница стены открывается ``search``, а
+  серверная загрузка пишет байты на диск, поэтому она спрашивается отдельно.
+  Зеркало на клиенте — ``canServerDownload`` (``utils/shellAuth.ts``), которое
+  просто СКРЫВАЕТ кнопку; настоящий отказ — этот ``403``.
 * **CSRF** — общий подписанный double-submit (``app/csrf.py``): мутирующий
   ``/api/``-POST обязан прислать ``X-CSRF-Token``, зеркалящий ``csrf``-cookie.
   Хендлер для этого ничего не делает.
@@ -32,7 +37,7 @@ from ..schemas import TaskIdResponse
 from ..services.download_post import is_downloadable_source
 from ..tasks.content_search_manager import start_background_task
 from ..tasks.new_feed_download import bg_download_wall_post
-from .admin import require_permission
+from .admin import require_server_download
 
 log = get_logger(__name__)
 
@@ -57,7 +62,7 @@ def normalize_tags(raw: object) -> str:
 
 
 @new_download_router.post('/api/new/download', response_model=TaskIdResponse)
-async def api_new_download(request: Request, user: dict = Depends(require_permission('search'))):
+async def api_new_download(request: Request, user: dict = Depends(require_server_download())):
     """Start downloading one wall post's ORIGINAL. Returns ``task_id``."""
     try:
         data = await request.json()

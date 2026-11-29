@@ -118,6 +118,7 @@ function mountPost(post: WallPost = POST): VueWrapper {
         owned: false,
         phase: 'idle',
         detail: '',
+        downloadAllowed: true,
         eager: false,
       },
       global: { plugins: [i18n] },

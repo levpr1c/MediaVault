@@ -66,6 +66,7 @@ import asyncio
 import contextlib
 import os
 import re
+import tempfile
 from collections.abc import Awaitable, Callable, Iterable
 from urllib.parse import urlparse
 
@@ -183,6 +184,47 @@ def default_referer(source: str | None, file_url: str) -> str | None:
 # ── Загрузка тела ─────────────────────────────────────────────────────────
 
 
+def _new_partial_path(dest_path: str) -> str:
+    """Dot-prefixed temp file NEXT TO the destination (same filesystem).
+
+    The leading dot is load-bearing, not cosmetic: every walker in this app skips
+    names that start with ``.`` (``tasks/scan_helpers``, ``scan_full``,
+    ``scan_quick``, ``services/workers``, ``tasks/tagfetch_*``), so a temp file
+    left behind by a hard kill can never be indexed as a medium. The same
+    directory is what makes the closing ``os.replace`` atomic.
+    """
+    directory = os.path.dirname(os.path.abspath(dest_path))
+    fd, tmp_path = tempfile.mkstemp(prefix='.mvdl-', suffix='.part', dir=directory)
+    os.close(fd)
+    return tmp_path
+
+
+def _discard_partial(tmp_path: str | None) -> None:
+    """Remove the temp file, if one was created. Never raises."""
+    if not tmp_path:
+        return
+    with contextlib.suppress(OSError):
+        os.remove(tmp_path)
+
+
+def is_complete_download(path: str) -> bool:
+    """True when *path* is a finished body, not the leftover of an aborted one.
+
+    ``fetch_original`` streams into ``.mvdl-*.part`` and renames onto the final
+    name only after the response was fully consumed, so a partial body can no
+    longer appear under the final name on any path that goes through it. What can
+    still be there is a zero-byte file: an older direct-write build died between
+    ``open`` and the first chunk, or somebody ran ``touch``. Existence alone
+    therefore is NOT proof of a completed download — a regular file with at least
+    one byte is the cheapest surviving sanity check, and it is enough because the
+    writer never publishes an empty stream under the final name.
+    """
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
 async def fetch_original(
     file_url: str,
     dest_path: str,
@@ -222,6 +264,13 @@ async def fetch_original(
     moment it crosses the cap. Either way the partial file is deleted and the
     caller sees ``too_large``, so an authenticated request can never fill the
     media disk with one response.
+
+    The body is written to a dot-prefixed temp file in the destination directory
+    and renamed onto *dest_path* with ``os.replace`` only after the response has
+    been fully consumed and closed. So *dest_path* is either absent, the previous
+    content, or the complete new body — never a prefix of one. Every failure path
+    (``too_large``, a transport error, an OS error, and cancellation) removes the
+    temp file, so an interrupted download leaves nothing behind at either path.
     """
     if validate_url and not await _url_allowed(file_url, settings):
         raise DownloadError('blocked_url')
@@ -229,6 +278,7 @@ async def fetch_original(
     if referer:
         headers['Referer'] = referer
     written = 0
+    partial_path: str | None = None
     try:
         async with httpx.AsyncClient(
             timeout=timeout or HTTP_TIMEOUT_LONG,
@@ -250,7 +300,8 @@ async def fetch_original(
                 declared = headers_map.get('content-length', '')
                 if declared.isdigit() and int(declared) > MAX_DOWNLOAD_BYTES:
                     raise DownloadError('too_large')
-                with open(dest_path, 'wb') as handle:
+                partial_path = _new_partial_path(dest_path)
+                with open(partial_path, 'wb') as handle:
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         written += len(chunk)
                         if written > MAX_DOWNLOAD_BYTES:
@@ -259,15 +310,24 @@ async def fetch_original(
                             # cleanup below deletes what was written so far.
                             raise DownloadError('too_large')
                         handle.write(chunk)
-    except DownloadError as exc:
-        if str(exc) == 'too_large':
-            with contextlib.suppress(OSError):
-                os.remove(dest_path)
+        # The response is fully consumed AND closed at this point: only now may
+        # the complete body take the destination's name (same filesystem).
+        os.replace(partial_path, dest_path)
+        partial_path = None
+    except DownloadError:
+        _discard_partial(partial_path)
         raise
     except SSRFBlocked as exc:
+        _discard_partial(partial_path)
         raise DownloadError('blocked_url') from exc
     except Exception as exc:  # noqa: BLE001 — transport/OS errors share one outcome
+        _discard_partial(partial_path)
         raise DownloadError(f'download_failed: {type(exc).__name__}') from exc
+    except BaseException:
+        # Cancellation (shutdown, aborted request) is not an Exception: the temp
+        # file must go anyway, and the cancellation itself must still propagate.
+        _discard_partial(partial_path)
+        raise
     return written
 
 
@@ -415,8 +475,10 @@ async def download_post_original(
     *filename* to the remote basename (or ``<md5><ext>``).
 
     Behaviour kept from the four callers:
-      * an existing file is NOT re-fetched unless *overwrite* is set — and it is
-        still indexed (``exists`` in the result says which happened);
+      * an existing COMPLETE file is NOT re-fetched unless *overwrite* is set —
+        and it is still indexed (``exists`` in the result says which happened).
+        "Complete" is ``is_complete_download``: a non-empty regular file. A
+        zero-byte file is re-downloaded instead of being trusted;
       * the SSRF guard is opt-in (*validate_url*), because only two callers ever
         validated;
       * *stamp_resolver* is how the post identity is learned when the caller
@@ -439,7 +501,12 @@ async def download_post_original(
     )
     target_path = os.path.join(dest_dir, filename or default_filename(file_url, md5=md5))
     os.makedirs(dest_dir, exist_ok=True)
-    was_present = os.path.exists(target_path)
+    # Existence alone is not proof: a zero-byte file is the shell an interrupted
+    # download (or a stray `touch`) leaves behind, and indexing it would record a
+    # completed download that has no bytes. A non-empty regular file IS proof,
+    # because `fetch_original` publishes the final name only by renaming a fully
+    # streamed temp body onto it.
+    was_present = is_complete_download(target_path)
     tags_str = _tags_csv(tags)
     if overwrite or not was_present:
         try:

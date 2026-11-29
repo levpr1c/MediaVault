@@ -18,6 +18,7 @@
 """
 
 import io
+import os
 import sqlite3
 
 import httpx
@@ -133,7 +134,8 @@ async def test_entry_point_writes_identity_and_real_dimensions(install_transport
     """URL + metadata → a row with site, post identity, dimensions and tags."""
     from app.services.download_post import download_post_original
 
-    install_transport(lambda request: httpx.Response(200, content=_png()))
+    payload = _png()
+    install_transport(lambda request: httpx.Response(200, content=payload))
     res = await download_post_original(
         source='danbooru',
         file_url='http://x/dpx_post.png',
@@ -146,6 +148,9 @@ async def test_entry_point_writes_identity_and_real_dimensions(install_transport
     assert res['ok'] is True
     assert res['exists'] is False
     assert res['source_site'] == 'danbooru'
+    # The bytes on disk ARE the response body — the temp+rename publishes exactly
+    # what was streamed, byte for byte.
+    assert (tmp_path / 'Downloads' / 'Danbooru' / 'dpx_post.png').read_bytes() == payload
     path, tags, width, height, site, post_date, post_id, folder_type = _row('dpx_post.png')
     assert path == 'Downloads/Danbooru/dpx_post.png'
     assert (width, height) == (4, 6)
@@ -224,6 +229,103 @@ async def test_entry_point_refuses_non_public_url(install_transport, tmp_path):
     )
     assert res == {'error': 'blocked_url'}
     assert not (tmp_path / 'Downloads' / 'Danbooru' / 'dpx_local.png').exists()
+
+
+# ── Поток в temp + rename: оборванная загрузка не оставляет файла ────────
+
+
+async def test_interrupted_body_leaves_no_file_at_either_path(install_transport, tmp_path):
+    """Streaming dies mid-body → the destination AND the temp file are both absent."""
+    from app.services.download_post import download_post_original
+
+    def handler(request):
+        async def _body():
+            yield b'first-chunk'
+            raise RuntimeError('connection dropped')
+
+        return httpx.Response(200, content=_body(), request=request)
+
+    install_transport(handler)
+    res = await download_post_original(
+        source='danbooru', file_url='http://x/dpx_interrupted.png', settings=_settings(tmp_path),
+    )
+
+    assert res == {'error': 'download_failed: RuntimeError'}
+    dest_dir = tmp_path / 'Downloads' / 'Danbooru'
+    assert not (dest_dir / 'dpx_interrupted.png').exists()
+    # Neither the final name nor a `.mvdl-*.part` temp may survive.
+    assert os.listdir(dest_dir) == []
+    assert _row('dpx_interrupted.png') is None
+
+
+async def test_interrupted_body_keeps_a_preexisting_file_untouched(install_transport, tmp_path):
+    """A failed re-download must not eat the previous, complete copy."""
+    from app.services.download_post import download_post_original
+
+    previous = _png(width=2, height=2)
+    dest_dir = tmp_path / 'Downloads' / 'Danbooru'
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / 'dpx_keep_old.png').write_bytes(previous)
+
+    def handler(request):
+        async def _body():
+            yield b'partial'
+            raise RuntimeError('dropped')
+
+        return httpx.Response(200, content=_body(), request=request)
+
+    install_transport(handler)
+    res = await download_post_original(
+        source='danbooru', file_url='http://x/dpx_keep_old.png',
+        settings=_settings(tmp_path), overwrite=True,
+    )
+
+    assert 'error' in res
+    # `overwrite=True` aimed at the same name: the old complete body survives.
+    assert (dest_dir / 'dpx_keep_old.png').read_bytes() == previous
+    assert os.listdir(dest_dir) == ['dpx_keep_old.png']
+
+
+# ── Existence is not proof of completeness ───────────────────────────────
+
+
+async def test_zero_byte_existing_file_is_downloaded_again(install_transport, tmp_path):
+    """A `touch`ed / abandoned zero-byte file is not a completed download."""
+    from app.services.download_post import download_post_original
+
+    payload = _png()
+    dest_dir = tmp_path / 'Downloads' / 'Danbooru'
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / 'dpx_zero.png').write_bytes(b'')
+
+    install_transport(lambda request: httpx.Response(200, content=payload))
+    res = await download_post_original(
+        source='danbooru', file_url='http://x/dpx_zero.png',
+        tags='dpx_a', post_id='55', settings=_settings(tmp_path),
+    )
+
+    assert res['ok'] is True
+    assert res['exists'] is False, 'a zero-byte file must not be reported as already here'
+    assert (dest_dir / 'dpx_zero.png').read_bytes() == payload
+    assert _row('dpx_zero.png') is not None
+
+
+async def test_zero_byte_existing_file_is_not_indexed_when_the_fetch_fails(install_transport, tmp_path):
+    """If it is not a complete download and cannot be finished, no row is written."""
+    from app.services.download_post import download_post_original
+
+    dest_dir = tmp_path / 'Downloads' / 'Danbooru'
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    (dest_dir / 'dpx_zero_fail.png').write_bytes(b'')
+
+    install_transport(lambda request: httpx.Response(500))
+    res = await download_post_original(
+        source='danbooru', file_url='http://x/dpx_zero_fail.png', settings=_settings(tmp_path),
+    )
+
+    assert res == {'error': 'HTTP 500'}
+    assert _row('dpx_zero_fail.png') is None, 'an empty file must never be indexed as complete'
+    assert os.listdir(dest_dir) == ['dpx_zero_fail.png']
 
 
 # ── sample → original wrapper ────────────────────────────────────────────
@@ -399,29 +501,41 @@ def spawned(monkeypatch):
 
 
 def test_endpoint_requires_authentication(client):
-    """Anonymous → 401 from `require_permission('search')` (never a task)."""
+    """Anonymous → 401 from `require_server_download()` (never a task)."""
     resp = client.post('/api/new/download', json=_WALL_BODY)
     assert resp.status_code == 401
 
 
-def test_endpoint_denies_without_search_permission(user_client):
-    """The gate is `search` specifically: revoke it and the wall cannot download."""
-    from app.auth import _invalidate_users_cache
+def test_endpoint_denies_search_account_without_server_download(user_client):
+    """`search` is NOT enough: the server-download policy gates the write.
 
-    with sqlite3.connect(_DB_PATH) as conn:
-        conn.execute(
-            "UPDATE users SET permissions = '{\"search\": false}' WHERE username = 'regular'"
-        )
-        conn.commit()
-    _invalidate_users_cache()
+    The `regular` fixture is a `user`-role account, which the role preset gives
+    `search` — so this 403 can only come from `require_server_download`, not from
+    the permission the route used to require. The body keeps the app-wide quirk
+    (`__init__.py:508` stringifies a dict detail), so only the status is asserted.
+    """
+    resp = user_client.post('/api/new/download', json=_WALL_BODY)
+    assert resp.status_code == 403
+
+
+def test_endpoint_allows_a_role_in_the_server_download_list(auth_client, spawned):
+    """The same POST succeeds for a role the policy lists (moderator)."""
+    resp = auth_client.post('/api/admin/access', json={
+        'username': 'dpxmod', 'password': 'pass1234', 'role': 'moderator',
+    })
+    assert resp.status_code == 200, resp.text
     try:
-        resp = user_client.post('/api/new/download', json=_WALL_BODY)
-        assert resp.status_code == 403
+        auth_client.post('/api/logout')
+        login = auth_client.post('/api/login', json={'username': 'dpxmod', 'password': 'pass1234'})
+        assert login.status_code == 200, login.text
+
+        resp = auth_client.post('/api/new/download', json=_WALL_BODY)
+        assert resp.status_code == 200, resp.text
+        assert len(spawned) == 1
     finally:
         with sqlite3.connect(_DB_PATH) as conn:
-            conn.execute('UPDATE users SET permissions = NULL WHERE username = ?', ['regular'])
+            conn.execute("DELETE FROM users WHERE username = 'dpxmod'")
             conn.commit()
-        _invalidate_users_cache()
 
 
 def test_endpoint_obeys_csrf(auth_client):

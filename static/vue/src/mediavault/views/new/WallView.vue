@@ -39,6 +39,7 @@ import { useI18n } from 'vue-i18n'
 import { PhArrowsClockwise, PhImages, PhPlus, PhTreeStructure, PhX } from '@phosphor-icons/vue'
 
 import { createNewWallApi } from './api'
+import { canServerDownload, readShellAuth, useDownloadGates } from '@/mediavault/utils/shellAuth'
 import { FEED_SOURCE_IDS } from './feed-sources'
 import { openWallLightbox } from './lightbox'
 import { useCategories } from './use-categories'
@@ -58,7 +59,7 @@ import {
   toggleSource,
   writeStoredSources,
 } from './wall-logic'
-import type { FeedsResponse, SavedFeed } from './types'
+import type { FeedsResponse, SavedFeed, WallPost } from './types'
 import type { FeedAction } from './api'
 import FavouritesStrip from './components/FavouritesStrip.vue'
 import FeedSources from './components/FeedSources.vue'
@@ -99,6 +100,22 @@ const {
   start: startDownload,
   dispose: disposeDownload,
 } = useWallDownload(api)
+
+/**
+ * The server-download policy, mirrored from the backend (`require_server_download`):
+ * the role must be in `download_server_roles` AND carry the `download` permission
+ * (`god` always does). Reading the shell payload is synchronous, so the first paint
+ * is already correct — the same idiom `ContentSearch.vue` uses for its own buttons.
+ *
+ * This is UX, not the gate: the endpoint answers 403 for the same account. Here it
+ * decides whether the action is OFFERED at all, so a search-only reader is never
+ * shown a button whose press could only fail (and would write to the server's disk).
+ */
+const shell = readShellAuth()
+const downloadGates = useDownloadGates()
+const serverDownloadAllowed = computed<boolean>(() =>
+  canServerDownload(shell.role, shell.permissions, downloadGates.value.serverRoles),
+)
 
 const sources = ref<string[]>(readStoredSources(FEED_SOURCE_IDS))
 const sourcesKey = computed<string>(() => [...sources.value].sort().join(','))
@@ -176,10 +193,15 @@ function openAt(index: number): void {
   const opened = openWallLightbox(list, index, {
     familyOf,
     colourOf,
-    // The download button exists on THIS surface only (see `lightbox.ts`).
-    onDownload: (post) => {
-      void startDownload(post)
-    },
+    // The download button exists on THIS surface only, and only for an account
+    // the backend would actually let download (see `lightbox.ts`).
+    ...(serverDownloadAllowed.value
+      ? {
+          onDownload: (post: WallPost) => {
+            void startDownload(post)
+          },
+        }
+      : {}),
     isOwned,
   })
   if (opened) return
@@ -415,6 +437,7 @@ const pickerOpen = ref(false)
           :owned="isOwned(post)"
           :phase="phaseOf(post)"
           :detail="detailOf(post)"
+          :download-allowed="serverDownloadAllowed"
           :eager="index < EAGER_TILES"
           @open="openAt(index)"
           @tag="onTagClick"

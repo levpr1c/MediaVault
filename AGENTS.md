@@ -168,11 +168,14 @@ MediaVault/
 - **No credential encryption.** Optional OS keyring (`credential_store.py:18`) else plaintext in
   settings.json; `os.chmod 0600` at `config.py:255` wrapped in `contextlib.suppress(OSError)`.
 - **DB path is hardcoded** `~/.local/share/MediaVault/MediaVaultDataBase.db` (`config.py:27-28`).
-- **Only two APP-OWNED env vars exist**: `VAULT_PASSWORD` (`__init__.py:358`) and
-  `MEDIAVAULT_ALEMBIC_DB_PATH` (`alembic/env.py:23`, set/popped in `routes/db_mgmt.py`). The old
-  "exactly two env vars" was wrong: `config.py:98-100` also honours `NO_PROXY`/`no_proxy`,
-  `services/thumbnail.py:71` reads `FONTCONFIG_PATH`, and `config.py:83` copies the whole
-  `os.environ`. What IS true is that no other var configures the app.
+- **THREE app-owned env vars, not two**: `VAULT_PASSWORD` (`__init__.py:453`),
+  `MEDIAVAULT_ALEMBIC_DB_PATH` (`alembic/env.py:23`, set/popped in `routes/db_mgmt.py:187`/`:194`) and
+  `MEDIAVAULT_LOG_LEVEL` (`logging_setup.py:292` reads it, `:322` writes it back when a level is
+  chosen — so it is both input and output). The old "exactly two" was wrong twice over in both
+  directions: `config.py:132-134` sets `NO_PROXY`/`no_proxy` when absent, `config.py:117` lower-cases
+  the whole environment for header lookups, `thumbnail.py:203` reads `FONTCONFIG_PATH`, and
+  `config.py:83` does NOT copy `os.environ` (that line is `_read_app_version`). What IS true: no
+  fourth variable configures the app.
 - **API errors** are `{'error': snake}` via handlers at `__init__.py:382` / `:399`; `:402` never leaks
   `str(exc)`. Quirk: auth raises `HTTPException(401, detail={'error': ...})` and the handler does
   `str(exc.detail)`, so the real 401 body is a stringified dict. `RequestValidationError` is not

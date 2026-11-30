@@ -1,6 +1,6 @@
 [project]
 name = "mediavault"
-version = "1.4.7.2"
+version = "2.0.0"
 description = "Local web tool for collecting, tagging and viewing media files"
 # 3.11.5 — НЕ диапазон ради вкуса: soupsieve 4.x (единственная ветка, где закрыты
 # все 4 CVE-2026-12619x) объявляет requires-python >=3.11.5. На 3.11.0–3.11.4 uv

@@ -67,7 +67,7 @@ MediaVault/
 │                             #   `base.html` DELETED 2026-11-15 with its 3 extender pages
 ├── tests/                    # 152 tracked .py / 38472 LOC (154 files incl. this KB + one .css fixture)
 ├── docs/                     # MkDocs Material, RU-first; docs_dir "." site_dir ../site → build from repo ROOT
-├── packaging/aur/mediavault-bin/  # PKGBUILD pkgver=1.4.5 / pkgrel=3. Path is NOT `packaging/aur/PKGBUILD`
+├── packaging/aur/mediavault-bin/  # PKGBUILD pkgver=2.0.0 / pkgrel=1. Path is NOT `packaging/aur/PKGBUILD`
 ├── desing.md / desing-v2.md  # design system — deleted on disk AND in git (removed in the commit that
 │                             #   dropped .omo/plans); the owner's deletion is deliberate, do not restore
 ├── .gitea/workflows/         # ★ THE CI LIVES HERE (ci.yml + docs.yml). There is NO `.github/` at all

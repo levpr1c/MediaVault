@@ -1,8 +1,8 @@
 # Maintainer: MediaVault Contributors <noreply@mediavault.local>
 
 pkgname=mediavault-bin
-pkgver=1.4.5
-pkgrel=3
+pkgver=2.0.0
+pkgrel=1
 pkgdesc='Self-hosted media vault — browse, tag, manage images and comics'
 arch=('x86_64')
 url='https://github.com/levpr1c/MediaVault'
@@ -12,9 +12,10 @@ optdepends=('gnome-keyring: GNOME Keyring daemon (Secret Service)', 'kwallet: KD
             'fuse3: FUSE mounts for Cryptomator vault support', 'cryptomator-cli: CLI unlock for Cryptomator vaults (or upstream 0.7.0 release zip)')
 provides=('mediavault')
 conflicts=('mediavault')
-# NOTE: pkgver pinned to 1.4.5 — no v1.4.7.2 release tag exists upstream
-# (latest tag = v1.4.5; repo has no release workflow). Bumping pkgver would
-# break the source URL below (v$pkgver). Update when a new release tag lands.
+# NOTE: pkgver follows the newest upstream release TAG, and v2.0.0 is the
+# first tag since v1.4.5 — before it, this file was pinned to 1.4.5 precisely
+# because no newer tag existed. sha256sums must be refreshed from the release
+# asset before building.
 source=("mediavault-v$pkgver-linux-amd64::https://github.com/levpr1c/MediaVault/releases/download/v$pkgver/mediavault-linux-amd64")
 sha256sums=('55b2707c32ae7ca8be39b1f5b83110b5861fa2ac1e5a4d6dc39d760be3a8ddcf')
 

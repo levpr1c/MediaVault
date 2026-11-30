@@ -1156,7 +1156,7 @@ wheels = [
 
 [[package]]
 name = "mediavault"
-version = "1.4.7.2"
+version = "2.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },

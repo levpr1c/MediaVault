@@ -2,21 +2,27 @@
 
 Мульти-файловый случай: пост — это КАТАЛОГ и N файлов, поэтому здесь остаются
 только те шаги, которых нет и не может быть у одиночной загрузки — каталог
-поста, параллельный ``asyncio.gather`` и ``metadata.json``. Побайтовая загрузка
-и запись строки идут через общий путь ``services.download_post``
-(``fetch_original`` / ``index_download``), чтобы третьей копии не было.
+поста, ограниченный параллельный пул (общий с manga-загрузчиком) и
+``metadata.json``. Побайтовая загрузка и запись строки идут через общий путь
+``services.download_post`` (``_fetch_page`` / ``index_download``), чтобы третьей
+копии не было.
 """
 
-import asyncio
 import json
 import os
 import re
 import time
 
-from ..config import HTTP_TIMEOUT_MEDIUM
-from ..logging_setup import get_logger
-from ..services.download_post import fetch_original, index_download, require_storage
 from backends.joyreactor.factory import get_joyreactor_client
+
+from ..logging_setup import get_logger
+from ..services.content_search_joyreactor import (
+    JOYREACTOR_CONTENT_CONCURRENCY,
+    MAX_JOYREACTOR_CONTENTS,
+    download_contents,
+    make_content_client,
+)
+from ..services.download_post import index_download, require_storage
 
 log = get_logger(__name__)
 
@@ -105,6 +111,18 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     if not contents:
         raise ValueError(f'Post {post_id} has no downloadable content')
 
+    # The remote owns the length of this list, so the WORK is capped before any
+    # gather: one entry = one file + one `files` row. Live corpus max is 5; 200 is
+    # a 40× margin, and 200 × 6-in-flight is 34 waves, not 200 sockets.
+    if len(contents) > MAX_JOYREACTOR_CONTENTS:
+        log.warning(
+            '[BgTask] joyreactor: contents capped',
+            post=post_id,
+            total=len(contents),
+            cap=MAX_JOYREACTOR_CONTENTS,
+        )
+        contents = contents[:MAX_JOYREACTOR_CONTENTS]
+
     # Числовой id выводится ДО построения пути: `post_id` приходит от
     # вызывающего и в каталог попадать не должен (см. `_numeric_post_id`).
     post_numeric = _numeric_post_id(post_id, details.post.numeric_id)
@@ -140,15 +158,7 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
     downloaded = {}
     errors = 0
 
-    async def _dl_file(url, path):
-        # One body download, shared with every other download path. JoyReactor's
-        # CDN demands the site as Referer, hence the explicit value.
-        return await fetch_original(
-            url, path, settings=settings,
-            referer='https://joyreactor.cc/', timeout=HTTP_TIMEOUT_MEDIUM,
-        )
-
-    dl_tasks = []
+    dl_jobs = []
     dl_meta = []
     for i, content in enumerate(contents):
         url = content.url
@@ -175,11 +185,26 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
             downloaded[i] = (target_path, filename, ext)
             continue
 
-        dl_tasks.append(_dl_file(url, target_path))
+        dl_jobs.append((url, target_path))
         dl_meta.append((i, filename, ext))
 
-    dl_results = await asyncio.gather(*dl_tasks, return_exceptions=True)
-    for (n, filename, ext), result in zip(dl_meta, dl_results):
+    # ONE client for the whole post, and the shared manga pool bounds the fan-out
+    # (semaphore) while the budget bounds the aggregate bytes. `download_pages`
+    # turns a failed item into a result entry, so one bad file never aborts the
+    # rest; `peak_in_flight` is the concurrency it actually measured.
+    peak_in_flight = 0
+    if dl_jobs:
+        async with make_content_client(settings) as http_client:
+            dl_results, peak_in_flight = await download_contents(
+                dl_jobs,
+                settings=settings,
+                client=http_client,
+                concurrency=JOYREACTOR_CONTENT_CONCURRENCY,
+            )
+    else:
+        dl_results = []
+
+    for (n, filename, ext), result in zip(dl_meta, dl_results, strict=True):
         target_path = os.path.join(target_dir, filename)
         if isinstance(result, Exception):
             log.error('[BgTask] joyreactor: file FAILED', post=post_id, file_number=n + 1, error=result)
@@ -192,6 +217,16 @@ async def bg_download_joyreactor(post_id, title, tags_str, settings, mode='set')
                 file_number=n + 1,
                 count_1=len(contents),
             )
+
+    log.info(
+        '[BgTask] joyreactor: content batch done',
+        post=post_id,
+        total_contents=len(contents),
+        fetched=len(dl_jobs),
+        concurrency=JOYREACTOR_CONTENT_CONCURRENCY,
+        peak_in_flight=peak_in_flight,
+        errors=errors,
+    )
 
     # ── Index downloaded files in DB ──
     # Sequentially, in post order, one commit per file: the fanout above is the

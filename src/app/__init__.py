@@ -587,9 +587,17 @@ def create_app(settings: dict | None = None) -> FastAPI:
                 resolved = os.path.realpath(os.path.join(thumbs_dir, filename))
                 if not resolved.startswith(os.path.realpath(thumbs_dir) + os.sep):
                     raise StarletteHTTPException(404)
-                # Auth SECOND: only after containment passes
-                from .auth import _has_users
-                if await _has_users() and not request.session.get('authenticated'):
+                # Auth SECOND: only after containment passes. The users state is
+                # TRI-state: a database failure is `unknown`, and unknown must
+                # never look like "no users" (the boolean `_has_users()` did, and
+                # that opened these bytes anonymously). `absent` is the one
+                # intentional anonymous case; `present` still needs a session.
+                from .auth import USERS_PRESENT, USERS_UNKNOWN, _users_state
+                state = await _users_state()
+                if state == USERS_UNKNOWN:
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse(status_code=503, content={'error': 'auth_unavailable'})
+                if state == USERS_PRESENT and not request.session.get('authenticated'):
                     raise StarletteHTTPException(401)
                 # Both checks passed — serve or 404
                 if os.path.exists(resolved):

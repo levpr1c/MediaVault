@@ -12,9 +12,8 @@ by the `_DETAILS_STRATEGIES` table — same fetchers, same result dicts.
 
 from sqlalchemy import text
 
-from ..config import UA, proxy_client_kwargs
+from ..config import UA, load_settings, pinned_transport
 from ..database import get_async_session
-
 
 # Fallback теги если БД пустая
 _FALLBACK_TAGS = {
@@ -78,11 +77,14 @@ async def _step_ping(src_id: str, custom_url: str = '') -> dict:
         return {'ok': False, 'error': f'No base URL for {src_id}'}
 
     t0 = _time.monotonic()
+    # Same pinned transport as every outbound client; redirects stay OFF, so a
+    # 3xx is the answer (and still `ok` below) rather than a second hop to an
+    # address the remote chooses.
     async with httpx.AsyncClient(
         timeout=10.0,
-        follow_redirects=True,
+        follow_redirects=False,
         headers={'User-Agent': UA},
-        **proxy_client_kwargs(),
+        transport=pinned_transport(load_settings()),
     ) as client:
         resp = await client.get(base_url)
     latency = (_time.monotonic() - t0) * 1000
@@ -189,9 +191,9 @@ async def _step_preview(src_id: str, settings: dict, cache: dict) -> dict:
 
     async with httpx.AsyncClient(
         timeout=10.0,
-        follow_redirects=True,
+        follow_redirects=False,
         headers={'User-Agent': UA},
-        **proxy_client_kwargs(settings),
+        transport=pinned_transport(settings),
     ) as client:
         resp = await client.get(preview_url)
         content = resp.content

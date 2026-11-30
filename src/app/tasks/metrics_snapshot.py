@@ -11,7 +11,7 @@ import time
 
 from sqlalchemy import text
 
-from ..config import UA, _DB_PATH, load_settings, proxy_client_kwargs
+from ..config import _DB_PATH, UA, load_settings, pinned_transport
 from ..database import get_async_session
 from ..logging_setup import get_logger
 
@@ -135,7 +135,17 @@ async def _check_source_availability() -> None:
             log.debug('metrics_snapshot: source unavailable', site=site, error=e)
             metrics.record_source_status(site, False, None)
 
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True, headers=headers, **proxy_client_kwargs()) as client:
+    # The probe goes through the SAME pinned transport as every other outbound
+    # client: the host is resolved once and every answer must be public. Redirects
+    # are NOT followed — a 3xx is already `ok` below (200..399), so a source that
+    # redirects still reports its latency instead of sending this loop's request
+    # to an internal address chosen by the remote.
+    async with httpx.AsyncClient(
+        timeout=10.0,
+        follow_redirects=False,
+        headers=headers,
+        transport=pinned_transport(load_settings()),
+    ) as client:
         probes = []
         for site in _DEFAULT_BACKEND:
             url = _SOURCE_PING_URLS.get(site) or _SOURCE_BASE_URLS.get(site)

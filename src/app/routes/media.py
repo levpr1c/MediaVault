@@ -1004,7 +1004,10 @@ async def api_thumbnail(request: Request, user: dict = Depends(require_library_r
     `allow_restricted=True`), same vault gate. `require_library_read` is the
     BYTES set: one known path in, that file's bytes out — unlike
     `/api/gallery`, which is the ENUMERATION set and answers with the whole
-    `files` table. If the blurred variant cannot be
+    `files` table. Auth is TRI-state through `require_auth` → `auth._users_state()`:
+    a database failure is `unknown` and answers 503 `auth_unavailable`, never
+    anonymous; zero users is the only intentional anonymous case. If the blurred
+    variant cannot be
     produced the handler falls through to the ordinary thumbnail — and if THAT
     fails there is no third step any more. It used to serve the untouched
     original for images / 404 for video; the original came out of a bare

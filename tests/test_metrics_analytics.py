@@ -49,7 +49,12 @@ def test_a_login_increments_logins_total(client):
 
 
 def test_b_searches_total_tag_and_text(auth_client, monkeypatch):
-    """(b) q=cat → searches_total{source=r34,dan, type=tag}; q='my big query' → type=text.
+    """(b) q=cat → searches_total{source=rule34|danbooru, type=tag}; text-поиск → type=text.
+
+    Лейбл `source` теперь КАНОНИЧЕСКИЙ токен на каждый запрошенный источник
+    (граница кардинальности: `?sites=` из запроса в лейбл не попадает — см.
+    `tests/test_metrics_label_cardinality.py`), поэтому 'r34,dan' даёт ДВА
+    ребёнка, а не один 'r34,dan'.
 
     ``backends.search_tags`` фейкается (как в test_content_search_tags.py) —
     сеть не нужна, эндпоинт отвечает 200 с пустыми результатами.
@@ -60,18 +65,20 @@ def test_b_searches_total_tag_and_text(auth_client, monkeypatch):
 
     monkeypatch.setattr(backends, 'search_tags', _fake_search)
 
-    tag_labels = {'source': 'r34,dan', 'type': 'tag'}
-    text_labels = {'source': 'r34,dan', 'type': 'text'}
+    for source in ('rule34', 'danbooru'):
+        tag_labels = {'source': source, 'type': 'tag'}
+        before_tag = _value('searches_total', tag_labels)
+        resp = auth_client.get('/api/content-mgmt/search', params={'q': 'cat', 'sites': 'r34,dan'})
+        assert resp.status_code == 200
+        assert _value('searches_total', tag_labels) == before_tag + 1
 
-    before_tag = _value('searches_total', tag_labels)
-    resp = auth_client.get('/api/content-mgmt/search', params={'q': 'cat', 'sites': 'r34,dan'})
-    assert resp.status_code == 200
-    assert _value('searches_total', tag_labels) == before_tag + 1
-
-    before_text = _value('searches_total', text_labels)
-    resp = auth_client.get('/api/content-mgmt/search', params={'q': 'my big query', 'sites': 'r34,dan'})
-    assert resp.status_code == 200
-    assert _value('searches_total', text_labels) == before_text + 1
+        text_labels = {'source': source, 'type': 'text'}
+        before_text = _value('searches_total', text_labels)
+        resp = auth_client.get(
+            '/api/content-mgmt/search', params={'q': 'my big query', 'sites': 'r34,dan'},
+        )
+        assert resp.status_code == 200
+        assert _value('searches_total', text_labels) == before_text + 1
 
 
 def test_d_scans_total_full(auth_client, tmp_path):

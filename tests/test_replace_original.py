@@ -29,12 +29,33 @@ import pytest
 from PIL import Image
 from sqlalchemy import text
 
+from app import state as app_state
 from app.database import get_async_session
 from app.services import replace_original as ro
 
 HASH = '864335530c14cdd2595eda90a463b16a'
 OTHER_HASH = 'cc087d7fbfeb6920971292e71dd280e9'
 REL_DIR = 'Downloads/Rule34'
+
+#: `state.settings` is PROCESS-GLOBAL and several earlier suites clear it — the
+#: documented order-dependent failure class (`test_auto_scan_*`,
+#: `test_metrics_endpoint`). The media root conftest's app was created with is
+#: captured at IMPORT time (collection imports every module before any test runs),
+#: and `media_root` re-establishes it if a leaked clear removed the key.
+_TEST_MEDIA_DIR = app_state.settings.get('media_dir', '')
+
+
+@pytest.fixture
+def media_root():
+    """The pytest media root, restored when an earlier suite cleared settings."""
+    live = app_state.settings
+    restored = False
+    if not live.get('media_dir') and _TEST_MEDIA_DIR:
+        live['media_dir'] = _TEST_MEDIA_DIR
+        restored = True
+    yield Path(live['media_dir'])
+    if restored:
+        live.pop('media_dir', None)
 
 
 # ── helpers ──
@@ -581,16 +602,15 @@ def test_samples_endpoint_lists_only_what_it_can_address(auth_client):
         assert item['state'] in {'ready', 'unindexed', 'unresolvable'}
 
 
-def test_samples_endpoint_reports_every_state(auth_client):
+def test_samples_endpoint_reports_every_state(auth_client, media_root):
     """The modal used to see 3 rows of 27: the md5-only filter hid the rest.
 
     Three states must be distinguishable, `sample_<md5>(1).jpg` must count as ready,
     and a SHA-1-named preview must say so rather than vanish.
     """
     from app.config import _DB_PATH
-    from app.state import settings as live
 
-    media = Path(live['media_dir'])
+    media = media_root
     ready_hash = 'a' * 32
     unindexed_hash = 'c' * 32
     sha1 = 'b' * 40
@@ -658,16 +678,15 @@ def test_lookup_failure_carries_a_reason_on_the_wire():
         assert json.loads(response.body) == {'error': reason, 'reason': reason}
 
 
-async def test_unindexed_preview_is_addressable_by_its_id():
+async def test_unindexed_preview_is_addressable_by_its_id(media_root):
     """The md5 lives in the filename, so a preview with no `files` row still resolves.
 
     The owner's `0de808c2…` case: on disk, not indexed, and it was unreachable before
     because the route only looked at DB rows.
     """
     from app.routes.samples import _resolve
-    from app.state import settings as live
 
-    media = Path(live['media_dir'])
+    media = media_root
     name = f'sample_{"d" * 32}.jpg'
     path = media / name
     try:

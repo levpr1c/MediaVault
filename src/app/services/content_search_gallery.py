@@ -12,7 +12,9 @@ Export: fetch_nhentai_gallery, fetch_joyreactor_gallery,
 fetch_hentaichan_gallery, _jr_prefetch_cache, _jr_prefetch_cache_ts
 """
 
+import json
 import time
+from collections.abc import Callable
 from urllib.parse import quote
 
 from fastapi.responses import JSONResponse
@@ -20,7 +22,11 @@ from fastapi.responses import JSONResponse
 from backends.joyreactor.factory import get_joyreactor_client
 
 from ..config import load_settings
+from ..logging_setup import get_logger
+from .cache import TTLCache
 from .content_search_manga import is_numeric_id
+
+log = get_logger(__name__)
 
 
 def _normalize_gallery_url(path: str) -> str:
@@ -133,9 +139,73 @@ def _build_nhentai_gallery_pages(meta: dict) -> list[dict]:
 
 
 # ── JoyReactor gallery prefetch cache ──
-_jr_prefetch_cache: dict[str, dict] = {}
-_jr_prefetch_cache_ts: dict[str, float] = {}
+#
+# Third control scan (MEDIUM): this was two process-global plain dicts keyed by a
+# caller-supplied post id, with no entry bound and no eviction — the TTL was only a
+# filter on READ, so every distinct post id ever requested stayed in memory forever.
+#
+# It is now the project's `services/cache.TTLCache`, which already has the two
+# controls the scan asked for: an entry cap (evicting the entry with the nearest
+# `expires_at` first, i.e. the oldest write for a uniform TTL) and a sweep of expired
+# entries on every write. What TTLCache does NOT have is a notion of the SIZE of one
+# value, and it should not: that limit is a property of THIS cache, so
+# `_JRResultCache` adds it. An oversized gallery is not cached at all (and any stale
+# entry under the same key is dropped) — a 300-page post must not pin half a
+# megabyte for five minutes.
 _JR_PREFETCH_TTL = 300  # 5 minutes
+_JR_PREFETCH_MAX_ENTRIES = 64
+_JR_PREFETCH_MAX_BYTES = 262_144  # 256 KiB of serialized JSON per cached gallery
+
+
+def _jr_payload_bytes(value: object) -> int | None:
+    """Serialized size of one cached gallery, or None when it cannot be serialized."""
+    try:
+        return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode('utf-8'))
+    except (TypeError, ValueError):
+        return None
+
+
+class _JRResultCache(TTLCache[str, dict]):
+    """TTLCache with a hard cap on the serialized size of ONE cached gallery."""
+
+    def __init__(
+        self,
+        *,
+        ttl: float,
+        max_entries: int,
+        max_bytes: int,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        super().__init__(ttl=ttl, clock=clock, max_entries=max_entries)
+        self._max_bytes = max_bytes
+
+    def __setitem__(self, key: str, value: dict) -> None:
+        size = _jr_payload_bytes(value)
+        if size is None or size > self._max_bytes:
+            log.warning(
+                'jr prefetch: gallery too large to cache — dropped',
+                post_id=key,
+                size_bytes=size,
+                limit_bytes=self._max_bytes,
+            )
+            self.pop(key, None)
+            return
+        super().__setitem__(key, value)
+
+
+_jr_prefetch_cache: _JRResultCache = _JRResultCache(
+    ttl=float(_JR_PREFETCH_TTL),
+    max_entries=_JR_PREFETCH_MAX_ENTRIES,
+    max_bytes=_JR_PREFETCH_MAX_BYTES,
+)
+# Timestamps stay a separate, equally bounded map: consumers compare `time.time()`
+# against them (the cache TTL runs on the monotonic clock) and
+# `tasks/content_search_jr.py` writes both maps directly, so both have to stay
+# dict-shaped — and both have to be capped, or the timestamps would be the leak.
+_jr_prefetch_cache_ts: TTLCache[str, float] = TTLCache(
+    ttl=float(_JR_PREFETCH_TTL),
+    max_entries=_JR_PREFETCH_MAX_ENTRIES,
+)
 
 
 async def fetch_nhentai_gallery(gid: str) -> dict | JSONResponse:

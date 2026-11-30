@@ -10,8 +10,9 @@ render_prometheus — text exposition для /metrics).
 потребители (middleware, аналитика, снапшот-таск) импортируют модуль
 напрямую, без циклов.
 
-Экспорт: classify_user_agent, record_source_status, collect_snapshot,
-render_prometheus + все метрики как module-level объекты.
+Экспорт: classify_user_agent, record_source_status, record_search,
+normalize_search_sources, normalize_site_name, record_download,
+collect_snapshot, render_prometheus + все метрики как module-level объекты.
 """
 
 import resource
@@ -132,7 +133,9 @@ thumb_regen_progress = _create(
 logins_total = _create(
     Counter, 'logins_total', 'Total successful logins.', ['device', 'role'])
 searches_total: Counter = _create(
-    Counter, 'searches_total', 'Total content searches.', ['source', 'type'])
+    Counter, 'searches_total',
+    'Content searches by requested source (one increment per source token).',
+    ['source', 'type'])
 downloads_total = _create(
     Counter, 'downloads_total', 'Total downloads by source site.', ['site'])
 scans_total = _create(
@@ -143,23 +146,84 @@ thumb_regens_total = _create(
 
 # ── Хелперы ─────────────────────────────────────────────────────────────
 
-# Короткие коды источников из тела запроса → имя сайта для лейбла
-# downloads_total. Неизвестные значения возвращаются как есть
-# (нижний регистр), пустые — 'unknown'.
-_SITE_LABEL_MAP = {
-    'r34': 'rule34', 'dan': 'danbooru', 'nh': 'nhentai',
-    'eh': 'ehentai', 'jr': 'joyreactor',
+# Третье контрольное сканирование (HIGH): `?sites=` из запроса уходил в лейбл
+# `searches_total{source}` КАК ЕСТЬ, а prometheus_client держит каждый child
+# навсегда — обычный аккаунт с правом `search` мог растить память процесса без
+# предела (один воркер, рестарта нет). Правило теперь одно на весь модуль:
+# **значение из запроса никогда не становится лейблом напрямую** — сначала оно
+# приводится к ЗАКРЫТОМУ словарю ниже, всё остальное схлопывается в 'other'.
+# Поэтому число детей ограничено структурой, а не поведением клиента:
+# MAX_SOURCE_CHILDREN = len(SOURCE_TOKENS) + 1.
+SOURCE_TOKENS: tuple[str, ...] = (
+    'rule34', 'danbooru', 'nhentai', 'ehentai', 'joyreactor', 'hentaichan',
+    'yandere', 'realbooru', 'gelbooru', 'e621',
+)
+SOURCE_TOKEN_SET = frozenset(SOURCE_TOKENS)
+OTHER_LABEL = 'other'
+
+#: Жёсткий потолок числа детей любого диагностического лейбла, питаемого
+#: данными запроса. Не «мягкая цель»: нормализаторы ниже физически не могут
+#: выдать значение вне этого набора.
+MAX_SOURCE_CHILDREN = len(SOURCE_TOKENS) + 1
+
+# Короткие коды источников из тела/строки запроса → канонический токен.
+# `hentailive` — токен плагинной эпохи, который клиент всё ещё может прислать.
+_SOURCE_ALIASES = {
+    'r34': 'rule34',
+    'dan': 'danbooru',
+    'nh': 'nhentai',
+    'eh': 'ehentai',
+    'jr': 'joyreactor',
+    'hentailive': 'hentaichan',
+    'yande.re': 'yandere',
 }
 
 
-def normalize_site_name(site: str) -> str:
-    """Привести короткий код источника к имени сайта для лейбла.
+def _bounded_token(value: str) -> str:
+    """Один токен источника из закрытого словаря; всё прочее → 'other'."""
+    token = (value or '').strip().lower()
+    token = _SOURCE_ALIASES.get(token, token)
+    return token if token in SOURCE_TOKEN_SET else OTHER_LABEL
 
-    r34→rule34, dan→danbooru, nh→nhentai, eh→ehentai, jr→joyreactor;
-    остальное — как есть (любой другой id источника), пусто — 'unknown'.
+
+def normalize_site_name(site: str) -> str:
+    """Привести код источника к каноническому токену лейбла.
+
+    r34→rule34, dan→danbooru, nh→nhentai, eh→ehentai, jr→joyreactor,
+    hentailive→hentaichan, yandere остаётся yandere; всё, чего нет в
+    SOURCE_TOKENS, — 'other' (НЕ «как есть»: произвольная строка в лейбле —
+    это и есть находка HIGH).
     """
-    site = (site or '').strip().lower()
-    return _SITE_LABEL_MAP.get(site, site or 'unknown')
+    return _bounded_token(site)
+
+
+def normalize_search_sources(sites_param: str) -> tuple[str, ...]:
+    """Канонический набор источников для лейбла `searches_total{source}`.
+
+    `?sites=` — свободный текст клиента: 'r34,dan', 'dan, r34', 'garbage'.
+    Всё приводится к подмножеству SOURCE_TOKENS (+ 'other'), дедуплицируется и
+    выдаётся в КАНОНИЧЕСКОМ порядке (порядок SOURCE_TOKENS, затем 'other').
+    Пустой набор → ('other',), чтобы запрос без сайтов считался одним поиском,
+    а не нулём.
+    """
+    found: set[str] = set()
+    for raw in (sites_param or '').split(','):
+        if raw.strip():
+            found.add(_bounded_token(raw))
+    if not found:
+        return (OTHER_LABEL,)
+    return tuple(token for token in (*SOURCE_TOKENS, OTHER_LABEL) if token in found)
+
+
+def record_search(sites_param: str, search_type: str) -> None:
+    """Инкремент searches_total: ОДИН ребёнок на канонический источник запроса.
+
+    Семантика счётчика меняется вместе с этой границей: это «касания
+    источник-поиск», а не «поиски». Строка `?sites=` из запроса в лейбл не
+    попадает никогда (см. SOURCE_TOKENS).
+    """
+    for token in normalize_search_sources(sites_param):
+        searches_total.labels(source=token, type=search_type).inc()
 
 
 def record_download(site: str) -> None:

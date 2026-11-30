@@ -28,6 +28,7 @@ too — the lookup only needs the md5 in the filename.
 
 import asyncio
 import os
+import time
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
@@ -54,6 +55,7 @@ from ..services.replace_original import (
     parse_sample_name,
     replace_with_original,
     sample_id_for,
+    sample_id_well_formed,
     sample_name_hash,
 )
 from ..state import settings as _settings
@@ -99,6 +101,87 @@ _IQDB_STATUS = {
     REASON_IQDB_ERROR: 502,
     REASON_UNREADABLE_IMAGE: 409,
 }
+
+
+# ── Id shape + the miss budget ──
+#
+# Third control scan (MEDIUM): `{sample_id}` reached `_resolve()` unvalidated and a
+# lookup miss fell back to a FULL `find_samples()` walk with NO negative cache. A new
+# filename per request therefore bought one complete tree walk per request.
+#
+# Three controls, the same shape as `routes/media._relocate_readonly`:
+#
+# 1. the id SHAPE is checked first (`sample_id_well_formed`). It is exactly what
+#    `replace_original.sample_id_for` emits — 16 lowercase hex characters, i.e.
+#    `sha256(path)[:16]`. Nothing else can ever match, so anything else is a 400
+#    before a DB read or a walk;
+# 2. a miss is remembered per FULL id for `_SAMPLE_MISS_TTL_SECONDS`, in a memo that
+#    is entry-capped, so repeating one bogus id is free but the memo itself cannot
+#    grow without bound;
+# 3. the fallback walk is metered by a token bucket: burst `_SAMPLE_WALK_BURST`, one
+#    token per `_SAMPLE_WALK_REFILL_SECONDS`, and a walk that FINDS the preview
+#    refunds its token. Hits are free, misses are paid for. Past the budget the
+#    answer is the same cheap 404 it would have been and nothing is memoised (a
+#    request refused for budget reasons must not teach the next caller the file is
+#    gone).
+_SAMPLE_MISS_TTL_SECONDS = 300.0
+_SAMPLE_MISS_MAX_ENTRIES = 1024
+_sample_miss_seen: dict[str, float] = {}
+
+_SAMPLE_WALK_BURST = 6
+_SAMPLE_WALK_REFILL_SECONDS = 10.0
+_sample_walk_tokens: float = float(_SAMPLE_WALK_BURST)
+_sample_walk_refilled_at: float = 0.0
+
+
+def _invalid_sample_id() -> JSONResponse:
+    """400 for an id that `sample_id_for` could never have produced."""
+    return JSONResponse(status_code=400, content={'error': 'invalid_sample_id'})
+
+
+def _sample_walk_charge(now: float) -> bool:
+    """Take one fallback walk from the bucket; False once the rate is exhausted."""
+    global _sample_walk_tokens, _sample_walk_refilled_at  # noqa: PLW0603
+    if _sample_walk_refilled_at == 0.0:
+        _sample_walk_refilled_at = now
+    elapsed = max(0.0, now - _sample_walk_refilled_at)
+    if elapsed > 0.0:
+        _sample_walk_tokens = min(
+            float(_SAMPLE_WALK_BURST),
+            _sample_walk_tokens + elapsed / _SAMPLE_WALK_REFILL_SECONDS,
+        )
+        _sample_walk_refilled_at = now
+    if _sample_walk_tokens < 1.0:
+        return False
+    _sample_walk_tokens -= 1.0
+    return True
+
+
+def _sample_walk_refund() -> None:
+    """Return the token of a walk that found the preview — hits never consume budget."""
+    global _sample_walk_tokens  # noqa: PLW0603
+    _sample_walk_tokens = min(float(_SAMPLE_WALK_BURST), _sample_walk_tokens + 1.0)
+
+
+def _sample_miss_is_fresh(sample_id: str, now: float) -> bool:
+    """True while a previous miss for this exact id is still trusted."""
+    seen = _sample_miss_seen.get(sample_id)
+    if seen is None:
+        return False
+    if now - seen >= _SAMPLE_MISS_TTL_SECONDS:
+        _sample_miss_seen.pop(sample_id, None)
+        return False
+    return True
+
+
+def _remember_sample_miss(sample_id: str, now: float) -> None:
+    """Memoise one miss, dropping the oldest half if the memo overflows."""
+    if len(_sample_miss_seen) >= _SAMPLE_MISS_MAX_ENTRIES:
+        # Cheap and bounded: re-insertion order is the only age signal we keep,
+        # so forgetting the oldest half is enough — this is a cache, not a ledger.
+        for stale in list(_sample_miss_seen)[: _SAMPLE_MISS_MAX_ENTRIES // 2]:
+            _sample_miss_seen.pop(stale, None)
+    _sample_miss_seen[sample_id] = now
 
 
 # ── DB rows ──
@@ -178,13 +261,33 @@ async def _resolve(sample_id: str) -> tuple[dict[str, object] | None, SampleCand
     that exists on disk but was never indexed can still be looked up and replaced —
     the row only contributes tags. The disk walk runs only after the DB lookup misses
     (an unindexed preview, or a bogus id), and both paths are admin-gated.
+
+    A malformed id never reaches either lookup: `sample_id_well_formed` is the same
+    predicate the routes answer 400 with, re-checked here so no caller can bypass it.
+    A miss that already walked is served from `_sample_miss_seen`; a miss that has no
+    budget left is a cheap `(None, None)` and is NOT memoised.
     """
+    if not sample_id_well_formed(sample_id):
+        return None, None
     row = await _resolve_row(sample_id)
     if row is not None:
         return row, await _candidate_for(row)
+    now = time.monotonic()
+    if _sample_miss_is_fresh(sample_id, now):
+        log.debug('samples: miss is memoised', sample_id=sample_id)
+        return None, None
+    if not _sample_walk_charge(now):
+        log.warning(
+            'samples: walk budget exhausted — answering 404 without walking',
+            sample_id=sample_id,
+        )
+        return None, None
     for candidate in await find_samples(_settings):
         if sample_id_for(candidate.rel_path) == sample_id:
+            _sample_walk_refund()
+            _sample_miss_seen.pop(sample_id, None)
             return None, candidate
+    _remember_sample_miss(sample_id, time.monotonic())
     return None, None
 
 
@@ -345,6 +448,8 @@ async def api_sample_original(
     user: dict = Depends(require_permission('admin')),
 ):
     """The source-side half of the modal: remote URL, dimensions, tags."""
+    if not sample_id_well_formed(sample_id):
+        return _invalid_sample_id()
     row, candidate = await _resolve(sample_id)
     if row is None and candidate is None:
         return JSONResponse(status_code=404, content={'error': 'sample_not_found'})
@@ -370,6 +475,8 @@ async def api_sample_iqdb(
     `reason: no_matches` is a real answer — IQDB compared the image and knows
     nothing like it — and must not be read as a failure.
     """
+    if not sample_id_well_formed(sample_id):
+        return _invalid_sample_id()
     row, candidate = await _resolve(sample_id)
     if row is None and candidate is None:
         return JSONResponse(status_code=404, content={'error': 'sample_not_found'})
@@ -403,6 +510,8 @@ async def api_replace_sample(
     The URL is always re-fetched from the source by md5: the previous GET may be
     minutes old, and a client-supplied URL would be an SSRF primitive.
     """
+    if not sample_id_well_formed(sample_id):
+        return _invalid_sample_id()
     row, candidate = await _resolve(sample_id)
     if row is None and candidate is None:
         return JSONResponse(status_code=404, content={'error': 'sample_not_found'})

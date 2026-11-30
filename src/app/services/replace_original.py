@@ -26,8 +26,8 @@ Boundaries that must not be loosened:
     `src/backends/api_raw.py` uses — not re-implemented here.
 
 Экспорт: SampleCandidate, OriginalInfo, LookupResult, ReplaceOutcome, parse_sample_name,
-         sample_name_hash, sample_id_for, find_samples, lookup_original,
-         replace_with_original
+         sample_name_hash, sample_id_for, sample_id_well_formed, find_samples,
+         lookup_original, replace_with_original
 """
 
 import asyncio
@@ -211,8 +211,28 @@ def sample_id_for(rel_path: str) -> str:
     `VACUUM` is allowed to renumber and this project vacuums (backup via `VACUUM INTO`,
     and the DELETE + VACUUM convention). A digest of the path is therefore the only
     identifier that is both stable and non-navigable.
+
+    The emitted shape is EXACTLY 16 lowercase hex characters —
+    `sha256(path)[:16]`, not 32, not 40. `sample_id_well_formed` is the one
+    predicate for that shape and callers check it BEFORE resolving.
     """
     return hashlib.sha256(rel_path.encode('utf-8', 'surrogatepass')).hexdigest()[:16]
+
+
+#: The exact shape `sample_id_for` emits. Deliberately NOT `[0-9a-f]{32,40}`:
+#: the 40-hex strings that appear in sample FILENAMES are a source-side SHA-1
+#: identity, not an id this module ever produces, so a 40-hex request id can
+#: never match and must be refused instead of paid for.
+SAMPLE_ID_RE = re.compile(r'[0-9a-f]{16}')
+
+
+def sample_id_well_formed(sample_id: str) -> bool:
+    """True iff `sample_id` is exactly what `sample_id_for` returns.
+
+    Cheap, allocation-free and total: this is the guard that keeps a bogus URL
+    segment from turning into a DB read or a filesystem walk.
+    """
+    return isinstance(sample_id, str) and SAMPLE_ID_RE.fullmatch(sample_id) is not None
 
 
 # ── Локальный поиск ──

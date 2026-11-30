@@ -32,11 +32,36 @@ metrics_router = APIRouter()
 # (иначе /api/admin/users/5 и /api/admin/users/7 плодили бы бесконечные
 # серии http_requests_total).
 _ID_SEGMENT_RE = re.compile(r'/\d+(?=/|$)')
+# Равно опасны сегменты, которые клиент придумывает САМ, а не сервер:
+# `/thumbs/<произвольный путь файла>` и хеш-идентификаторы `/api/samples/<hex>/…`.
+# Оба давали по новой серии на каждый уникальный запрос, а `prometheus_client`
+# не забывает ни одного ребёнка.
+_OPAQUE_SEGMENT_RE = re.compile(r'/(?:[0-9a-f]{16}|[0-9a-f]{40})(?=/|$)')
+_THUMBS_PREFIX = '/thumbs/'
+# Потолок на число различных path-серий: даже после нормализации путь может
+# прийти из незнакомого маршрута, и тогда лишние значения схлопываются в один
+# бакет вместо роста памяти процесса до перезапуска.
+MAX_PATH_CHILDREN = 200
+_path_children: set[str] = set()
 
 
 def _normalize_path(path: str) -> str:
-    """Нормализовать путь: числовые сегменты заменяются на {id}."""
-    return _ID_SEGMENT_RE.sub('/{id}', path)
+    """Свести путь к шаблону маршрута, а не к тому, что прислал клиент.
+
+    Шаги по порядку: весь `/thumbs/…` — это одно значение (там живёт путь файла),
+    числовые и hex-сегменты становятся `{id}`, а если после этого различных
+    значений всё равно больше `MAX_PATH_CHILDREN`, остальные уходят в `{other}`.
+    """
+    if path.startswith(_THUMBS_PREFIX):
+        return '/thumbs/{path}'
+    normalized = _ID_SEGMENT_RE.sub('/{id}', path)
+    normalized = _OPAQUE_SEGMENT_RE.sub('/{id}', normalized)
+    if normalized in _path_children:
+        return normalized
+    if len(_path_children) >= MAX_PATH_CHILDREN:
+        return '{other}'
+    _path_children.add(normalized)
+    return normalized
 
 
 def _authorized(request: Request) -> bool:

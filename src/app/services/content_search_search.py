@@ -56,7 +56,9 @@ async def search_content(q: str, page: int, sites_param: str, filter_ai: bool, r
     # многословный запрос — text-поиском.
     from ..services import metrics
     search_type = 'tag' if (':' in q or ' ' not in q.strip()) else 'text'
-    metrics.searches_total.labels(source=sites_param, type=search_type).inc()
+    # `sites_param` — свободный текст клиента; лейбл строит record_search из
+    # закрытого словаря (SOURCE_TOKENS + 'other'), а не из этой строки.
+    metrics.record_search(sites_param, search_type)
 
     from backends import search_tags
     site_map = {

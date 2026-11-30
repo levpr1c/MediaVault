@@ -491,6 +491,12 @@ def test_lookup_preflights_the_cookie_handshake(install_transport, image_file):
 # ── Route: the opaque id, admin-gated ──
 
 
+#: A well-formed opaque id: the route only accepts exactly what
+#: `replace_original.sample_id_for` emits (16 lowercase hex), so a readable
+#: placeholder like 'opaque-id' is a 400 before `_resolve` is even called.
+_OPAQUE_ID = '0123456789abcdef'
+
+
 class _Candidate:
     """Stand-in for `services.replace_original.SampleCandidate` (only the path is read)."""
 
@@ -528,7 +534,7 @@ def test_route_returns_matches_for_an_opaque_id(auth_client, patched_route):
         )
     )
 
-    response = auth_client.post('/api/samples/opaque-id/iqdb')
+    response = auth_client.post(f'/api/samples/{_OPAQUE_ID}/iqdb')
 
     assert response.status_code == 200, response.text
     body = response.json()
@@ -544,12 +550,12 @@ def test_route_reports_no_matches_as_success(auth_client, patched_route):
 
     patched_route(IqdbResult(reason=REASON_NO_MATCHES, sent_bytes=999))
 
-    response = auth_client.post('/api/samples/opaque-id/iqdb')
+    response = auth_client.post(f'/api/samples/{_OPAQUE_ID}/iqdb')
 
     assert response.status_code == 200, response.text
     assert response.json() == {
         'ok': True,
-        'sample_id': 'opaque-id',
+        'sample_id': _OPAQUE_ID,
         'matches': [],
         'count': 0,
         'reason': REASON_NO_MATCHES,
@@ -572,7 +578,7 @@ def test_route_maps_each_failure_reason_to_a_status(auth_client, patched_route, 
 
     patched_route(IqdbResult(reason=reason))
 
-    response = auth_client.post('/api/samples/opaque-id/iqdb')
+    response = auth_client.post(f'/api/samples/{_OPAQUE_ID}/iqdb')
 
     assert response.status_code == status
     assert response.json()['error'] == reason
@@ -586,7 +592,8 @@ def test_route_404s_an_unknown_id(auth_client, monkeypatch):
 
     monkeypatch.setattr(samples_routes, '_resolve', fake_resolve)
 
-    response = auth_client.post('/api/samples/nope/iqdb')
+    # Well-formed but unknown: the shape check passes, the (faked) lookup misses.
+    response = auth_client.post('/api/samples/0000000000000000/iqdb')
 
     assert response.status_code == 404
     assert response.json()['error'] == 'sample_not_found'
@@ -600,6 +607,6 @@ def test_route_is_admin_gated(user_client, monkeypatch):
 
     monkeypatch.setattr(samples_routes, '_resolve', fake_resolve)
 
-    response = user_client.post('/api/samples/opaque-id/iqdb')
+    response = user_client.post(f'/api/samples/{_OPAQUE_ID}/iqdb')
 
     assert response.status_code in (403, 401)

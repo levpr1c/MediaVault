@@ -293,6 +293,80 @@ describe('TagFetchIqdbMode — replace the sample with the original', () => {
   })
 })
 
+describe('TagFetchIqdbMode — the Open post anchor', () => {
+  async function mountWith(postUrl: unknown): Promise<VueWrapper> {
+    stubFetch(() =>
+      jsonResponse({
+        ok: true,
+        matches: [{ ...MATCHES[0], post_url: postUrl }],
+        count: 1,
+        reason: null,
+      }),
+    )
+    const w = await mountMode()
+    await ask(w)
+    return w
+  }
+
+  it('keeps a normal https post URL clickable', async () => {
+    const w = await mountWith('https://danbooru.donmai.us/posts/123')
+
+    const link = w.find('.tiq-quiet')
+    expect(link.exists()).toBe(true)
+    expect(link.attributes('href')).toBe('https://danbooru.donmai.us/posts/123')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toContain('noopener')
+  })
+
+  it('renders no anchor for a javascript: post URL', async () => {
+    const w = await mountWith('javascript:alert(document.cookie)')
+
+    expect(w.findAll('.tiq-match')).toHaveLength(1)
+    expect(w.find('.tiq-quiet').exists()).toBe(false)
+  })
+
+  it('renders no anchor for a data: post URL', async () => {
+    const w = await mountWith('data:text/html,<script>alert(1)</script>')
+
+    expect(w.findAll('.tiq-match')).toHaveLength(1)
+    expect(w.find('.tiq-quiet').exists()).toBe(false)
+  })
+
+  it('renders no anchor when the post URL is missing or empty', async () => {
+    const missing = await mountWith(undefined)
+    expect(missing.findAll('.tiq-match')).toHaveLength(1)
+    expect(missing.find('.tiq-quiet').exists()).toBe(false)
+    missing.unmount()
+    wrapper = null
+
+    const empty = await mountWith('')
+    expect(empty.findAll('.tiq-match')).toHaveLength(1)
+    expect(empty.find('.tiq-quiet').exists()).toBe(false)
+  })
+
+  it('does not hand a rejected URL to the replace endpoint', async () => {
+    stubFetch(
+      () => jsonResponse({
+        ok: true,
+        matches: [{ ...MATCHES[0], post_url: 'javascript:alert(1)' }],
+        count: 1,
+        reason: null,
+      }),
+    )
+    const w = await mountMode()
+    await ask(w)
+    // Still replaceable by its numeric id, but nothing unsafe travels with it.
+    await w.findAll('.tiq-replace')[0].trigger('click')
+    await flushPromises()
+    await w.find('.tiq-replace-confirm').trigger('click')
+    await flushPromises()
+
+    const call = calls.find((c) => c.url.includes('/iqdb/replace-sample'))
+    expect(call).toBeTruthy()
+    expect(JSON.parse(String(call!.init?.body)).post_url).toBe('')
+  })
+})
+
 describe('TagFetchIqdbMode — the two non-answers', () => {
   it('a real "no match" is an answer, not a failure', async () => {
     stubFetch(() => jsonResponse({ ok: true, matches: [], count: 0, reason: 'no_matches' }))

@@ -32,6 +32,7 @@ import { replaceIqdbSample } from '../api/iqdb'
 import type { ReplaceSampleResult, ReplaceStepName } from '../api/iqdb'
 import { addJob, dismissJob, finishJob } from './useTagfetchJobs'
 import { useUntagged } from './useUntagged'
+import { safeExternalUrl } from '../../shared/url'
 
 export interface SampleItem {
   id: string
@@ -95,6 +96,18 @@ const REPLACE_STEPS: readonly ReplaceStepName[] = ['trashed', 'downloaded', 'cla
 function serviceKey(service: string): string {
   const token = (service || '').trim().toLowerCase()
   return token === 'yandere' ? 'yande.re' : token
+}
+
+/**
+ * The `post_url` an IQDB hit carries is an anchor `href` lifted from IQDB's own
+ * result HTML, and the server keeps it verbatim once it is already absolute —
+ * so `javascript:`/`data:` reach the browser as a clickable navigation unless
+ * the scheme is checked here. Normalising ONCE, at the boundary where the
+ * payload enters, means every consumer (the anchor, `postIdFor`, the replace
+ * body) receives a value that is either a real http(s) URL or `''`.
+ */
+function normalizeMatch(match: IqdbMatch): IqdbMatch {
+  return { ...match, post_url: safeExternalUrl(match.post_url ?? '') }
 }
 
 export function useTagfetchIqdb() {
@@ -268,7 +281,7 @@ export function useTagfetchIqdb() {
       })
       const data = (await resp.json().catch(() => ({}))) as IqdbPayload & { error?: string }
       if (resp.ok) {
-        matches.value = Array.isArray(data.matches) ? data.matches : []
+        matches.value = Array.isArray(data.matches) ? data.matches.map(normalizeMatch) : []
         reason.value = data.reason ?? ''
         sentBytes.value = data.sent_bytes ?? 0
         outcome.value = matches.value.length > 0 ? 'matches' : 'no-match'

@@ -17,16 +17,20 @@ No real network: `httpx.AsyncClient` is replaced by a factory over `MockTranspor
 same idiom as `tests/test_r34_empty_body_is_a_miss.py`.
 """
 
+import contextlib
 import hashlib
 import io
 import json
 import os
 import sqlite3
+import struct
+import warnings
+import zlib
 from pathlib import Path
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 from sqlalchemy import text
 
 from app import state as app_state
@@ -514,6 +518,146 @@ async def test_replacement_refuses_a_path_outside_the_library(tmp_path):
 
     assert (outcome.ok, outcome.error) == (False, 'path_not_allowed')
     assert outside.exists()
+
+
+# ── the DECODE budget: a compressed original is a bomb's natural shape ──
+#
+# The body cap counts BYTES on the wire; it cannot bound what the decoder
+# allocates. `_verify_download` therefore checks the DECLARED size from the
+# header before `load()` and runs that decode inside `thumbnail._bomb_guard`,
+# both keyed to `config._THUMB_MAX_SOURCE_PIXELS`.
+#
+# The two barriers share one number, so each test below isolates ONE of them —
+# otherwise one would cover for the other and neither mutation would be visible:
+#
+#   mutation A — drop `_check_declared_pixels(img, tmp_path)`:
+#                `test_a_declared_size_above_the_budget_is_refused_without_loading`
+#                goes red on `calls == []` (the header test has Pillow's own
+#                check switched off, so only that call can refuse);
+#   mutation B — drop the `_bomb_guard()` from the `with`:
+#                `test_a_decompression_bomb_warning_is_a_refusal_not_a_crash`
+#                goes red, because the warning stops being fatal, the file
+#                VERIFIES, and the preview gets replaced.
+
+
+def _png_declaring(width: int, height: int, actual: tuple[int, int] = (8, 8)) -> bytes:
+    """A real 8x8 PNG whose IHDR CLAIMS `width` x `height`.
+
+    The IDAT is genuine, so `Image.open` succeeds and reports the claimed size —
+    exactly a decompression bomb: a couple of hundred bytes declaring 196 MP.
+    Only `load()` would discover the pixels are not there, and the whole point is
+    that `load()` must never be reached.
+    """
+    buf = io.BytesIO()
+    Image.new('RGB', actual, 'red').save(buf, format='PNG')
+    data = bytearray(buf.getvalue())
+    ihdr = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    data[16:29] = ihdr                                     # IHDR payload: 8 sig + 4 len + 4 type
+    data[29:33] = struct.pack('>I', zlib.crc32(b'IHDR' + ihdr) & 0xFFFFFFFF)
+    return bytes(data)
+
+
+@contextlib.contextmanager
+def _pillow_bomb_check_disabled():
+    """Pillow's OWN `MAX_IMAGE_PIXELS` check off, so only our header check can refuse."""
+    previous = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = None
+    try:
+        yield
+    finally:
+        Image.MAX_IMAGE_PIXELS = previous
+
+
+async def test_a_declared_size_above_the_budget_is_refused_without_loading(monkeypatch, tmp_path):
+    from app.config import _THUMB_MAX_SOURCE_PIXELS
+
+    media, rel_path, abs_path, preview_bytes = await _prepared_preview(tmp_path)
+    calls = []
+
+    def _load(self):
+        calls.append(self.size)
+        raise AssertionError('load() must never run for a declared-oversized image')
+
+    try:
+        _allow_urls(monkeypatch)
+        _patch_client(
+            monkeypatch,
+            lambda request: httpx.Response(200, content=_png_declaring(14_000, 14_000)),
+        )
+        monkeypatch.setattr(ro, '_bomb_guard', _pillow_bomb_check_disabled)
+        # The seam that ACTUALLY reads a file's pixels is
+        # `ImageFile.ImageFile.load`; `Image.Image.load` is called from inside it,
+        # so patching the base class would only prove the decoder had already
+        # started. Patching this one proves no decode began at all — a stub that
+        # raises here can only be reached by the mutation under test.
+        monkeypatch.setattr(ImageFile.ImageFile, 'load', _load)
+        candidate = _candidate(abs_path, rel_path, HASH, 40, 40)
+
+        outcome = await ro.replace_with_original(
+            candidate, ro.OriginalInfo(url='https://example.test/full.jpg'), _settings(str(media)),
+        )
+
+        assert _THUMB_MAX_SOURCE_PIXELS < 14_000 * 14_000
+        assert (outcome.ok, outcome.error) == (False, 'not_an_image')
+        assert calls == [], 'the header check must refuse before the decode starts'
+        # nothing moved, and the temp file is gone (only the preview is there)
+        assert Path(abs_path).read_bytes() == preview_bytes
+        assert _trash_files(media) == []
+        assert [p.name for p in Path(abs_path).parent.iterdir()] == [f'sample_{HASH}.jpg']
+    finally:
+        await _cleanup(rel_path)
+
+
+async def test_a_decompression_bomb_warning_is_a_refusal_not_a_crash(monkeypatch, tmp_path):
+    """A warning raised during the decode must become the refusal, not an escape.
+
+    The header here is a legitimate 200x200, so the declared-size check passes and
+    the bomb guard is the only barrier left — which is what the mutation above
+    removes.
+    """
+    media, rel_path, abs_path, preview_bytes = await _prepared_preview(tmp_path)
+
+    def _load(self):
+        warnings.warn('synthetic decompression bomb', Image.DecompressionBombWarning, stacklevel=2)
+
+    try:
+        _allow_urls(monkeypatch)
+        _patch_client(monkeypatch, lambda request: httpx.Response(200, content=_jpeg_bytes(200, 200, 'green')))
+        monkeypatch.setattr(ImageFile.ImageFile, 'load', _load)
+        candidate = _candidate(abs_path, rel_path, HASH, 40, 40)
+
+        outcome = await ro.replace_with_original(
+            candidate, ro.OriginalInfo(url='https://example.test/full.jpg'), _settings(str(media)),
+        )
+
+        assert (outcome.ok, outcome.error) == (False, 'not_an_image')
+        assert Path(abs_path).read_bytes() == preview_bytes
+        assert _trash_files(media) == []
+        assert [p.name for p in Path(abs_path).parent.iterdir()] == [f'sample_{HASH}.jpg']
+    finally:
+        await _cleanup(rel_path)
+
+
+async def test_a_small_original_still_verifies_and_the_budget_is_restored(monkeypatch, tmp_path):
+    """The budget wraps ONE decode: Pillow's global threshold is back afterwards."""
+    before = Image.MAX_IMAGE_PIXELS
+    media, rel_path, abs_path, _preview_bytes = await _prepared_preview(tmp_path)
+    try:
+        _allow_urls(monkeypatch)
+        original_bytes = _jpeg_bytes(200, 260, 'green')
+        _patch_client(monkeypatch, lambda request: httpx.Response(200, content=original_bytes))
+        candidate = _candidate(abs_path, rel_path, HASH, 40, 40)
+
+        outcome = await ro.replace_with_original(
+            candidate, ro.OriginalInfo(url='https://example.test/full.jpg'), _settings(str(media)),
+        )
+
+        assert outcome.ok is True, outcome.error
+        assert (outcome.width, outcome.height) == (200, 260)
+        assert Path(abs_path).read_bytes() == original_bytes
+        assert before == Image.MAX_IMAGE_PIXELS
+    finally:
+        await _cleanup(rel_path)
 
 
 # ── the happy path, and the trash contract ──

@@ -20,8 +20,10 @@ Boundaries that must not be loosened:
     `_MAX_DOWNLOAD_BYTES` (64 MiB) — a booru original is a few megabytes, and an
     unbounded stream into `media_dir` is how a disk fills;
   * verification happens on a temp file inside the media root BEFORE anything moves:
-    non-zero size, decodes as an image, and neither dimension smaller than the
-    preview's. A failed verification removes the temp file and changes NOTHING;
+    non-zero size, a DECLARED pixel count inside the shared decode budget
+    (`config._THUMB_MAX_SOURCE_PIXELS`, read from the header before `load()`),
+    actually decodes as an image, and neither dimension smaller than the preview's.
+    A failed verification removes the temp file and changes NOTHING;
   * credentials come from `ApiRawBackend._creds('rule34', settings)`, the same helper
     `src/backends/api_raw.py` uses — not re-implemented here.
 
@@ -63,6 +65,7 @@ from ..database import get_async_session
 from ..logging_setup import get_logger
 from .download_original import _url_may_be_proxied, _validate_download_url
 from .media_helpers import compute_dhash, get_image_dimensions
+from .thumbnail import _SourceTooLarge, _bomb_guard, _check_declared_pixels
 from .trash import restore as restore_from_trash
 from .trash import trash_file
 
@@ -508,10 +511,26 @@ class _Refused(Exception):
 def _verify_download(tmp_path: str, preview_width: int, preview_height: int) -> str | None:
     """Check a downloaded temp file. Returns a snake_case reason, or None when it passes.
 
-    Three rules, in order: non-zero size, decodes as an image (PIL fully decodes the
-    pixels — a truncated response that still carries a valid header must not pass),
-    and neither dimension smaller than the preview's. An unmeasurable preview (0/0,
-    which is normal for a handful of live rows) skips only the dimension rule.
+    Four rules, in order: non-zero size, a DECLARED pixel count inside the decode
+    budget, the pixels actually decode, and neither dimension smaller than the
+    preview's. An unmeasurable preview (0/0, which is normal for a handful of live
+    rows) skips only the dimension rule.
+
+    ── THE BODY CAP DOES NOT BOUND THE DECODER (codex-security MEDIUM, 2026-11-30)
+    `_MAX_DOWNLOAD_BYTES` counts what arrived on the wire; it says nothing about
+    what the decoder is about to allocate. A compressed original is exactly the
+    shape a decompression bomb takes — a few hundred kilobytes that DECLARE
+    20000x10000 — and `img.load()` on it materialises 600 MB (RGB) inside the
+    thread this replacement runs on. So the declared size is checked from the
+    HEADER, before `load()`, against the SAME budget the thumbnail generator uses
+    (`config._THUMB_MAX_SOURCE_PIXELS`), and the decode runs inside the SAME
+    `_bomb_guard` — imported from `services/thumbnail.py`, not re-implemented, so
+    there is still one number and one meaning for "too many pixels".
+
+    A refusal is the EXISTING verification failure — same `'not_an_image'` token,
+    same `ReplaceOutcome(ok=False, error=...)` shape, same "temp file removed,
+    nothing moved" path. A new token would surface raw in the modal: its
+    `errorText` prints `data.error` verbatim. The log line names the real cause.
     """
     try:
         size = os.path.getsize(tmp_path)
@@ -521,8 +540,17 @@ def _verify_download(tmp_path: str, preview_width: int, preview_height: int) -> 
     if size <= 0:
         return 'empty_file'
     try:
-        with Image.open(tmp_path) as img:
+        with _bomb_guard(), Image.open(tmp_path) as img:
+            # Header only: `Image.open` has read the dimensions and nothing else,
+            # so this refuses BEFORE a single bitmap is allocated.
+            _check_declared_pixels(img, tmp_path)
             img.load()
+    except (_SourceTooLarge, Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
+        log.warning(
+            'samples: refusing — downloaded image declares more pixels than the decode budget',
+            error=e,
+        )
+        return 'not_an_image'
     except Exception as e:
         log.warning('samples: downloaded file does not decode as an image', error=e)
         return 'not_an_image'

@@ -57,9 +57,9 @@ rehash_progress: dict[str, object] = {
 api_cache: TTLCache[str, object] = TTLCache(ttl=DEFAULT_TTL_SECONDS)
 md5_cache: TTLCache[str, object] = TTLCache(ttl=DEFAULT_TTL_SECONDS)
 
-# ── Кэш статусов файлов (folder_path → {rel_path: (status, timestamp)}) ──
-browse_status_cache: dict[str, dict[str, tuple[str, float]]] = {}
-BROWSE_CACHE_TTL = 300  # 5 минут
+# Кэш статусов файлов уехал в `services/cache.py` (`tagfetch_status_cache`):
+# он ключёван ПУТЁМ, который выбирает клиент, поэтому глобальный словарь без
+# границ был утечкой памяти — см. комментарий там.
 
 # ── Статус источников (для source_status/source_latency_ms гейджей) ──
 # site → {'ok': bool, 'latency_ms': float | None, 'ts': float}

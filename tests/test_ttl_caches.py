@@ -150,9 +150,15 @@ def test_state_caches_keep_dict_surface():
         assert len(cache) == 0
 
 
-def test_browse_status_cache_unchanged():
-    """`browse_status_cache` остаётся обычным dict — но к нему больше никто не пишет."""
-    assert type(app_state.browse_status_cache) is dict
+def test_browse_status_cache_is_gone():
+    """Прежний глобальный `browse_status_cache` удалён, а не оставлен пустышкой.
+
+    Он был ключёван ПУТЁМ, который выбирает клиент, поэтому уникальные пути растили
+    память процесса навсегда. Замена — `tagfetch_status_cache` (ниже по файлу), и
+    атрибут в `state` нельзя оставлять: иначе следующий код снова начнёт в него писать.
+    """
+    assert not hasattr(app_state, 'browse_status_cache')
+    assert not hasattr(app_state, 'BROWSE_CACHE_TTL')
 
 
 def test_tagfetch_status_cache_is_bounded_and_sweepable():

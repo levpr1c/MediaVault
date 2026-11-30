@@ -85,9 +85,10 @@ class _SourceTooLarge(Exception):
 
 
 # Re-export, NOT a second implementation: `pillow_guard.bomb_guard` is the ONE
-# place that writes `Image.MAX_IMAGE_PIXELS` in this tree (it saves and restores
-# the previous value in `finally`). `replace_original` imports this name, so it
-# must stay a module attribute here.
+# shared form of writing `Image.MAX_IMAGE_PIXELS` in this tree (it saves and
+# restores the previous value in `finally`; the only other writer is the inline
+# save/restore in `media_helpers.compute_dhash`). `replace_original` imports this
+# name, so it must stay a module attribute here.
 _bomb_guard = bomb_guard
 
 

@@ -25,6 +25,17 @@ router = APIRouter()
 @router.get('/api/comics/metadata-export', response_model=MetadataExportResult,
                 response_model_exclude_unset=True)
 async def api_comics_metadata_export(request: Request, admin_user: dict = Depends(require_admin)):
+    """Render the comic's metadata as a READ-ONLY payload.
+
+    It used to write ``metadata.json`` into the first page's folder on a GET,
+    which meant a cross-site navigation or ``<img>`` carrying the admin cookie
+    could overwrite that file (the CSRF gate covers only mutating methods).
+    Now the GET computes and returns the payload and touches no file. The
+    persistence path already exists, CSRF-protected: ``POST
+    /api/comics/enrich-metadata`` → ``tasks.tagfetch_comics_enrich``, which
+    writes ``metadata.json`` with the field-preserving merge (author / series /
+    translator / source_url / download_date survive a rewrite).
+    """
     comic_id_raw = request.query_params.get('comic_id')
     comic_id = int(comic_id_raw) if comic_id_raw else None
     if not comic_id:
@@ -74,13 +85,7 @@ async def api_comics_metadata_export(request: Request, admin_user: dict = Depend
                 tbc.setdefault(cr[1], []).append(cr[0])
             metadata['tags_by_category'] = tbc
 
-    media_dir = _settings().get('media_dir', '/')
-    if pages:
-        folder = os.path.dirname(os.path.join(media_dir, pages[0][1]))
-        meta_path = os.path.join(folder, 'metadata.json')
-        with open(meta_path, 'w', encoding='utf-8') as f:
-            json.dump(metadata, f, ensure_ascii=False, indent=2)
-        return {'ok': True, 'path': meta_path}
+    # READ-ONLY: no file is written on a GET (see the docstring above).
     return {'ok': True, 'metadata': metadata}
 
 

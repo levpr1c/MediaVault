@@ -5,28 +5,55 @@
 
 from typing import cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.engine import CursorResult
 
-from ...auth import require_admin, require_auth
+from ...auth import require_admin
 from ...database import get_async_session
 from ...logging_setup import get_logger
 from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
                         ComicSplitResult, OkResult)
-from ..admin import require_permission
+from ..admin import require_any_permission, require_permission
 from .common import _settings
 
 log = get_logger(__name__)
 
 router = APIRouter()
 
+#: The catalog/detail read gate: EXACTLY the permissions the comic page shells
+#: already require — ``comics`` (MediaVault reader, ``routes/pages.py:287``) or
+#: ``comics-edit`` (content-mgmt editor, ``routes/pages.py:355``). It is the
+#: union of the two, not a new permission: an account that can open either shell
+#: can read what that shell renders (list rows + page paths).
+_comic_page_gate = require_any_permission('comics', 'comics-edit')
+
+
+async def _require_comic_catalog(request: Request) -> dict:
+    """Reuse the page shells' gate, but answer with the flat ``{'error': ...}``.
+
+    ``require_any_permission`` raises ``HTTPException(detail={'error': ...})``;
+    the global handler stringifies a dict detail, so the wire body would be
+    ``{'error': "{'error': 'forbidden', ...}"}``. Normalising the refusal here
+    keeps the project's flat error contract without duplicating permission
+    logic.
+    """
+    try:
+        return await _comic_page_gate(request)
+    except HTTPException as exc:
+        detail = exc.detail
+        if isinstance(detail, dict):
+            detail = detail.get('error')
+        if not isinstance(detail, str):
+            detail = 'forbidden' if exc.status_code == 403 else 'auth_required'
+        raise HTTPException(status_code=exc.status_code, detail=detail) from None
+
 
 # ── Список всех комиксов. ──
 
 @router.get('/api/comics/list', response_model=list[ComicListItem])
-async def api_comics_list(request: Request, user: dict = Depends(require_auth)):
+async def api_comics_list(request: Request, user: dict = Depends(_require_comic_catalog)):
     async with get_async_session() as session:
         rows = (
             await session.execute(
@@ -102,7 +129,7 @@ async def api_comics_delete(request: Request, admin_user: dict = Depends(require
 # ── Данные комикса со страницами. ──
 
 @router.post('/api/comics/get', response_model=ComicGetResult)
-async def api_comics_get(request: Request, user: dict = Depends(require_auth)):
+async def api_comics_get(request: Request, user: dict = Depends(_require_comic_catalog)):
     data = await request.json()
     if data is None:
         return JSONResponse(status_code=400, content={'error': 'no data'})

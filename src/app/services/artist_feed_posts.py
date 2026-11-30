@@ -14,7 +14,10 @@ Six sites, three existing clients, zero new HTTP:
   rule34 ``user_id``/``api_key`` query params and the per-site limits.
 * ``e621`` / ``gelbooru`` / ``realbooru`` — ``services.booru_client`` clients.
   They are synchronous (they own a token-bucket limiter that sleeps), so they
-  run in ``asyncio.to_thread`` and never block the event loop.
+  run in a DEDICATED, bounded thread pool (``FEED_THREAD_LIMIT`` workers, a
+  matching admission semaphore acquired before dispatch): a timed-out call
+  cannot exhaust the shared default executor, because ``wait_for`` cannot kill
+  a running thread.
 * ``yandere`` — ``backends.yandere.factory.get_yandere_client`` (async, owns its
   session; the caller closes it).
 
@@ -61,6 +64,7 @@ import base64
 import binascii
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 from sqlalchemy import text
@@ -121,6 +125,70 @@ MAX_PAGES_PER_REQUEST = 2
 #: Hard ceiling for one source's HTTP work. A dead site answers ``{ok:false}``
 #: in this many seconds while the other sources still render.
 SOURCE_TIMEOUT = 20.0
+
+#: The three SYNCHRONOUS sites (``e621`` / ``gelbooru`` / ``realbooru``) block
+#: inside ``client.search`` — they own a token bucket that sleeps. They run in a
+#: worker thread, and ``asyncio.wait_for`` CANNOT stop a thread it already
+#: started: a timed-out call keeps burning a worker. A wall request fans out to
+#: ``tags × sources`` pairs (``MAX_WALL_TAGS`` × 6 = 48), so an unbounded
+#: dispatch would let one search-authorized reader fill the shared default pool
+#: with abandoned work.
+#:
+#: One slot per supported site (6) is the bound: a normal six-source wall still
+#: dispatches every blocking site immediately, while no seventh feed thread can
+#: exist — pool-wide, for every request at once.
+FEED_THREAD_LIMIT = len(SUPPORTED_SOURCES)
+
+#: Dedicated pool for the blocking feed calls, so their abandoned work never
+#: occupies the shared default executor.
+_feed_executor = ThreadPoolExecutor(
+    max_workers=FEED_THREAD_LIMIT,
+    thread_name_prefix='artist-feed',
+)
+
+#: One admission gate per running loop (a module-level ``asyncio.Semaphore``
+#: would bind to whichever loop touched it first). ``asyncio`` objects are not
+#: transferable across loops, and the test suite builds one per test.
+_feed_gates: dict[object, asyncio.Semaphore] = {}
+
+
+def _feed_gate() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    gate = _feed_gates.get(loop)
+    if gate is None:
+        gate = asyncio.Semaphore(FEED_THREAD_LIMIT)
+        _feed_gates[loop] = gate
+    return gate
+
+
+async def _run_blocking_feed(fn, *args):
+    """Run one blocking feed call in the dedicated, bounded thread pool.
+
+    The semaphore is acquired BEFORE ``run_in_executor``: a request that times
+    out while waiting here is cancelled having dispatched no thread at all. The
+    slot is released from the future's done-callback — when the thread really
+    finishes — not when the awaiting coroutine is cancelled, because
+    ``wait_for`` cannot cancel a running thread. ``shield`` keeps the caller's
+    cancellation from cancelling the inner future (which would release the slot
+    early while the thread still runs).
+    """
+    gate = _feed_gate()
+    await gate.acquire()
+    loop = asyncio.get_running_loop()
+    try:
+        future = loop.run_in_executor(_feed_executor, fn, *args)
+    except BaseException:
+        gate.release()
+        raise
+
+    def _release(_future) -> None:
+        try:
+            loop.call_soon_threadsafe(gate.release)
+        except RuntimeError:  # the loop closed under a still-running thread
+            pass
+
+    future.add_done_callback(_release)
+    return await asyncio.shield(future)
 
 #: Cached per (tag, sources, cursor, limit) in the shared ``state.api_cache``
 #: (5-minute TTL, cleared on a settings write — the same cache tagfetch uses).
@@ -481,8 +549,9 @@ async def _fetch_booru_client(site: str, tag: str, page: int, limit: int,
     size = _requested_size(site, limit)
     query = f'{tag} date:>={since_day}' if since_day else tag
     # The booru_client limiter sleeps inside the call, so it must not run on
-    # the event loop.
-    result = await asyncio.to_thread(client.search, query, page, size)
+    # the event loop — and it must not occupy the SHARED default pool either:
+    # a timed-out call keeps running and would exhaust the app's thread pool.
+    result = await _run_blocking_feed(client.search, query, page, size)
     return [
         _from_booru_client(site, raw)
         for raw in (result.get('results') or [])
@@ -885,6 +954,9 @@ async def wall_posts(
     refill (only when the page is short) adds at most
     ``(MAX_PAGES_PER_REQUEST - 1)`` more per pair. The cursor carries each
     pair's page/offset, so a continuation does not re-read page 1 of anything.
+    The blocking sites among those pairs share the dedicated feed pool
+    (``FEED_THREAD_LIMIT`` workers); a request that times out waiting for a slot
+    has dispatched no thread.
 
     ## Boundaries are PER TAG, and a dateless tag is dropped
 

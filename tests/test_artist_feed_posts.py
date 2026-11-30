@@ -22,6 +22,10 @@ Run: uv run pytest tests/test_artist_feed_posts.py -v
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import threading
+import time
 import uuid
 from urllib.parse import unquote
 
@@ -930,3 +934,120 @@ def test_wall_endpoint_with_no_dated_tag_asks_no_source(auth_client):
         'rule34': {'ok': True, 'got': 0},
     }
     afp.clear_feed_cache()
+
+
+# ── the bounded feed pool: fan-out cannot exhaust the shared threads ───────
+
+
+async def test_wall_blocking_fanout_stays_inside_the_dedicated_feed_pool(
+    monkeypatch, settings, wall_meta,
+):
+    """24 blocking dispatches (8 tags × the 3 synchronous sites) peak at ≤ 6.
+
+    The three synchronous adapters block in ``client.search``. Without the
+    dedicated pool + admission semaphore, all 24 enter the shared default
+    executor at once, and a timed-out request leaves them running.
+    """
+    assert afp.FEED_THREAD_LIMIT == 6, 'the bound is one slot per supported site'
+    settings()
+    tags = [_wall_tag(f'pool{i}') for i in range(8)]
+    wall_meta({tag: 100 for tag in tags})
+    sites = ['e621', 'gelbooru', 'realbooru']
+
+    lock = threading.Lock()
+    state = {'active': 0, 'peak': 0, 'calls': 0, 'submitted': 0, 'peak_submitted': 0}
+
+    class _FakeClient:
+        def search(self, query, page, size):
+            with lock:
+                state['calls'] += 1
+                state['active'] += 1
+                state['peak'] = max(state['peak'], state['active'])
+            try:
+                time.sleep(0.03)
+            finally:
+                with lock:
+                    state['active'] -= 1
+            return {'results': []}
+
+    class _FakeFactory:
+        @staticmethod
+        def get_client(site, credentials=None):
+            return _FakeClient()
+
+    class _CountingExecutor:
+        """Wraps the real pool and counts work SUBMITTED but not yet finished.
+
+        The pool's own 6 workers would cap *running* threads even without the
+        gate; only this counter shows whether abandoned work is piling up in
+        the executor's queue.
+        """
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def submit(self, fn, *args, **kwargs):
+            with lock:
+                state['submitted'] += 1
+                state['peak_submitted'] = max(state['peak_submitted'], state['submitted'])
+
+            def _wrapped(*a, **k):
+                try:
+                    return fn(*a, **k)
+                finally:
+                    with lock:
+                        state['submitted'] -= 1
+
+            return self._inner.submit(_wrapped, *args, **kwargs)
+
+    from app.services import booru_client
+
+    monkeypatch.setattr(booru_client.BooruClientFactory, 'get_client', _FakeFactory.get_client)
+    monkeypatch.setattr(afp, '_feed_executor', _CountingExecutor(afp._feed_executor))
+
+    result = await afp.wall_posts(tags, sites, limit=5)
+
+    assert result['posts'] == []
+    assert state['calls'] == len(tags) * len(sites), 'every pair was dispatched once'
+    assert state['peak'] <= afp.FEED_THREAD_LIMIT, (
+        f"peak concurrency {state['peak']} exceeded the pool bound"
+    )
+    assert state['peak_submitted'] <= afp.FEED_THREAD_LIMIT, (
+        f"peak submitted {state['peak_submitted']} exceeded the admission gate "
+        '— timed-out work is queuing in the pool'
+    )
+    assert state['peak'] >= 2, 'the wall still fans out in parallel'
+
+
+async def test_cancelled_dispatch_waits_for_the_gate_without_starting_a_thread(monkeypatch):
+    """A caller cancelled while waiting for a slot never dispatches its thread.
+
+    ``wait_for`` cannot cancel running thread work, so the gate must be
+    acquired BEFORE ``run_in_executor``.
+    """
+    gate = asyncio.Semaphore(1)
+    monkeypatch.setattr(afp, '_feed_gate', lambda: gate)
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+        return 'slow'
+
+    loop = asyncio.get_running_loop()
+    first = asyncio.create_task(afp._run_blocking_feed(slow))
+    await loop.run_in_executor(None, started.wait, 2)
+
+    ran: list[int] = []
+    second = asyncio.create_task(afp._run_blocking_feed(lambda: ran.append(1)))
+    await asyncio.sleep(0.05)
+    second.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await second
+
+    assert ran == [], 'a cancelled waiter must not reach a worker thread'
+
+    release.set()
+    assert await first == 'slow'

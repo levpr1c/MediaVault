@@ -44,6 +44,26 @@ _THUMBS_PREFIX = '/thumbs/'
 MAX_PATH_CHILDREN = 200
 _path_children: set[str] = set()
 
+# Метод запроса тоже уходит в лейбл, но он приходит ОТ КЛИЕНТА: `FOO /` —
+# валидный запрос, поэтому `request.method.lower()` как есть давал по новому
+# ребёнку на каждый выдуманный токен (http_requests_total,
+# http_request_duration_seconds, http_errors_total), без авторизации.
+# Здесь повторён ЗАКРЫТЫЙ СЛОВАРЬ из services/metrics.py (`SOURCE_TOKENS` /
+# `_bounded_token` / `OTHER_LABEL`), а не потолок `MAX_PATH_CHILDREN`: набор
+# методов известен и конечен, поэтому ограничивать нечего — лишнее просто
+# схлопывается в `other`, и число детей задано структурой, а не клиентом.
+METHOD_TOKENS: tuple[str, ...] = (
+    'get', 'head', 'post', 'put', 'patch', 'delete', 'options',
+)
+METHOD_TOKEN_SET = frozenset(METHOD_TOKENS)
+OTHER_METHOD_LABEL = 'other'
+
+
+def _normalize_method(method: str) -> str:
+    """Метод только из закрытого словаря; всё прочее → 'other'."""
+    token = (method or '').strip().lower()
+    return token if token in METHOD_TOKEN_SET else OTHER_METHOD_LABEL
+
 
 def _normalize_path(path: str) -> str:
     """Свести путь к шаблону маршрута, а не к тому, что прислал клиент.
@@ -184,7 +204,7 @@ def register_metrics_middleware(app: FastAPI) -> None:
         response = await call_next(request)
         try:
             path = _normalize_path(request.url.path)
-            method = request.method.lower()
+            method = _normalize_method(request.method)
             status = str(response.status_code)
             metrics.http_requests_total.labels(
                 method=method, status=status, path=path).inc()

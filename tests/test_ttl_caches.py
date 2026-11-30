@@ -151,8 +151,24 @@ def test_state_caches_keep_dict_surface():
 
 
 def test_browse_status_cache_unchanged():
-    """browse_status_cache behavior unchanged: остаётся обычным dict."""
+    """`browse_status_cache` остаётся обычным dict — но к нему больше никто не пишет."""
     assert type(app_state.browse_status_cache) is dict
+
+
+def test_tagfetch_status_cache_is_bounded_and_sweepable():
+    """Живой кэш статусов — TTLCache с потолком, и `sweep()` умеет чистить вслух."""
+    from app.services.cache import TAGFETCH_STATUS_CACHE_MAX, tagfetch_status_cache
+
+    clock = FakeClock()
+    cache: TTLCache[str, str] = TTLCache(ttl=10.0, clock=clock, max_entries=4)
+    cache['a'] = 'db'
+    cache['b'] = 'found'
+    assert cache.sweep() == 0
+    clock.advance(11)
+    assert cache.sweep() == 2
+    assert len(cache) == 0
+    assert isinstance(tagfetch_status_cache, TTLCache)
+    assert TAGFETCH_STATUS_CACHE_MAX < 500, 'the real cap must stop 500 distinct paths'
 
 
 # ── Integration: write endpoints invalidate shared cache ───────────────

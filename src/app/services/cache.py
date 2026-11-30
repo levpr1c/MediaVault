@@ -6,7 +6,8 @@ sleep), ленивой зачисткой протухших записей пр
 («oldest-expired first»). Однопоточный event loop → локи не нужны.
 
 Экспорт: TTLCache, tag_read_cache, invalidate_tag_read_caches,
-         DEFAULT_TTL_SECONDS, TAG_READ_CACHE_TTL.
+         DEFAULT_TTL_SECONDS, TAG_READ_CACHE_TTL, tagfetch_status_cache,
+         TAGFETCH_STATUS_CACHE_TTL, TAGFETCH_STATUS_CACHE_MAX.
 """
 
 import time
@@ -102,11 +103,22 @@ class TTLCache(Generic[K, V]):
             log.debug('cache cleared', n=len(self._data))
         self._data.clear()
 
-    def _sweep_expired(self, now: float) -> None:
-        expired = [k for k, (expires_at, _) in self._data.items() if expires_at <= now]
+    def sweep(self, now: float | None = None) -> int:
+        """Удалить протухшие записи СЕЙЧАС; вернуть число удалённых.
+
+        `__setitem__` подметает при каждой записи, но кэш, который читают
+        гораздо чаще, чем пишут (статусы файлов), иначе копил бы записи, чьи
+        ключи больше никогда не приходят: ключ там выбирает клиент.
+        """
+        current = self._clock() if now is None else now
+        expired = [k for k, (expires_at, _) in self._data.items() if expires_at <= current]
         for k in expired:
             del self._data[k]
             log.debug('cache sweep expired', cache_key=k)
+        return len(expired)
+
+    def _sweep_expired(self, now: float) -> None:
+        self.sweep(now)
 
     def _enforce_cap(self) -> None:
         overflow = len(self._data) - self._max_entries
@@ -122,6 +134,21 @@ class TTLCache(Generic[K, V]):
 # Ключи: 'popular_tags', f'categories:{sources_param}', 'tag_category_map'.
 
 tag_read_cache: TTLCache[str, object] = TTLCache(ttl=TAG_READ_CACHE_TTL)
+
+
+# ── Статусы файлов для списка Tagfetch (`POST /api/check_status`) ────────
+# Ключ — ПУТЬ, который выбирает КЛИЕНТ. Прежний `state.browse_status_cache`
+# был обычным process-global dict: каждый уникальный путь оставлял в нём
+# запись навсегда, то есть любой аутентифицированный аккаунт мог растить
+# память процесса, просто присылая новые пути. Здесь тот же TTL, что был у
+# прежнего кэша (`state.BROWSE_CACHE_TTL` = 300 с), плюс потолок записей.
+TAGFETCH_STATUS_CACHE_TTL = 300.0
+TAGFETCH_STATUS_CACHE_MAX = 256
+
+tagfetch_status_cache: TTLCache[str, str] = TTLCache(
+    ttl=TAGFETCH_STATUS_CACHE_TTL,
+    max_entries=TAGFETCH_STATUS_CACHE_MAX,
+)
 
 
 def invalidate_tag_read_caches(reason: str = '') -> None:

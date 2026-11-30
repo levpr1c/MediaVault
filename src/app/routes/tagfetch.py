@@ -11,7 +11,7 @@ import os
 import secrets
 from typing import cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import text
 
@@ -25,20 +25,26 @@ from ..database import (
 from ..logging_setup import get_logger
 from ..schemas import (AutoScannedPathsResponse, AutoStatusEntry, CategoriesResponse,
                        OkResult, PopularTagsResponse, SaveAllResult, SaveFileResult)
-from ..services.cache import tag_read_cache
+from ..services.cache import tag_read_cache, tagfetch_status_cache
 from ..services.media_helpers import fetch_comic_page_paths
 from ..services.tagfetch_helpers import (
+    UNTAGGED_NO_MATCH,
     UNTAGGED_STATES,
     _check_internet,
     _filter_paths_by_folders,
     _walk_tree,
 )
-from ..services.tagfetch_ops import categories_post, check_status, list_untagged
+from ..services.tagfetch_ops import (
+    MAX_STATUS_PATHS,
+    categories_post,
+    check_status,
+    list_untagged,
+    negative_verdict_active,
+)
 from ..services.tagfetch_save import save_all_fetched, save_file
 from ..services.tagfetch_scan import auto_scan_generator
 from ..state import (
     api_cache,
-    browse_status_cache,
     md5_cache,
     settings,
     spawn_task,
@@ -57,6 +63,8 @@ from ..tasks.tagfetch_retry import (
     retry_jobs,
     retry_untagged_job,
 )
+from .admin import require_any_permission
+from .media import require_library_enumerate
 
 log = get_logger(__name__)
 
@@ -77,10 +85,6 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
     log.debug('auto_status: checking', count=len(paths))
     await ensure_scan_results_table()
     result = {}
-    # Ленивый импорт: `should_skip_scan` живёт в tasks/scan_markers, а фасад
-    # tasks/scan его не реэкспортирует — импортируем у владельца, один раз на запрос.
-    from ..tasks.scan_markers import should_skip_scan
-
     for p in paths:
         md5 = md5_cache.get(p, '')
         status = 'no_tags'
@@ -95,7 +99,12 @@ async def api_auto_status(request: Request, user: dict = Depends(require_auth)):
             status = 'db'
         elif await has_tags_found(p):
             status = 'found'
-        elif (await should_skip_scan(p))[1] == 'no_tags_found':
+        elif await negative_verdict_active(p):
+            # READ-ONLY: `should_skip_scan` отвечал на этот же вопрос, но
+            # попутно УДАЛЯЛ протухший вердикт из `scan_results`/`auto_scan`.
+            # Статусное чтение открыто любому аутентифицированному аккаунту,
+            # поэтому удаление вердиктов живёт в админских `auto_scan`/`retry`,
+            # а здесь остаётся только ответ.
             status = 'not_found'
         elif md5:
             r34 = api_cache.get(f'{md5}_r34', {})
@@ -121,6 +130,12 @@ async def api_check_status(request: Request, user: dict = Depends(require_auth))
     paths = data.get('paths', []) if data else []
     if not paths:
         return {}
+    if not isinstance(paths, list) or any(not isinstance(p, str) or not p for p in paths):
+        return JSONResponse(status_code=400, content={'error': 'bad paths'})
+    # Потолок на запрос: ключ кэша выбирает клиент, а параметров в одном
+    # `SELECT … IN (…)` конечное число.
+    if len(set(paths)) > MAX_STATUS_PATHS:
+        return JSONResponse(status_code=400, content={'error': 'too_many_paths'})
     return await check_status(paths)
 
 
@@ -136,7 +151,7 @@ async def api_clear_cache(request: Request):
     if not rel_path:
         return JSONResponse(status_code=400, content={'error': 'bad params'})
     log.debug('clear_cache', path=rel_path)
-    browse_status_cache.clear()
+    tagfetch_status_cache.clear()
     md5 = md5_cache.get(rel_path, '')
     if md5:
         api_cache.pop(f'{md5}_r34', None)
@@ -407,6 +422,24 @@ def _bool_param(raw) -> bool:
     return str(raw or '').strip().lower() in _TRUEISH
 
 
+async def _dependency_allows(request: Request, dependency) -> bool:
+    """True when a Depends-фабрика passes for THIS request; 401/403 → False.
+
+    The gate itself is asked, never copied: `require_library_enumerate()` owns the
+    permission set (`view|tag|comics-edit|admin`) and the flat
+    `{'error': 'forbidden'}` body. A local copy of the set would drift the moment
+    the gallery's gate changed, and the copy that drifted would be the one
+    guarding a LIST OF EVERY PATH.
+    """
+    try:
+        await dependency(request)
+    except HTTPException as exc:
+        if exc.status_code in (401, 403):
+            return False
+        raise
+    return True
+
+
 @tagfetch_router.get('/api/tagfetch/untagged', response_model=dict)
 async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_auth)):
     """Paginated list of untagged files with `state`, counts and folder totals.
@@ -425,6 +458,23 @@ async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_a
     SCOPE, not the filtered page — they are the two numbers the section headline
     shows, and a filtered total would make «never fetched 0» appear while 1900
     rows still wait. They DO follow `include_comics`, so the toggle cannot lie.
+
+    AUTHORISATION — two readers, one route:
+
+      * ПЕРЕЧИСЛЕНИЕ (`state` = all/never_fetched, `folder`, `page` > 1,
+        `folders` totals, `include_comics`) — это список строк `files`, ровно
+        тот, что отдаёт `/api/gallery`, поэтому он стоит на
+        `require_library_enumerate()` (тот же набор прав и тот же плоский
+        `{'error': 'forbidden'}`). Без него аккаунт только с `search`
+        перечислял бы всю библиотеку постранично.
+      * УЗКИЙ ЧИТАТЕЛЬ — панель образцов в поиске
+        (`SearchSamplesOverlay.vue:20`) спрашивает РОВНО
+        `state=no_match`, страницу 1, без комиксов и без папки. Это
+        разрешено любому аутентифицированному: страница поиска — не список
+        библиотеки, и она показывает только те строки, для которых лукап уже
+        состоялся и не нашёл ничего.
+      * `include_comics` дополнительно требует права на комиксы (`comics` или
+        `comics-edit`): `view` открывает галерею, но не страницы архивов.
     """
     state = _untagged_server_state(request.query_params.get('state'))
     if state is None:
@@ -437,8 +487,27 @@ async def api_tagfetch_untagged(request: Request, user: dict = Depends(require_a
         return JSONResponse(status_code=400, content={'error': 'bad per_page'})
     folder = request.query_params.get('folder')
     include_comics = _bool_param(request.query_params.get('include_comics'))
-    return await list_untagged(state=state, folder=folder, page=page, per_page=per_page,
-                               include_comics=include_comics)
+
+    can_enumerate = await _dependency_allows(request, require_library_enumerate())
+    if include_comics:
+        can_comics = can_enumerate and await _dependency_allows(
+            request, require_any_permission('comics', 'comics-edit'))
+        if not can_comics:
+            return JSONResponse(status_code=403, content={'error': 'forbidden'})
+    elif not can_enumerate:
+        # Узкий читатель: ровно один запрос панели образцов. Всё, что
+        # расширяет множество (другой state, папки, страницы), — перечисление.
+        if state != UNTAGGED_NO_MATCH or folder or page != 1:
+            return JSONResponse(status_code=403, content={'error': 'forbidden'})
+
+    payload = await list_untagged(state=state, folder=folder, page=page, per_page=per_page,
+                                  include_comics=include_comics)
+    if not can_enumerate:
+        # Панель читает `items` и два счётчика. `folders` — перечень каталогов
+        # корпуса со счётчиками по каждому, то есть перечисление, а не строка
+        # экрана; `counts` остаются: это агрегаты, а не пути.
+        payload['folders'] = []
+    return payload
 
 
 @tagfetch_router.post('/api/tagfetch/retry', response_model=dict)
@@ -513,10 +582,19 @@ async def api_tagfetch_retry(request: Request, user: dict = Depends(require_admi
 
 
 @tagfetch_router.get('/api/tagfetch/retry/status', response_model=dict)
-async def api_tagfetch_retry_status(request: Request, user: dict = Depends(require_auth)):
+async def api_tagfetch_retry_status(request: Request, user: dict = Depends(require_admin)):
     """The running retry job (or null) plus the ring of finished ones.
 
     `active` lets a freshly loaded page pick up a run that started before the
     reload; `jobs` is newest last.
+
+    ADMIN-ONLY, the SAME gate as the launch (`POST /api/tagfetch/retry`). Each
+    job record carries the path it is working on (`current`), so a session that
+    may read this endpoint can watch another user's media paths go by. There is
+    exactly ONE reader that needs the answer — the tagfetch portal's job dock —
+    and only an admin can start the job it reports; giving the record an owner
+    field instead would guard a window nobody else is allowed to open. The
+    polling composable already treats a non-OK answer as "no answer"
+    (`useUntagged.ts` `pollOnce`), so a non-admin's dock simply stays idle.
     """
     return {'active': active_retry_job(), 'jobs': list(retry_jobs.values())}

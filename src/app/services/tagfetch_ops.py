@@ -25,7 +25,7 @@ from ..database import (
     get_async_session,
 )
 from ..logging_setup import get_logger
-from ..services.cache import invalidate_tag_read_caches, tag_read_cache
+from ..services.cache import invalidate_tag_read_caches, tag_read_cache, tagfetch_status_cache
 from ..services.media_helpers import fetch_comic_page_paths, is_comic_row
 from ..services.tagfetch_helpers import (
     UNTAGGED_NEVER_FETCHED,
@@ -35,9 +35,7 @@ from ..services.tagfetch_helpers import (
     untagged_state,
 )
 from ..state import (
-    BROWSE_CACHE_TTL,
     api_cache,
-    browse_status_cache,
     md5_cache,
     settings,
 )
@@ -48,32 +46,72 @@ from ..tasks.scan import (
     mark_tags_found,
     mark_tags_not_found,
 )
+from ..tasks.scan_markers import NEGATIVE_VERDICT_TTL_SECONDS
 
 log = get_logger(__name__)
+
+#: Сколько путей принимает ОДИН запрос `POST /api/check_status`.
+#
+# Кэш статусов ограничен (`TAGFETCH_STATUS_CACHE_MAX`), но без потолка на
+# запрос вызывающий всё равно мог бы заставить нас сделать один `SELECT … IN
+# (:p0…:pN)` на десятки тысяч параметров — отказ в обслуживании без единой
+# записи в кэш. 500 — это больше, чем отдаёт любая страница теггера
+# (`UNTAGGED_PER_PAGE_CAP` = 200), и меньше SQLite-лимита переменных.
+MAX_STATUS_PATHS = 500
+
+
+async def negative_verdict_active(rel_path: str) -> bool:
+    """True, когда в `scan_results` лежит СВЕЖИЙ отрицательный вердикт.
+
+    Отвечает на ТОТ ЖЕ вопрос, что `should_skip_scan` → `no_tags_found`, но
+    НИЧЕГО НЕ ПИШЕТ: протухшая строка остаётся на месте, а не удаляется.
+    Разница принципиальная. `should_skip_scan` — это ДОПУСК к пересканированию,
+    и его побочный эффект (DELETE из `scan_results` и `auto_scan`) — мутация.
+    Статусное чтение (`POST /api/auto_status`) открыто любому аутентифицированному
+    аккаунту, поэтому оно не имеет права удалять вердикты: иначе «посмотреть
+    статусы» превращается в «сбросить все истёкшие вердикты», и следующий скан
+    заново ходит в сеть по файлам, о которых уже всё известно. Чистка живёт в
+    админских действиях (`auto_scan`, `retry`), которые и так гейтятся `admin`.
+    """
+    if not os.path.exists(_DB_PATH):
+        return False
+    try:
+        async with get_async_session() as session:
+            row = (await session.execute(
+                text('SELECT tags_found, found_at FROM scan_results WHERE path = :path'),
+                {'path': rel_path},
+            )).fetchone()
+    except Exception as _exc:
+        log.error('negative_verdict_active suppressed Exception', error=_exc)
+        return False
+    if row is None or int(row[0] or 0) == 1:
+        return False
+    return (time.time() - int(row[1] or 0)) < NEGATIVE_VERDICT_TTL_SECONDS
 
 
 async def check_status(paths: list[str]) -> dict:
     """Return per-file status (db/found/not_found/no_tags) for a list of file paths."""
     await ensure_scan_results_table()
 
-    now = time.time()
-    cached_folder = browse_status_cache.get('_current_folder', {})
-    uncached = []
-    result = {}
+    # Дедуп: повтор пути в теле не должен ни повторять запрос, ни занимать
+    # вторую запись в кэше. Срез — вторая линия защиты после гейта роутера:
+    # прямой вызывающий сервиса тоже обязан остаться в потолке.
+    paths = list(dict.fromkeys(paths))[:MAX_STATUS_PATHS]
+    # Подметаем протухшее ДО чтения: ключи выбирает клиент, поэтому записи,
+    # к которым больше никто не вернётся, не должны ждать следующей записи.
+    tagfetch_status_cache.sweep()
+
+    result: dict[str, str] = {}
+    uncached: list[str] = []
     for p in paths:
-        entry = cached_folder.get(p)
-        if entry and (now - entry[1]) < BROWSE_CACHE_TTL:
-            result[p] = entry[0]
-        else:
+        cached = tagfetch_status_cache.get(p)
+        if cached is None:
             uncached.append(p)
+        else:
+            result[p] = cached
 
     if not uncached:
         return result
-
-    try:
-        _folder = paths[0].rsplit('/', 1)[0] if '/' in paths[0] else ''
-    except Exception:
-        _folder = ''
 
     all_variants: list[str] = []
     variant_map: dict[str, list[str]] = {}
@@ -144,8 +182,12 @@ async def check_status(paths: list[str]) -> dict:
                 if (isinstance(r34, dict) and r34.get('tags')) or (isinstance(dan, dict) and dan.get('tags')):
                     status = 'found'
         result[p] = status
-        if _folder:
-            browse_status_cache.setdefault('_current_folder', {})[p] = (status, now)
+        # Кэшируем ТОЛЬКО разрешённый статус. `no_tags` — это «ничего не
+        # известно»: пути нет в `files`, вердикта нет, MD5 не считается.
+        # Заморозить незнание на TTL значило бы ответить `no_tags` ещё 5 минут
+        # после того, как файл появился в базе или вердикт записался.
+        if status != 'no_tags':
+            tagfetch_status_cache[p] = status
 
     return result
 

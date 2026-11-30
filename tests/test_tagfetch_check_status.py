@@ -64,7 +64,7 @@ import sqlite3
 import pytest
 
 from app.config import _DB_PATH
-from app.state import browse_status_cache
+from app.services.cache import tagfetch_status_cache
 
 # Paths are unique per test and removed afterwards: `tests/conftest.py` shares
 # ONE temp DB across the whole suite. DELETE only — never DROP TABLE.
@@ -119,15 +119,15 @@ def _cleanup() -> None:
 def _status_env():
     """Seeded rows + a clean status memo, restored on both sides of the test.
 
-    `check_status` memoises verdicts into the SHARED `browse_status_cache`
-    (`tagfetch_ops.py:139`), so a leftover entry would answer the next caller
+    `check_status` memoises verdicts into the bounded `tagfetch_status_cache`
+    (`services/cache.py`), so a leftover entry would answer the next caller
     from memory instead of the database. Cleared before AND after, because a
     failed assert must not leave the cache poisoned for the rest of the run.
     """
     _seed()
-    browse_status_cache.clear()
+    tagfetch_status_cache.clear()
     yield
-    browse_status_cache.clear()
+    tagfetch_status_cache.clear()
     _cleanup()
 
 

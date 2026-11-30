@@ -23,7 +23,7 @@ from ..database import (
     get_async_session,
 )
 from ..logging_setup import get_logger
-from ..services.cache import invalidate_tag_read_caches
+from ..services.cache import invalidate_tag_read_caches, tagfetch_status_cache
 from ..services.content_classifier import infer_site_from_path
 from ..services.media_helpers import (
     compute_md5,
@@ -31,7 +31,7 @@ from ..services.media_helpers import (
     get_image_dimensions as _get_image_dimensions,
 )
 from ..services.tagfetch_helpers import merge_tags
-from ..state import api_cache, browse_status_cache, md5_cache, settings
+from ..state import api_cache, md5_cache, settings
 from ..tasks.scan import (
     ensure_scan_results_table,
     get_aspect_ratio_tag,
@@ -173,7 +173,7 @@ async def save_file(rel_path: str, tags_str: str, source: str) -> dict | JSONRes
                 if r34_result:
                     await _ensure_r34_categories(r34_result.get('tags', []), r34_result.get('tag_info'))
 
-        browse_status_cache.clear()
+        tagfetch_status_cache.clear()
         # `tag_read_cache` держит popular_tags/categories на 60s. Запись в
         # files.tags без сброса оставляла страницы тегов и категорий на старых
         # цифрах, пока БД уже верная — «UI сломан, база в порядке».
@@ -227,7 +227,7 @@ async def save_all_fetched(paths: list[str], dry_run: bool) -> dict | JSONRespon
 
     log.info('save_all_fetched: starting', paths=len(paths), dry_run=dry_run)
 
-    browse_status_cache.clear()
+    tagfetch_status_cache.clear()
     results = []
     saved_count = 0
 

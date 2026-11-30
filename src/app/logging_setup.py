@@ -82,6 +82,10 @@ _SECRET_KEYS = frozenset({
     'api_key', 'apikey', 'api-key', 'user_id', 'userid', 'key', 'token',
     'access_token', 'refresh_token', 'password', 'passwd', 'secret',
     'authorization', 'cookie', 'set-cookie',
+    # E-Hentai's compound `gid:token` handle: the numeric half is safe, the token
+    # half is a credential. The call site logs the gid alone; this key keeps a
+    # future call site from putting the whole pair into a log line.
+    'gid_token',
 })
 
 _SECRET_RE = re.compile(

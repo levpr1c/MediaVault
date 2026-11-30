@@ -14,7 +14,6 @@ import subprocess
 import tempfile
 import threading
 import time
-import warnings
 
 from PIL import Image, ImageFilter
 from sqlalchemy import text
@@ -38,6 +37,7 @@ from ..config import (
 )
 from ..database import get_async_session
 from ..logging_setup import get_logger
+from .pillow_guard import bomb_guard
 
 # Re-export, NOT a use: `tests/test_media_helpers_dedup.py` pins that every
 # dHash entry point in this tree is the SAME function object, and this module
@@ -84,26 +84,11 @@ class _SourceTooLarge(Exception):
     """Заявленный в заголовке размер больше `_THUMB_MAX_SOURCE_PIXELS`."""
 
 
-@contextlib.contextmanager
-def _bomb_guard():
-    """Прижать порог Pillow к нашему бюджету и сделать предупреждение фатальным.
-
-    Pillow предупреждает (`DecompressionBombWarning`) на `MAX_IMAGE_PIXELS`
-    (дефолт ~89.4 MP) и падает (`DecompressionBombError`) на 2x от него. Дефолтный
-    порог предупреждения НИЖЕ трёх реальных файлов библиотеки, поэтому оставлять
-    его как есть нельзя: поднятие до бюджета делает слово «бомба» ровно тем, что
-    этот модуль отказывается декодировать, и позволяет считать предупреждение
-    ошибкой без ложного отказа настоящей картинке. Все потоки ставят одно и то же
-    значение, поэтому временная глобальная подмена безопасна.
-    """
-    previous = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = _THUMB_MAX_SOURCE_PIXELS
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', Image.DecompressionBombWarning)
-            yield
-    finally:
-        Image.MAX_IMAGE_PIXELS = previous
+# Re-export, NOT a second implementation: `pillow_guard.bomb_guard` is the ONE
+# place that writes `Image.MAX_IMAGE_PIXELS` in this tree (it saves and restores
+# the previous value in `finally`). `replace_original` imports this name, so it
+# must stay a module attribute here.
+_bomb_guard = bomb_guard
 
 
 def _check_declared_pixels(img: Image.Image, filepath: str) -> None:

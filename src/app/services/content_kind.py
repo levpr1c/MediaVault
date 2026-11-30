@@ -58,6 +58,7 @@ from ..logging_setup import get_logger
 # Один бюджет памяти на два классификатора: «слишком большой для рейтинга» и
 # «нормальный для вида» — это противоречие, а не настройка.
 from .media_helpers import get_file_type
+from .pillow_guard import bomb_guard as _bomb_guard
 from .sfw_classify import _MAX_PIXELS
 
 log = get_logger(__name__)
@@ -449,40 +450,45 @@ def _prepare_image(path: str, side: int):
     import numpy as np
     from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = None  # решение принимаем сами, выше
-    with Image.open(path) as raw:
-        width, height = raw.size
-        if width <= 0 or height <= 0:
-            raise _TooLarge('empty_dimensions')
-        if width * height > _MAX_PIXELS:
-            raise _TooLarge('too_large')
-        # JPEG умеет отдать уменьшенную версию, не декодируя полный кадр: второй
-        # рубеж по памяти, не оптимизация скорости.
-        with contextlib.suppress(Exception):
-            raw.draft('RGB', (side * _PRE_RESIZE_FACTOR, side * _PRE_RESIZE_FACTOR))
+    with _bomb_guard():
+        try:
+            with Image.open(path) as raw:
+                width, height = raw.size
+                if width <= 0 or height <= 0:
+                    raise _TooLarge('empty_dimensions')
+                if width * height > _MAX_PIXELS:
+                    raise _TooLarge('too_large')
+                # JPEG умеет отдать уменьшенную версию, не декодируя полный кадр: второй
+                # рубеж по памяти, не оптимизация скорости.
+                with contextlib.suppress(Exception):
+                    raw.draft('RGB', (side * _PRE_RESIZE_FACTOR, side * _PRE_RESIZE_FACTOR))
 
-        has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
-            raw.mode == 'P' and 'transparency' in raw.info
-        )
-        if has_alpha:
-            # `load_image(..., force_background='white')` эталона: альфа на белом.
-            rgba = raw.convert('RGBA')
-            base = Image.new('RGBA', rgba.size, (255, 255, 255, 255))
-            base.alpha_composite(rgba)
-            img = base.convert('RGB')
-        else:
-            img = raw.convert('RGB')
+                has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
+                    raw.mode == 'P' and 'transparency' in raw.info
+                )
+                if has_alpha:
+                    # `load_image(..., force_background='white')` эталона: альфа на белом.
+                    rgba = raw.convert('RGBA')
+                    base = Image.new('RGBA', rgba.size, (255, 255, 255, 255))
+                    base.alpha_composite(rgba)
+                    img = base.convert('RGB')
+                else:
+                    img = raw.convert('RGB')
 
-        if max(img.size) > side * _PRE_RESIZE_FACTOR:
-            longest = max(img.size)
-            factor = (side * _PRE_RESIZE_FACTOR) / longest
-            pre = (max(1, round(img.size[0] * factor)), max(1, round(img.size[1] * factor)))
-            img = img.resize(pre, Image.BILINEAR)
+                if max(img.size) > side * _PRE_RESIZE_FACTOR:
+                    longest = max(img.size)
+                    factor = (side * _PRE_RESIZE_FACTOR) / longest
+                    pre = (max(1, round(img.size[0] * factor)), max(1, round(img.size[1] * factor)))
+                    img = img.resize(pre, Image.BILINEAR)
 
-        # Эталон: `image.resize((width, height), Image.BILINEAR)` — РАСТЯЖЕНИЕ
-        # до квадрата, без сохранения пропорций. Не «чините» на кроп: модель
-        # обучена именно на таком входе.
-        img = img.resize((side, side), Image.BILINEAR)
+                # Эталон: `image.resize((width, height), Image.BILINEAR)` — РАСТЯЖЕНИЕ
+                # до квадрата, без сохранения пропорций. Не «чините» на кроп: модель
+                # обучена именно на таком входе.
+                img = img.resize((side, side), Image.BILINEAR)
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            # Заголовок объявил больше бюджета Pillow — это тот же отказ «слишком
+            # большой», просто от второго барьера; наружу один тип исключения.
+            raise _TooLarge('too_large') from None
 
     arr = np.asarray(img, dtype=np.float32) / 255.0  # HWC, [0, 1]
     arr = np.transpose(arr, (2, 0, 1))  # CHW

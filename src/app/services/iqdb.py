@@ -86,6 +86,7 @@ from PIL import Image, UnidentifiedImageError
 
 from ..config import UA, proxy_client_kwargs
 from ..logging_setup import get_logger
+from .pillow_guard import bomb_guard
 
 log = get_logger(__name__)
 
@@ -101,6 +102,13 @@ SERVICE_IDS = (1, 2, 3, 4, 5, 6, 11, 13)  # danbooru konachan yande.re gelbooru 
 #: 1500 px JPEG is ~10x smaller than a typical original — faster to send from this
 #: machine and cheaper for a volunteer server to process.
 MAX_SIDE = 1500
+
+#: IQDB takes files up to 7500 px per side (module docstring), so the DECLARED area
+#: of that square is the local decode budget: a header claiming more is refused
+#: before `load()`, independently of whatever `Image.MAX_IMAGE_PIXELS` happens to be
+#: at the moment. It sits below the shared guard's 150 MP ceiling on purpose, so this
+#: check — not a library default — is the barrier that answers for normal files.
+MAX_DECLARED_PIXELS = 7500 * 7500
 
 JPEG_QUALITY = 85
 
@@ -250,13 +258,28 @@ def prepare_upload(abs_path: str) -> bytes:
     a 6000 px original never materialises in full); `thumbnail()` is the general
     path. `convert('RGB')` is mandatory, not cosmetic: JPEG cannot carry alpha, and
     `save()` on an RGBA/P/LA image raises `OSError: cannot write mode RGBA as JPEG`.
+
+    The DECLARED size is checked from the header first (`MAX_DECLARED_PIXELS`), so a
+    file that only claims gigapixels never reaches a decode; the decode itself runs
+    inside `bomb_guard`, which restores `Image.MAX_IMAGE_PIXELS` on the way out. A
+    bomb that trips Pillow's own check is reported as `ValueError`, which is what
+    `lookup_iqdb` already turns into `unreadable_image`.
     """
-    with Image.open(abs_path) as image:
-        image.draft('RGB', (MAX_SIDE, MAX_SIDE))
-        image.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
-        frame = image if image.mode == 'RGB' else image.convert('RGB')
-        buffer = io.BytesIO()
-        frame.save(buffer, format='JPEG', quality=JPEG_QUALITY, optimize=True)
+    with bomb_guard():
+        try:
+            with Image.open(abs_path) as image:
+                width, height = image.size
+                if width > 0 and height > 0 and width * height > MAX_DECLARED_PIXELS:
+                    raise ValueError(
+                        f'declared {width}x{height} px exceeds {MAX_DECLARED_PIXELS}'
+                    )
+                image.draft('RGB', (MAX_SIDE, MAX_SIDE))
+                image.thumbnail((MAX_SIDE, MAX_SIDE), Image.LANCZOS)
+                frame = image if image.mode == 'RGB' else image.convert('RGB')
+                buffer = io.BytesIO()
+                frame.save(buffer, format='JPEG', quality=JPEG_QUALITY, optimize=True)
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
+            raise ValueError('declared image is too large') from error
     return buffer.getvalue()
 
 

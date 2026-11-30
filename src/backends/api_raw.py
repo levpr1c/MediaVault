@@ -382,7 +382,7 @@ class ApiRawBackend:
         token = parts[1].strip()
         if not gid.isdigit() or not token:
             return {'tags': [], 'file_url': '', 'preview_url': ''}
-        log.debug('[EHentai] fetch', gid_token=gid_token)
+        log.debug('[EHentai] fetch', gid=gid)
         try:
             async with httpx.AsyncClient(**proxy_client_kwargs()) as client:
                 r = await client.post(

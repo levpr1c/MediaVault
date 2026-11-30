@@ -101,6 +101,7 @@ from ..logging_setup import get_logger
 # Один бюджет памяти на все классификаторы: «слишком большой для рейтинга» и
 # «нормальный для вида» — это противоречие, а не настройка.
 from .media_helpers import get_file_type
+from .pillow_guard import bomb_guard as _bomb_guard
 from .sfw_classify import _MAX_PIXELS
 
 # Словарь `files.content_rating` — ровно тот же, что у WD-пути и у источников;
@@ -470,34 +471,39 @@ def _decode_bounded(path: str, side: int, *, white_alpha: bool):
     """
     from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = None  # решение принимаем сами, выше
     cap = side * _PRE_RESIZE_FACTOR
-    with Image.open(path) as raw:
-        width, height = raw.size
-        if width <= 0 or height <= 0:
-            raise _TooLarge('empty_dimensions')
-        if width * height > _MAX_PIXELS:
-            raise _TooLarge('too_large')
-        with contextlib.suppress(Exception):
-            raw.draft('RGB', (cap, cap))
+    with _bomb_guard():
+        try:
+            with Image.open(path) as raw:
+                width, height = raw.size
+                if width <= 0 or height <= 0:
+                    raise _TooLarge('empty_dimensions')
+                if width * height > _MAX_PIXELS:
+                    raise _TooLarge('too_large')
+                with contextlib.suppress(Exception):
+                    raw.draft('RGB', (cap, cap))
 
-        has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
-            raw.mode == 'P' and 'transparency' in raw.info
-        )
-        if white_alpha and has_alpha:
-            rgba = raw.convert('RGBA')
-            base = Image.new('RGBA', rgba.size, (255, 255, 255, 255))
-            base.alpha_composite(rgba)
-            img = base.convert('RGB')
-        else:
-            img = raw.convert('RGB')
+                has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
+                    raw.mode == 'P' and 'transparency' in raw.info
+                )
+                if white_alpha and has_alpha:
+                    rgba = raw.convert('RGBA')
+                    base = Image.new('RGBA', rgba.size, (255, 255, 255, 255))
+                    base.alpha_composite(rgba)
+                    img = base.convert('RGB')
+                else:
+                    img = raw.convert('RGB')
 
-        if max(img.size) > cap:
-            factor = cap / max(img.size)
-            img = img.resize(
-                (max(1, round(img.size[0] * factor)), max(1, round(img.size[1] * factor))),
-                Image.BILINEAR,
-            )
+                if max(img.size) > cap:
+                    factor = cap / max(img.size)
+                    img = img.resize(
+                        (max(1, round(img.size[0] * factor)), max(1, round(img.size[1] * factor))),
+                        Image.BILINEAR,
+                    )
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            # Заголовок объявил больше бюджета Pillow — тот же отказ «слишком
+            # большой», просто от второго барьера; наружу один тип исключения.
+            raise _TooLarge('too_large') from None
     return img
 
 

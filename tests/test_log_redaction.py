@@ -39,6 +39,7 @@ _SECRET_KEY_NAMES = (
     'user_id',
     'authorization',
     'cookie',
+    'gid_token',
 )
 
 
@@ -142,3 +143,53 @@ def test_secret_is_masked_when_passed_as_a_positional_arg(captured):
     line = stream.getvalue()
     assert SECRET not in line, line
     assert 'api_key=***' in line, line
+
+
+# ── E-Hentai: `gid:token` — это креда, а не пара «ключ=значение» ─────────────
+#
+# Находка (coverage sweep, 2026-11-30): «The E-Hentai debug log passes a compound
+# identifier containing an access token, and the redaction policy recognises
+# neither the `gid_token` key nor colon-separated token values.» Ключ добавлен в
+# `_SECRET_KEYS` (см. выше), а сам call site логирует только числовой gid —
+# поэтому утечка невозможна ни по имени ключа, ни по значению.
+
+
+def test_colon_separated_token_inside_a_string_is_not_recognised_as_a_pair(captured):
+    """Почему одного regex мало: `gid:token` не содержит `key=value` вовсе."""
+    stream, _ = captured
+    log = logging_setup.get_logger('app.test.redaction')
+    log.info('[EHentai] fetch', gid_token=f'12345:{SECRET}')
+
+    line = stream.getvalue()
+    assert SECRET not in line, line
+    assert '***' in line, line
+
+
+def test_ehentai_gallery_log_carries_the_numeric_gid_and_no_token(captured, monkeypatch):
+    """Строка лога production-call-site: `gid=12345`, токена в ней нет."""
+    import asyncio
+
+    import httpx
+
+    from backends import api_raw
+
+    gid, token = '12345', 'deadbeefcafe1234'
+
+    def _answer(request):
+        return httpx.Response(200, json={'gmetadata': [{'gid': int(gid), 'tags': ['language:russian']}]})
+
+    real_client = httpx.AsyncClient
+
+    def _factory(*args, **kwargs):  # proxy kwargs are still spread by production code
+        return real_client(transport=httpx.MockTransport(_answer), **kwargs)
+
+    monkeypatch.setattr(api_raw, 'log', logging_setup.get_logger('test.ehentai.call_site'))
+    monkeypatch.setattr(httpx, 'AsyncClient', _factory)
+
+    result = asyncio.run(api_raw.ApiRawBackend()._fetch_ehentai(f'{gid}:{token}', {}))
+
+    assert 'russian' in result['tags'], result
+    line = captured[0].getvalue()
+    assert f'gid={gid}' in line, line
+    assert token not in line, line
+    assert f'{gid}:{token}' not in line, line

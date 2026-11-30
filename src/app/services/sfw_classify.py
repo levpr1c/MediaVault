@@ -41,6 +41,7 @@ import urllib.request
 from .. import config as _config
 from ..logging_setup import get_logger
 from . import nsfw_tags
+from .pillow_guard import bomb_guard as _bomb_guard
 
 log = get_logger(__name__)
 
@@ -355,32 +356,38 @@ def _prepare_image(path: str, side: int):
     import numpy as np
     from PIL import Image
 
-    Image.MAX_IMAGE_PIXELS = None  # решение принимаем сами, ниже
-    with Image.open(path) as raw:
-        width, height = raw.size
-        if width <= 0 or height <= 0:
-            raise _TooLarge('empty_dimensions')
-        if width * height > _MAX_PIXELS:
-            raise _TooLarge('too_large')
-        # JPEG умеет отдать уменьшенную версию, не декодируя полный кадр: это не
-        # оптимизация ради скорости, а второй рубеж по памяти.
-        with contextlib.suppress(Exception):
-            raw.draft('RGB', (side, side))
+    with _bomb_guard():
+        try:
+            with Image.open(path) as raw:
+                width, height = raw.size
+                if width <= 0 or height <= 0:
+                    raise _TooLarge('empty_dimensions')
+                if width * height > _MAX_PIXELS:
+                    raise _TooLarge('too_large')
+                # JPEG умеет отдать уменьшенную версию, не декодируя полный кадр: это не
+                # оптимизация ради скорости, а второй рубеж по памяти.
+                with contextlib.suppress(Exception):
+                    raw.draft('RGB', (side, side))
 
-        longest = max(raw.size)
-        scale = side / longest if longest > side else 1.0
-        target = (max(1, round(raw.size[0] * scale)), max(1, round(raw.size[1] * scale)))
+                longest = max(raw.size)
+                scale = side / longest if longest > side else 1.0
+                target = (max(1, round(raw.size[0] * scale)), max(1, round(raw.size[1] * scale)))
 
-        has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
-            raw.mode == 'P' and 'transparency' in raw.info
-        )
-        if has_alpha:
-            small = raw.convert('RGBA').resize(target, Image.BICUBIC)
-            base = Image.new('RGBA', target, (255, 255, 255, 255))
-            base.alpha_composite(small)
-            img = base.convert('RGB')
-        else:
-            img = raw.convert('RGB').resize(target, Image.BICUBIC)
+                has_alpha = raw.mode in ('RGBA', 'LA', 'PA') or (
+                    raw.mode == 'P' and 'transparency' in raw.info
+                )
+                if has_alpha:
+                    small = raw.convert('RGBA').resize(target, Image.BICUBIC)
+                    base = Image.new('RGBA', target, (255, 255, 255, 255))
+                    base.alpha_composite(small)
+                    img = base.convert('RGB')
+                else:
+                    img = raw.convert('RGB').resize(target, Image.BICUBIC)
+        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
+            # Заголовок объявил больше самого бюджета гарда — это тот же случай
+            # «слишком большой», только отказал второй барьер. Один тип исключения
+            # наружу, чтобы вызывающий не различал, какой из двух порогов сработал.
+            raise _TooLarge('too_large') from None
 
     canvas = Image.new('RGB', (side, side), (255, 255, 255))
     canvas.paste(img, ((side - img.size[0]) // 2, (side - img.size[1]) // 2))

@@ -25,8 +25,26 @@ from app.config import _DB_PATH
 from app.tasks.tagfetch_comics_enrich import _comics_enrich_metadata_bg
 
 
+@pytest.fixture(autouse=True)
+def _isolated_media_dir(tmp_path, monkeypatch):
+    """Every write in this file goes under `tmp_path`, never the repo root.
+
+    `_media_dir()` reads the LIVE `state.settings`, and the suite shares one
+    settings object: any earlier test that mutated `media_dir` without restoring
+    it leaves `''` here, and then `os.makedirs('Comics/…')` lands in the working
+    directory. That is exactly how a stray `Comics/` tree appeared next to
+    `pyproject.toml`. `monkeypatch.setitem` restores the previous value.
+    """
+    monkeypatch.setitem(app_state.settings, 'media_dir', str(tmp_path))
+    yield
+
+
 def _media_dir() -> str:
-    return str(app_state.settings['media_dir'])
+    media = str(app_state.settings['media_dir'])
+    # Fail loudly instead of writing into the repository: an empty/relative
+    # `media_dir` is the state that produced a stray `Comics/` beside pyproject.
+    assert os.path.isabs(media), media
+    return media
 
 
 def _seed_comic(auth_client, rel_path: str, title: str = 'Export Test Comic') -> int:

@@ -411,6 +411,31 @@ const canSearchGallery = computed<boolean>(() => typeof props.galleryApplyFilter
 /** Where the prepared search lands. One address, the same one the wall uses. */
 const SEARCH_PATH = '/mediavault/search'
 
+/** The wall's own address — the same one the SPA is served from. */
+const GALLERY_PATH = '/mediavault/gallery'
+
+/**
+ * ── THE TWO DESTINATIONS ARE REAL ADDRESSES (2026-12-04) ────────────────────
+ * The owner asked for a middle click to open either action in a new tab, and a
+ * middle click is the browser's gesture, not ours: it only works on an `<a
+ * href>`. Both controls are therefore anchors wearing the button's own class —
+ * a plain primary click still runs the in-app action below, and every other
+ * gesture (middle click, Ctrl/Cmd+click, the context menu) is left to the
+ * browser.
+ *
+ * The gallery address carries the marked tags as `?tags=…`; the wall reads that
+ * parameter on a cold load (`use-gallery-tags-url.ts`), so the new tab opens on
+ * the same filtered wall instead of an unfiltered one. Comma separates because
+ * a tag key is one CSV element of `files.tags` and can never contain one.
+ */
+const galleryHref = computed<string>(() => {
+  const tags = selectedTags.value.map((tag) => encodeURIComponent(tag)).join(',')
+  return `${GALLERY_PATH}?tags=${tags}`
+})
+
+/** The sites search as an address: `?q=` with the marks, space-separated. */
+const sitesHref = computed<string>(() => `${SEARCH_PATH}?q=${encodeURIComponent(selectionText.value)}`)
+
 /**
  * ── «Поиск по галерее» (2026-11-22) ─────────────────────────────────────────
  * The LOCAL destination, and the one the owner actually asked for: the marks go
@@ -456,6 +481,38 @@ function runTagSearch(): void {
 /** «Снять» — forget the marks without leaving the viewer. */
 function resetSelection(): void {
   clearSelection()
+}
+
+/**
+ * A PLAIN primary click is ours; every other gesture belongs to the browser.
+ *
+ * `button !== 0` covers a synthetic click that carries another button, and the
+ * four modifier keys are the browser's own "open in a new tab/window" gestures.
+ * Returning without `preventDefault()` lets the anchor's `href` do exactly what
+ * the reader asked for — which is the whole point of the element being a link.
+ */
+function isPlainClick(event: MouseEvent): boolean {
+  return (
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  )
+}
+
+/** «Поиск по галерее»: narrow the wall behind the viewer, in place. */
+function onGalleryClick(event: MouseEvent): void {
+  if (!isPlainClick(event)) return
+  event.preventDefault()
+  runGallerySearch()
+}
+
+/** «Поиск по сайтам»: spend the marks, then leave for `?q=`. */
+function onSitesClick(event: MouseEvent): void {
+  if (!isPlainClick(event)) return
+  event.preventDefault()
+  runTagSearch()
 }
 
 /**
@@ -693,21 +750,30 @@ function handleDownload(): void {
       describes how many marks the reader is about to drop.
     -->
     <div v-if="selectionTotal > 0" class="lb-tagsel" data-testid="lightbox-tag-search">
-      <button
+      <!--
+        BOTH DESTINATIONS ARE ANCHORS, NOT BUTTONS (2026-12-04). The owner asked
+        for a middle click to open them in a new tab, and that gesture is the
+        browser's: it exists only for `<a href>`. They keep the button's class and
+        look; `onGalleryClick` / `onSitesClick` intercept ONLY a plain primary
+        click, so left click still filters the wall / leaves for `?q=` exactly as
+        before, while middle click, Ctrl/Cmd+click and the context menu get the
+        address the reader expects.
+      -->
+      <a
         v-if="canSearchGallery"
-        type="button"
         class="lb-tagsel__btn lb-tagsel__gallery"
         data-testid="lightbox-tag-search-gallery"
+        :href="galleryHref"
         :title="selectionText"
-        @click="runGallerySearch"
-      >{{ galleryLabel || copy.gallery }}</button>
-      <button
-        type="button"
+        @click="onGalleryClick"
+      >{{ galleryLabel || copy.gallery }}</a>
+      <a
         class="lb-tagsel__btn lb-tagsel__sites"
         data-testid="lightbox-tag-search-go"
+        :href="sitesHref"
         :title="selectionText"
-        @click="runTagSearch"
-      >{{ sitesLabel || copy.sites }}</button>
+        @click="onSitesClick"
+      >{{ sitesLabel || copy.sites }}</a>
       <button
         type="button"
         class="lb-tagsel__btn lb-tagsel__reset"
@@ -988,6 +1054,15 @@ function handleDownload(): void {
 }
 
 .lb-tagsel__btn {
+  /* The controls are ANCHORS since 2026-12-04 (middle click → new tab), so the
+     element's own defaults are reset here: no underline, no inline baseline, and
+     the label centred exactly as the `<button>`s had it. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  text-align: center;
+  text-decoration: none;
   border: none;
   border-radius: 6px;
   padding: 8px 12px;

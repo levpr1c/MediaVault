@@ -402,6 +402,43 @@ describe('lightbox tag search', () => {
     wrapper.unmount()
   })
 
+  /* ── THE DESTINATIONS ARE ADDRESSES (2026-12-04) ──────────────────────────
+   * The owner asked for a middle click to open either action in a new tab. A
+   * middle click is the browser's gesture and exists only for `<a href>`, so the
+   * controls must be anchors. The subtlety worth pinning is the OTHER half: a
+   * modifier click is also the browser's gesture, so it must NOT run the in-app
+   * action on its way to the new tab. */
+  it('is a real link, and only a plain primary click runs the in-app action', async () => {
+    const onNavigate = vi.fn()
+    const onApplyFilter = vi.fn()
+    const wrapper = mountPanel({ onNavigate, galleryApplyFilterFn: onApplyFilter })
+    await wrapper.findAll('.tag-chip')[0]!.trigger('click')
+    await wrapper.findAll('.tag-chip')[1]!.trigger('click')
+    await nextTick()
+
+    const gallery = wrapper.get('[data-testid="lightbox-tag-search-gallery"]')
+    const sites = wrapper.get('[data-testid="lightbox-tag-search-go"]')
+    expect(gallery.element.tagName).toBe('A')
+    expect(sites.element.tagName).toBe('A')
+    // The wall's address carries the marked keys; the sites address keeps `?q=`.
+    expect(gallery.attributes('href')).toBe('/mediavault/gallery?tags=artist_one,copyright_two')
+    expect(sites.attributes('href')).toBe(
+      '/mediavault/search?q=' + encodeURIComponent('artist_one copyright_two'),
+    )
+
+    // Ctrl/Cmd/Shift-click belong to the browser: no local action, no navigation.
+    await sites.trigger('click', { ctrlKey: true })
+    await gallery.trigger('click', { metaKey: true })
+    await gallery.trigger('click', { shiftKey: true })
+    expect(onNavigate).not.toHaveBeenCalled()
+    expect(onApplyFilter).not.toHaveBeenCalled()
+
+    // A plain primary click still does exactly what it did as a button.
+    await sites.trigger('click')
+    expect(onNavigate).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
   /* ── THE CLICK IS A MARK AND NOTHING ELSE (2026-11-22) ──────────────────
    * The owner: «Я бы не добавил Shift+click. Сделал бы две кнопки … и кнопку
    * снятия». Before this, `onTagChipClick` ran `gallerySetSearchFn` +

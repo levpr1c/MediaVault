@@ -42,6 +42,10 @@ import { useGalleryStore } from '../mediavault/stores/useGallery'
 import { countMetaTag, matchesMetaTag, metaTagKeyOf, META_TAG_KEYS } from '../mediavault/views/gallery/core/meta-tags'
 import type { GalleryFile, MediaType } from '../mediavault/views/gallery/core/types'
 import { setSelection } from '@/shared/tagSelect'
+import {
+  resetCategoryMap,
+  type TagFamily,
+} from '../mediavault/views/gallery/ui/use-gallery-sidebar-groups'
 import { cssBlock, declaration, readUi, stripComments } from './galleryCss'
 
 /* ── fixtures ───────────────────────────────────────────────────────────────
@@ -427,7 +431,10 @@ describe('selecting a META word filters the wall', () => {
     expect(input().value).toBe('')
   })
 
-  it('a TAG chip carries none of those marks, so the two are distinguishable in one row', async () => {
+  it('a TAG chip carries none of the META marks — and invents no source it does not know', async () => {
+    // The family map is empty here (no `GET /api/categories` has landed), which is
+    // the pre-fetch state. The chip must then say NOTHING about the source rather
+    // than guess a family — see the seeded case below for the other half.
     mountSearch()
     await type('landscape')
     await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
@@ -439,6 +446,37 @@ describe('selecting a META word filters the wall', () => {
     expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
     expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
     expect(chip.text()).toBe('landscape')
+  })
+
+  /*
+   * ── THE PINNED CHIP SHOWS ITS SOURCE (owner, 2026-12-04) ─────────────────
+   * He typed a tag, pressed Enter, and the chip that appeared said nothing about
+   * where the tag came from: the group heading that said `artist` belonged to the
+   * MENU, and the menu closes on the pick. The source is the taxonomy family the
+   * sidebar groups are built from — the only per-tag classification this project
+   * has (`tag_category_members`); a tag has no site of its own.
+   */
+  it('shows the tag’s source family on the pinned chip, and is still not a META row', async () => {
+    resetCategoryMap(new Map<string, TagFamily>([['landscape', 'copyright']]))
+    try {
+      mountSearch()
+      await type('landscape')
+      await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
+      await wrapper?.vm.$nextTick()
+
+      const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
+      expect(chip.find('.gsb-chip-kind').text()).toBe('copyright')
+      // The qualifier is the family, not the META word — and the row keeps its
+      // tag identity: no glyph, no `data-meta`, no «not a tag» label.
+      expect(chip.attributes('data-meta')).toBeUndefined()
+      expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
+      expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
+      expect(chip.attributes('title')).toBe('copyright')
+      // The accessible name gains the qualifier because the span is real text.
+      expect(chip.text()).toBe('landscape copyright')
+    } finally {
+      resetCategoryMap()
+    }
   })
 
   it('the chip clears it the way a tag chip does', async () => {

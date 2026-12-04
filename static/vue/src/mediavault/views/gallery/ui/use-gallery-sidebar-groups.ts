@@ -203,9 +203,14 @@ function isFamily(value: unknown): value is TagFamily {
  * Drop the cache (tests, and any future "the taxonomy changed" invalidation).
  * Mirrors the mockup's pure-module stance: `sidebarGroups` never fetches, so a test
  * seeds {@link FAMILY_OF} through this and gets a deterministic answer.
+ *
+ * The optional `next` is what makes the seed a one-liner instead of a mocked
+ * `GET /api/categories` + a settled `ensureCategoryMap()`: a suite that needs a
+ * known taxonomy (the chip's source qualifier, for one) hands the map straight
+ * in. Called with nothing it is the old drop-the-cache form.
  */
-export function resetCategoryMap(): void {
-  FAMILY_OF.value = new Map()
+export function resetCategoryMap(next: ReadonlyMap<string, TagFamily> = new Map()): void {
+  FAMILY_OF.value = next
   CATEGORIES_VERSION.value += 1
   loaded = false
   inflight = null

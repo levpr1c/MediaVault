@@ -107,6 +107,7 @@ import { useGalleryStore } from '../../../stores/useGallery'
 import { countMetaTag, metaTagKeyOf, type MetaTagKey } from '../core/meta-tags'
 import { t } from './gallery-i18n'
 import {
+  categoryMap,
   countTags,
   tagDisplayName,
   tagSuggestions,
@@ -251,6 +252,8 @@ const selectedChips = computed<
     hint: string | undefined
     icon: Component | undefined
     kind: string | undefined
+    /** Whether this row is a LIBRARY FIELD rather than one of the reader's tags. */
+    meta: boolean
     ariaLabel: string | undefined
   }[]
 >(() =>
@@ -261,12 +264,23 @@ const selectedChips = computed<
     // already words. Everything else in the row is what makes a META chip
     // VISIBLY not a tag: its own glyph, the panel's word for the kind, an
     // `aria-label` that says the same in words, and the hint as the tooltip.
+    //
+    // ── A REAL TAG SHOWS ITS SOURCE (2026-12-04) ───────────────────────────
+    // The owner's report: a tag picked from this menu is pinned here, and the
+    // group heading that said where it came from is gone. The source is the
+    // taxonomy family (`artist` / `copyright` / `general` / `character`) the
+    // sidebar's groups are built from, so it rides the SAME quiet qualifier a
+    // META chip uses for «Not a tag» — one row, one vocabulary. Unknown family
+    // (the map has not landed, or the tag is not in it) draws no qualifier
+    // rather than inventing one.
+    const family = meta === null ? categoryMap().get(tag) : undefined
     return {
       tag,
       label: tagDisplayName(tag),
-      hint: meta === null ? undefined : metaHint(meta),
+      hint: meta === null ? family : metaHint(meta),
       icon: meta === null ? undefined : META_ICONS[meta],
-      kind: meta === null ? undefined : t('mv.gallery.metaGroup'),
+      kind: meta === null ? family : t('mv.gallery.metaGroup'),
+      meta: meta !== null,
       ariaLabel:
         meta === null ? undefined : t('mv.gallery.metaChipLabel', { label: tagDisplayName(tag) }),
     }
@@ -610,15 +624,22 @@ onBeforeUnmount(cancelPending)
         class="gsb-chip"
         data-testid="sidebar-filter-chip"
         :data-tag="chip.tag"
-        :data-meta="chip.kind === undefined ? undefined : 'true'"
+        :data-meta="chip.meta ? 'true' : undefined"
         :title="chip.hint"
       >
         <!--
-          THE META MARK. A tag chip is a word on a wash and nothing else; a META
-          chip carries its own glyph and the panel's word for the kind, so the
-          row says «this is a library field, not one of my tags» without a colour
-          the reader has to learn. Both are `aria-hidden` — the accessible name
-          is the `aria-label` on the label span, which says it in words.
+          THE META MARK. A META chip carries its own glyph and the panel's word
+          for the kind, so the row says «this is a library field, not one of my
+          tags» without a colour the reader has to learn. Both are `aria-hidden`
+          — the accessible name is the `aria-label` on the label span, which says
+          it in words.
+
+          A REAL TAG now carries the same quiet qualifier (2026-12-04), but with
+          its SOURCE in it — the taxonomy family it was grouped under while it
+          was still a suggestion. It reuses `.gsb-chip-kind` on purpose: one
+          qualifier vocabulary in this row, so the eye does not have to tell two
+          kinds of small caps apart. `data-meta` still means exactly one thing —
+          «this is not a tag» — and a real tag never sets it.
         -->
         <component
           :is="chip.icon"
@@ -635,7 +656,7 @@ onBeforeUnmount(cancelPending)
         >{{ chip.label }}<span
           v-if="chip.kind !== undefined"
           class="gsb-chip-kind"
-        >{{ chip.kind }}</span></span>
+        >{{ ' ' + chip.kind }}</span></span>
         <button
           class="gsb-chip-x"
           type="button"

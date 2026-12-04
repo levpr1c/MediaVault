@@ -79,6 +79,7 @@ import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/s
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
 import { useGalleryTagSelection } from './use-gallery-tag-selection'
+import { useGalleryTagsUrl } from './use-gallery-tags-url'
 import {
   ensureCategoryMap,
   sidebarChipPaint,
@@ -153,6 +154,15 @@ useModalSurface({
  * in one place a reader can point at.
  */
 useGalleryTagSelection()
+
+/*
+ * ── THE FILTER IS AN ADDRESS TOO (2026-12-04) ───────────────────────────────
+ * `?tags=a,b` is what the lightbox's «Поиск по галерее» points at, so a middle
+ * click opens the same wall in a new tab. Mounted here because this panel owns
+ * the tag filter for the view's whole life (the collapse is a class, never a
+ * `v-if`), which is also why the mirror above lives here.
+ */
+useGalleryTagsUrl()
 
 /*
  * ── THIS PANEL DOES NOT KNOW ABOUT SFW MODE ANY MORE, ON PURPOSE ────────────

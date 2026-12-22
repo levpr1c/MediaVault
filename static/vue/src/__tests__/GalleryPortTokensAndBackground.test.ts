@@ -449,16 +449,15 @@ describe('gallery ui/: sidebar has no absent-header offset (Defect B)', () => {
     expect(sidebar).toMatch(/top:\s*calc\(var\(--gsb-flow-top\)\s*\+\s*var\(--gsb-inset\)\)/)
   })
 
-  it('the drawer inset dropped by the same header offset it was built from', () => {
-    // `--gsb-top` was 207px and its own comment derived it from the header:
-    // `.gv-main` at 80 + 96 + 95 (the silhouette) + 16. Remove the 80 and the
-    // same arithmetic gave 127. Since 2026-11-25 the phone has NO silhouette at
-    // all — `MobileChrome.vue` draws a compact bar — so the drawer starts under
-    // the app header itself (56px, `AppHeader.vue`) and covers that bar, exactly
-    // as the chosen frame's drawer covers its app bar.
-    const drawerTop = sidebar.match(/--gsb-top:\s*([^;]+);/)
-    expect(drawerTop, 'drawer --gsb-top must exist').not.toBeNull()
-    expect(drawerTop![1]!.trim()).toBe('calc(56px + env(safe-area-inset-top, 0px))')
+  it('the phone has NO drawer any more, and no drawer inset to derive', () => {
+    // 2026-12-08: the owner removed the phone sidebar entirely — «Side Bar
+    // мобильный должен быть убран вообще» — so the drawer's `--gsb-top` (207 →
+    // 127 → 56px + safe area) has no subject left. What replaces it is the phone
+    // bar's inline search (`MobileChrome.vue` mounts `GallerySidebarSearch.vue`),
+    // and the sidebar box is simply not drawn below the breakpoint.
+    expect(sidebar).not.toMatch(/--gsb-top:/)
+    expect(sidebar).not.toMatch(/\.gv-scrim/)
+    expect(sidebar).toMatch(/@media \(max-width: 599\.98px\)\s*\{\s*\.gv-sidebar\s*\{\s*display:\s*none;/)
   })
 
   it('caps the card against the scrollport, not the removed header offset', () => {
@@ -469,14 +468,15 @@ describe('gallery ui/: sidebar has no absent-header offset (Defect B)', () => {
     expect(sidebar).not.toMatch(/100vh\s*-\s*92px/)
   })
 
-  it('keeps the narrow-viewport contract: the drawer still replaces the column', () => {
-    // `mediavault/AGENTS.md` records a KNOWN GAP — at 360px with the sidebar
-    // open the wall is unusable. Lifting the card must not make narrow
-    // viewports worse, so the 599.98px drawer, its scrim and the 600px
-    // restatement all have to survive the edit.
+  it('keeps the narrow-viewport contract: the column disappears, never shrinks', () => {
+    // `mediavault/AGENTS.md` recorded a KNOWN GAP — at 360px with the sidebar
+    // open the wall is unusable. The drawer was one answer; the owner chose a
+    // stronger one (no sidebar at all below 600px), so the 599.98px block must
+    // still exist, must hide the box, and the 600px restatement must survive the
+    // edit unchanged.
     expect(sidebar).toMatch(/@media \(max-width: 599\.98px\)/)
-    expect(sidebar).toMatch(/\.gv-scrim\s*\{[^}]*position:\s*fixed/)
     expect(sidebar).toMatch(/@media \(max-width: 600px\)/)
+    expect(sidebar).not.toMatch(/\.gv-scrim/)
   })
 
   it('does not introduce a fixed-position or width-sniffing workaround', () => {
@@ -485,9 +485,10 @@ describe('gallery ui/: sidebar has no absent-header offset (Defect B)', () => {
     // its own breakpoint block.
     expect(sidebar).not.toMatch(/innerWidth/)
     const fixedUses = [...sidebar.matchAll(/position:\s*fixed/g)].length
-    // `.gv-scrim` + the drawer's box + the card's relative/fixed pair, all of
-    // which existed before this change.
-    expect(fixedUses, 'unexpected new position:fixed in the sidebar').toBeLessThanOrEqual(4)
+    // ZERO since 2026-12-08: the drawer and its scrim were the sheet's only
+    // fixed boxes, and the phone's sidebar is `display: none` now. Any new one is
+    // a second overlay contract on a screen that already has the filter sheet.
+    expect(fixedUses, 'no position:fixed belongs in the sidebar any more').toBe(0)
   })
 })
 

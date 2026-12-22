@@ -116,8 +116,19 @@ const _getTagCategoryNameFn = props.getTagCategoryNameFn || (() => '')
 
 /* ─── Type-cast wrappers for sub-components ─── */
 const toolbarDownloadLabelFn = props.downloadLabelFn as ((file: Record<string, unknown>) => string) | null
-/** Wrapper to satisfy LightboxPanel's expected onDownload prop type */
-const panelOnDownload = props.onDownload ?? undefined
+/**
+ * Wrapper to satisfy LightboxPanel's expected onDownload prop type.
+ *
+ * A COMPUTED, not a setup-time const. The singleton in `lightbox/mount.ts`
+ * mounts this component ONCE, with `onDownload: null` (nothing is open yet);
+ * `window.Lb.open(index, data, { onDownload })` writes the callback into the
+ * reactive state afterwards. A captured `props.onDownload` therefore stayed
+ * `undefined` for the app's whole lifetime — the photo pane never rendered its
+ * download control in ANY singleton caller, mobile search included. Reading
+ * through the reactive prop makes the control appear on the same tick the
+ * opener supplies the callback (owner report 2026-12-06).
+ */
+const panelOnDownload = computed(() => props.onDownload ?? undefined)
 
 /* ───────── Provide (root-level) ───────── */
 provideMediaUrl(_mediaUrlFn)

@@ -229,7 +229,7 @@ describe('chrome · the gallery grew NO second header', () => {
     expect(panel!.getAttribute('data-testid')).toBe('sidebar-panel')
   })
 
-  it('the sidebar holds exactly the scrim and the panel — nothing else in flow', () => {
+  it('the sidebar holds exactly the panel — the drawer scrim is gone', () => {
     mountView()
 
     const sidebar = root().querySelector('.gv-sidebar')!
@@ -239,13 +239,15 @@ describe('chrome · the gallery grew NO second header', () => {
     // and the filter would keep all of them — a green assertion of nothing.
     // Which of the two is the fixed one is therefore asserted from the sheet,
     // which is the only place the declaration exists.
-    expect([...sidebar.children].map((child) => child.className)).toEqual(['gv-scrim', 'gv-panel'])
+    // ONE child since 2026-12-08. The scrim belonged to the phone drawer, and the
+    // phone has no sidebar any more — the bar owns the tag search inline.
+    expect([...sidebar.children].map((child) => child.className)).toEqual(['gv-panel'])
 
     const panel = root().querySelector('.gv-panel')!
     const first = panel.firstElementChild!
     expect(first.querySelector('[data-testid="sidebar-search"]')).not.toBeNull()
-    expect(cssBlock(readUi('GallerySidebar.css'), '.gv-scrim')).toMatch(/position:\s*fixed/)
     expect(cssBlock(readUi('GallerySidebar.css'), '.gv-panel')).not.toMatch(/position:\s*fixed/)
+    expect(readUi('GallerySidebar.css')).not.toMatch(/gv-scrim/)
   })
 
   it('the collapse state is still a real store value the panel reflects', () => {

@@ -57,3 +57,80 @@ export function scrollParentOf(from: HTMLElement | null): HTMLElement | null {
   }
   return null
 }
+
+/**
+ * ── THE DOCUMENT IS A SCROLL CONTAINER TOO (2026-12-08) ──────────────────────
+ * `scrollParentOf` only ever returns an ELEMENT. That was the whole story while
+ * the shell was `.mv-shell { height: 100vh }` with `.mv-main { overflow-y: auto }`:
+ * the page never scrolled, so the element walk always found the box.
+ *
+ * On a PHONE it no longer is, and it must not be. Owner: «я скроллю просто
+ * страницу галерею, и у меня не убирается нижняя панель [браузера]… надо, чтобы
+ * когда страница закончилась, убиралась панель». Chrome/Safari collapse their
+ * retractable toolbar on the DOCUMENT's scroll only — an inner `overflow-y: auto`
+ * box that wraps the whole page keeps it pinned forever. So the phone shell lets
+ * the document scroll (`MediaVaultApp.vue`), the element walk finds nothing, and
+ * every consumer of this module (chrome autohide, the pager's scroll-to-top, the
+ * wall's warm gate, the comics catalog) has to work against `window` instead.
+ *
+ * ── ONE SHAPE FOR BOTH, SO NO CALLER BRANCHES ───────────────────────────────
+ * The union is hidden behind three questions each consumer already asks: where am
+ * I, go to the top, tell me when it moves. `subscribe` returns its own
+ * unsubscribe, so the hooks keep their symmetric mount/unmount shape.
+ */
+export interface ScrollSource {
+  /** Current vertical offset of the scrolling viewport. */
+  readonly scrollTop: () => number
+  /** Put the beginning of the content at the top of the scrollport. */
+  readonly reset: () => void
+  /** Listen for movement; the returned function detaches exactly this listener. */
+  readonly subscribe: (onScroll: () => void) => () => void
+}
+
+function elementSource(element: HTMLElement): ScrollSource {
+  return {
+    scrollTop: () => element.scrollTop,
+    reset: () => {
+      element.scrollTop = 0
+    },
+    subscribe: (onScroll) => {
+      element.addEventListener('scroll', onScroll, { passive: true })
+      return () => element.removeEventListener('scroll', onScroll)
+    },
+  }
+}
+
+/**
+ * The document's own scrollport. `document.scrollingElement` is the element the
+ * browser actually moves (`<html>` in standards mode), but the EVENT a listener
+ * must use is the window's: scroll events do not bubble, and the document's is
+ * dispatched at the window, not at `<html>`.
+ */
+function documentSource(): ScrollSource | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null
+  const scrolling = (document.scrollingElement as HTMLElement | null) ?? document.documentElement
+  return {
+    scrollTop: () => (typeof window.scrollY === 'number' ? window.scrollY : scrolling.scrollTop),
+    reset: () => {
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+      } catch {
+        scrolling.scrollTop = 0
+      }
+    },
+    subscribe: (onScroll) => {
+      window.addEventListener('scroll', onScroll, { passive: true })
+      return () => window.removeEventListener('scroll', onScroll)
+    },
+  }
+}
+
+/**
+ * Whatever actually scrolls `from`: the nearest element scroller, else the
+ * document, else `null` when there is nothing to listen to at all.
+ */
+export function scrollSourceOf(from: HTMLElement | null): ScrollSource | null {
+  const element = scrollParentOf(from)
+  if (element !== null) return elementSource(element)
+  return documentSource()
+}

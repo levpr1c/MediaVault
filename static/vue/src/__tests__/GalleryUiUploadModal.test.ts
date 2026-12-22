@@ -1,0 +1,223 @@
+/**
+ * GUARD — the upload dialog (2026-12-08).
+ *
+ * ── WHAT THIS SUITE CAN AND CANNOT SEE ───────────────────────────────────────
+ * happy-dom has no layout engine and resolves no CSS, so NOTHING here asserts what
+ * a browser paints. What it asserts is the SOURCE and the WIRING: that the dialog
+ * exists with the two panes the owner asked for, that picking a file uploads it
+ * exactly once, that the tag hand-off posts to the endpoint the backend exposes,
+ * and that the stylesheet still obeys the gallery's own house rules (the 44px
+ * phone floor, the spacing ladder, the one focus ring, no width sniffing).
+ *
+ * ── WHY THE FETCH DOUBLE, AND WHAT IT PROVES ─────────────────────────────────
+ * The upload is automatic (picking a file is the act), so the only way to prove
+ * "the file became a library row" without a server is to answer `POST
+ * /api/admin/upload` with the shape the backend returns. The double answers by
+ * URL, so the copy step can be asserted separately — it must hit
+ * `/api/admin/upload/tags`, not `/api/save_file`, because the latter is `admin`
+ * only while tag editing is the `tag` permission.
+ */
+
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/* The remote search is replaced, not exercised: this suite is about the MODAL's
+ * wiring, and `useSearch` has its own suites. The double is a module singleton so
+ * a test can seed `pageItems` and the component sees it — the same object every
+ * call, exactly like the real hook's block cache. */
+vi.mock('../mediavault/hooks/useSearch', () => {
+  const state = {
+    query: ref(''),
+    pageItems: ref<unknown[]>([]),
+    loading: ref(false),
+    error: ref<string | null>(null),
+    search: () => undefined,
+    setSelectedSites: () => undefined,
+    setPageSize: () => undefined,
+  }
+  return { useSearch: () => state }
+})
+
+import { useSearch } from '../mediavault/hooks/useSearch'
+import UploadModal from '../mediavault/views/gallery/ui/UploadModal.vue'
+
+const UI_DIR = join(__dirname, '..', 'mediavault', 'views', 'gallery', 'ui')
+
+/** The shape `POST /api/admin/upload` returns (`LibraryUploadResult`). */
+const UPLOADED = {
+  path: 'gallery/2026/12/pic.png',
+  name: 'pic.png',
+  type: 'image',
+  size: 2048,
+  width: 640,
+  height: 480,
+}
+
+let wrapper: VueWrapper | null = null
+let fetchSpy: ReturnType<typeof vi.fn>
+const originalFetch = globalThis.fetch
+const originalCreate = URL.createObjectURL
+const originalRevoke = URL.revokeObjectURL
+
+function jsonResponse(body: unknown, ok = true): Response {
+  return {
+    ok,
+    status: ok ? 200 : 400,
+    json: async () => body,
+  } as unknown as Response
+}
+
+function mountModal(open = true): VueWrapper {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  wrapper = mount(UploadModal, {
+    props: { open },
+    attachTo: document.body,
+    global: { plugins: [pinia] },
+  })
+  return wrapper
+}
+
+/** The shell payload `shared/perms` reads — admin owns `download`. */
+function seedShell(role = 'admin', permissions = '{}'): void {
+  document.body.innerHTML = `<div id="app" data-role="${role}" data-permissions='${permissions}'></div>`
+}
+
+beforeEach(() => {
+  seedShell()
+  fetchSpy = vi.fn(async (url: string) => {
+    if (String(url).includes('/api/admin/upload/tags')) return jsonResponse({ ok: true })
+    if (String(url).includes('/api/admin/upload')) return jsonResponse(UPLOADED)
+    return jsonResponse({})
+  })
+  globalThis.fetch = fetchSpy as unknown as typeof fetch
+  URL.createObjectURL = vi.fn(() => 'blob:preview')
+  URL.revokeObjectURL = vi.fn()
+})
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+  globalThis.fetch = originalFetch
+  URL.createObjectURL = originalCreate
+  URL.revokeObjectURL = originalRevoke
+  document.body.innerHTML = ''
+})
+
+describe('upload dialog · structure', () => {
+  it('mounts a dialog with both panes and no second header landmark', () => {
+    const view = mountModal()
+    expect(view.find('dialog.up').exists()).toBe(true)
+    expect(view.find('.up__left').exists()).toBe(true)
+    expect(view.find('.up__right').exists()).toBe(true)
+    // The gallery's chrome contract: no `<header>` anywhere in its tree. The
+    // dialog's head is a flex div for exactly this reason.
+    expect(view.find('header').exists()).toBe(false)
+  })
+
+  it('offers a media-only picker, because the server whitelist is media-only', () => {
+    const view = mountModal()
+    const accept = view.find('input[type="file"]').attributes('accept') ?? ''
+    expect(accept).toContain('image/')
+    expect(accept).toContain('video/')
+  })
+
+  it('gates the picker on the `download` permission the endpoint enforces', () => {
+    document.body.innerHTML = `<div id="app" data-role="user" data-permissions='{"download":false}'></div>`
+    const view = mountModal()
+    expect(view.find('input[type="file"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('opens the tag hand-off disabled until a source row is chosen', () => {
+    const view = mountModal()
+    // No file, no row: the button exists only once a row is picked.
+    expect(view.find('[data-testid="upload-copy-tags"]').exists()).toBe(false)
+  })
+})
+
+describe('upload dialog · wiring', () => {
+  async function pickFile(view: VueWrapper): Promise<void> {
+    const input = view.find('input[type="file"]')
+    const file = new File(['x'], 'pic.png', { type: 'image/png' })
+    Object.defineProperty(input.element, 'files', { value: [file], configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+  }
+
+  function uploadCalls(): string[] {
+    return fetchSpy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((u) => u.includes('/api/admin/upload'))
+  }
+
+  it('uploads the chosen file once, automatically', async () => {
+    const view = mountModal()
+    await pickFile(view)
+
+    expect(uploadCalls()).toEqual(['/api/admin/upload'])
+    expect(view.find('.up__status').attributes('data-phase')).toBe('done')
+    expect(view.text()).toContain('pic.png')
+  })
+
+  it('posts the copied tags to /api/admin/upload/tags, never /api/save_file', async () => {
+    const view = mountModal()
+    await pickFile(view)
+
+    // The modal renders whatever the search hook holds; a picked row is what
+    // unlocks the hand-off. Seed the singleton the component reads.
+    const s = useSearch() as unknown as { pageItems: { value: unknown[] } }
+    s.pageItems.value = [{ id: 1, _source: 'r34', tags: ['alpha', 'beta'] }]
+    await view.vm.$nextTick()
+    const rowButton = view.find('.up__result')
+    expect(rowButton.exists()).toBe(true)
+    await rowButton.trigger('click')
+
+    const button = view.find('[data-testid="upload-copy-tags"]')
+    expect(button.exists()).toBe(true)
+    expect(button.attributes('disabled')).toBeUndefined()
+
+    await button.trigger('click')
+    await flushPromises()
+
+    const urls = fetchSpy.mock.calls.map((c) => String(c[0]))
+    expect(urls).toContain('/api/admin/upload/tags')
+    expect(urls).not.toContain('/api/save_file')
+    const tagsCall = fetchSpy.mock.calls.find((c) =>
+      String(c[0]).includes('/api/admin/upload/tags'),
+    )
+    const body = JSON.parse(String((tagsCall?.[1] as RequestInit | undefined)?.body))
+    expect(body.path).toBe(UPLOADED.path)
+    expect(body.tags).toBe('alpha,beta')
+  })
+})
+
+describe('upload dialog · the stylesheet obeys the gallery house rules', () => {
+  const css = readFileSync(join(UI_DIR, 'UploadModal.css'), 'utf8')
+
+  it('keeps the phone controls at the 44px floor', () => {
+    // The picker, the search field, the go button and the close plate.
+    const phone = css.slice(css.indexOf('@media (max-width: 599.98px)'))
+    expect(phone).toContain('width: 44px')
+    expect(phone).toContain('height: 44px')
+  })
+
+  it('spends only ladder numbers on rhythm (no 14/18/28/34)', () => {
+    // The project ladder is 4,8,12,16,20,24,32,40,48 (+6). Negative values are
+    // the visually-hidden idiom (`margin: -1px`), not rhythm, and borders are
+    // not spacing at all — both are excluded rather than retro-allowed.
+    const allowed = new Set([0, 2, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48])
+    const offenders = [...css.matchAll(/(?:gap|padding|margin(?:-[\w-]+)?)\s*:\s*([^;]+)/g)]
+      .flatMap((m) => [...String(m[1]).matchAll(/(?<![\d.-])(\d+)px/g)].map((x) => Number(x[1])))
+      .filter((n) => !allowed.has(n))
+    expect(offenders, 'off-ladder spacing in UploadModal.css').toEqual([])
+  })
+
+  it('never sniffs the viewport in JS', () => {
+    const vue = readFileSync(join(UI_DIR, 'UploadModal.vue'), 'utf8')
+    expect(vue).not.toContain('window.innerWidth')
+  })
+})

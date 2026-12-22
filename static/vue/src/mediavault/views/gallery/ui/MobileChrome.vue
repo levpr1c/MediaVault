@@ -8,8 +8,9 @@
 // eight-group row is a horizontal scroller whose tail (SITE, SORT, PER PAGE) a
 // finger can never reach. The owner chose the second frame of
 // `mobile-gallery-variants.html` §«Чем заменить notch»: a two-row bar — search +
-// filters, then a chip row — with the filter groups in a sheet and the tag panel
-// in a drawer. This component IS that frame.
+// filters, then a chip row — with the filter groups in a sheet. This component IS
+// that frame. The tag panel is NOT a drawer on a phone any more (2026-12-08): the
+// bar owns the tag search inline, and `GallerySidebar.vue` is desktop-only.
 //
 // ── THE BREAKPOINT IS A MEDIA QUERY, NOT A WIDTH READ ────────────────────────
 // `GalleryView.vue` mounts this on `useGalleryMobileView()`'s
@@ -42,33 +43,51 @@
 // so none of that is re-implemented (`navigation-drawer` applies the same rule to
 // a drawer: use the element that already carries the modality). But "natively" is
 // a browser promise only: the suite's DOM implements `showModal()` as
-// `setAttribute('open')`, and the drawer on this same screen is not a `<dialog>`
-// at all. So BOTH surfaces call `shared/modal/useModalSurface.ts` — one contract
-// for inert, Tab, Escape and the Back marker — with the native dialog as this
-// surface's container. The sheet only mounts the SAME `SettingsToolbar` the
-// desktop row is, with `variant="sheet"`, so the page-size setting keeps its ONE
-// owner in source and on a phone.
+// `setAttribute('open')`. So this surface calls `shared/modal/useModalSurface.ts`
+// — one contract for inert, Tab, Escape and the Back marker — with the native
+// dialog as its container. (The phone's second overlay, the tag drawer, is GONE as
+// of 2026-12-08; the sheet is the only modal on this screen.) The sheet only
+// mounts the SAME `SettingsToolbar` the desktop row is, with `variant="sheet"`, so
+// the page-size setting keeps its ONE owner in source and on a phone.
 //
-// ── THE SEARCH FIELD IS AN ENTRY POINT, NOT A SECOND BOX ────────────────────
-// There is no second `<input>`: `GallerySidebarSearch.vue` hard-codes its listbox
-// id and is documented as "one search block". The bar's field is the affordance
-// the chosen frame draws — pressing it opens the drawer and focuses the existing
-// field. Two inputs bound to one query would be the split brain that block exists
-// to prevent.
+// ── THE SEARCH FIELD IS THE REAL FIELD (2026-12-08) ─────────────────────────
+// This bar used to draw a fake field that opened the LEFT DRAWER and focused the
+// sidebar's input. The owner removed the drawer entirely: «есть табло "поиск
+// тега", нажимаю — появляется клавиатура … а если хочу видеть популярные теги —
+// из этого табло поиска выпадает менюшка с популярными тегами, которые можно
+// скроллить. Side Bar мобильный должен быть убран вообще».
+//
+// So the bar mounts `GallerySidebarSearch.vue` ITSELF — the one search block, with
+// its debounce, its suggestion menu and its filter chips — instead of a button
+// that reached for a copy of it in a drawer that no longer exists. The sidebar is
+// not mounted below 600px (`GallerySidebar.vue` gates its search block on the same
+// media query), so there is exactly ONE input and one listbox id in the DOM at any
+// width. The filter button rides the field's own row through the block's
+// `row-tail` slot, so the row still reads «search + filters» as the chosen frame
+// draws it.
 
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
-import { PhList, PhMagnifyingGlass, PhSlidersHorizontal } from '@phosphor-icons/vue'
+import { computed, ref, useTemplateRef } from 'vue'
+import { PhSlidersHorizontal, PhUploadSimple } from '@phosphor-icons/vue'
 
 import type { KindFilter } from '../core/store/prefs'
 import { KIND_FILTERS, useGalleryStore } from '../../../stores/useGallery'
+import { can, readShellPerms } from '@/shared/perms'
 import { useModalSurface } from '@/shared/modal/useModalSurface'
+import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import SettingsToolbar from './SettingsToolbar.vue'
 import { t } from './gallery-i18n'
 import { useGalleryChromeAutohide } from './use-gallery-chrome-autohide'
-import { useGallerySidebarToggle } from './use-gallery-sidebar-toggle'
 
 const store = useGalleryStore()
-const { open: sidebarOpen, toggle: toggleSidebar } = useGallerySidebarToggle()
+
+/**
+ * The upload door. The modal lives in `GalleryView.vue`, so the bar only ASKS for
+ * it — one owner of open/closed, one modal instance at any width. Front-gated on
+ * the same `download` permission the endpoint enforces; `readShellPerms` fails
+ * closed, so a session without the permission never sees the control.
+ */
+const emit = defineEmits<{ upload: [] }>()
+const canUpload = computed<boolean>(() => can(readShellPerms(), 'download'))
 
 /**
  * The direction-aware bar, from the desktop chrome's own hook. Destructured
@@ -141,18 +160,6 @@ function showComics(): void {
 const sheetOpen = ref(false)
 const sheetEl = useTemplateRef<HTMLDialogElement>('sheet')
 
-/** Open the drawer and put the caret in its one search field. */
-async function openSearch(): Promise<void> {
-  if (!sidebarOpen.value) toggleSidebar()
-  // The drawer flips `visibility` with no delay on open (`GallerySidebar.css`), so
-  // the field is focusable on the tick after the state change. `preventScroll`
-  // keeps the focus from being used as a scroll request.
-  await nextTick()
-  document
-    .querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')
-    ?.focus({ preventScroll: true })
-}
-
 function openSheet(): void {
   if (sheetEl.value === null) return
   sheetOpen.value = true
@@ -203,57 +210,47 @@ useModalSurface({
     :data-motion="reduceMotion ? 'reduce' : undefined"
   >
     <div class="gvm__bar" role="group" :aria-label="t('mv.gallery.toolbarLabel')">
-      <div class="gvm__row">
-        <button
-          class="gvm__icon"
-          type="button"
-          data-testid="mobile-drawer-toggle"
-          :aria-expanded="sidebarOpen"
-          aria-controls="gv-sidebar-panel"
-          :aria-label="t('mv.gallery.tagsTitle')"
-          @click="toggleSidebar()"
-        >
-          <PhList :size="20" aria-hidden="true" focusable="false" />
-        </button>
+      <div class="gvm__row gvm__row--search">
+        <!--
+          THE ONE SEARCH BLOCK, mounted here on a phone. Its field is a real
+          `<input>` (tap → keyboard) and its suggestion menu drops out of the
+          field itself — the popular tags, scrollable. See the header.
 
-        <button
-          class="gvm__field"
-          type="button"
-          data-testid="mobile-search"
-          :aria-label="t('mv.gallery.searchLabel')"
-          @click="openSearch"
-        >
-          <PhMagnifyingGlass :size="16" aria-hidden="true" focusable="false" />
-          <span class="gvm__field-text">{{ t('mv.gallery.searchPlaceholder') }}</span>
-        </button>
+          `data-testid="mobile-search"` is on the wrapper so a probe for "the
+          phone's search affordance" keeps finding it after the fake button it
+          used to name went away; the input inside is still `sidebar-search`.
+        -->
+        <GallerySidebarSearch class="gvm__search" data-testid="mobile-search">
+          <template #row-tail>
+            <!-- THE GAP `All` HIDES — see `hiddenByAll` above. It rides the CONTROL
+                 row, immediately before the filter button: that button is where the
+                 folder axis opens on a phone, so the number stands next to the
+                 control that changes it. A chip row gets wrapped by its own contract
+                 (six chips do not fit 340px), and a lone chip on a second line is
+                 50px of chrome this row does not spend. -->
+            <button
+              v-if="hiddenByAll > 0"
+              class="gvm__chip gvm__chip--gap"
+              type="button"
+              data-testid="mobile-coverage"
+              :aria-label="hiddenByAllLabel"
+              @click="showComics"
+            ><span aria-hidden="true">+{{ hiddenByAll }}</span></button>
 
-        <!-- THE GAP `All` HIDES — see `hiddenByAll` above. It rides the CONTROL
-             row, immediately before the filter button: that button is where the
-             folder axis opens on a phone, so the number stands next to the
-             control that changes it. A chip row gets wrapped by its own contract
-             (six chips do not fit 340px), and a lone chip on a second line is
-             50px of chrome this row does not spend. -->
-        <button
-          v-if="hiddenByAll > 0"
-          class="gvm__chip gvm__chip--gap"
-          type="button"
-          data-testid="mobile-coverage"
-          :aria-label="hiddenByAllLabel"
-          @click="showComics"
-        ><span aria-hidden="true">+{{ hiddenByAll }}</span></button>
-
-        <button
-          class="gvm__icon gvm__icon--accent"
-          type="button"
-          data-testid="mobile-filters"
-          aria-haspopup="dialog"
-          aria-controls="gvm-filters"
-          :aria-expanded="sheetOpen"
-          :aria-label="t('mv.gallery.filtersTitle')"
-          @click="toggleSheet"
-        >
-          <PhSlidersHorizontal :size="20" aria-hidden="true" focusable="false" />
-        </button>
+            <button
+              class="gvm__icon gvm__icon--accent"
+              type="button"
+              data-testid="mobile-filters"
+              aria-haspopup="dialog"
+              aria-controls="gvm-filters"
+              :aria-expanded="sheetOpen"
+              :aria-label="t('mv.gallery.filtersTitle')"
+              @click="toggleSheet"
+            >
+              <PhSlidersHorizontal :size="20" aria-hidden="true" focusable="false" />
+            </button>
+          </template>
+        </GallerySidebarSearch>
       </div>
 
       <!-- THE CHIP ROW. The page readout is OF THE IMAGE in the frame: a span, not a
@@ -283,6 +280,22 @@ useModalSurface({
           :aria-label="t('mv.gallery.toolbarMore')"
           @click="openSheet"
         >+{{ moreGroupCount }}</button>
+
+        <!-- THE UPLOAD DOOR, IN THE CHIP ROW rather than the control row: the
+             control row's width is the search field's, and a second icon button
+             there would shrink the field a reader types into. This row's contract
+             is already to wrap, so a 44px plate costs one line only when the row
+             is genuinely out of room. -->
+        <button
+          v-if="canUpload"
+          class="gvm__chip gvm__chip--icon"
+          type="button"
+          data-testid="mobile-upload"
+          :aria-label="t('mv.gallery.uploadTitle')"
+          @click="emit('upload')"
+        >
+          <PhUploadSimple :size="18" aria-hidden="true" focusable="false" />
+        </button>
       </div>
     </div>
   </div>

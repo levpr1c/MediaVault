@@ -113,6 +113,39 @@ const navLinks: NavLink[] = [
   min-width: 0;
 }
 
+/*
+ * ── THE PHONE SCROLLS THE DOCUMENT, NOT A BOX (2026-12-08) ──────────────────
+ * Owner: «я скроллю просто страницу галерею, и у меня как бы не убирается нижняя
+ * панель [браузера]… надо, чтобы когда страница закончилась, убиралась панель».
+ *
+ * A retractable browser toolbar (Chrome Android, Safari iOS) collapses on the
+ * DOCUMENT's own scroll and on nothing else. This shell is `height: 100vh` with
+ * `.mv-main { overflow-y: auto }` — the page itself never scrolls, so the toolbar
+ * stayed pinned for the whole session no matter how far the wall went. Below the
+ * phone breakpoint the shell therefore stops being a viewport-sized box and lets
+ * the document grow: `.mv-main` stops clipping, `.mv-shell` takes its content's
+ * height and never less than the visual viewport (`dvh`, `svh` fallback), and the
+ * browser gets the scroll it watches.
+ *
+ * The consumers of "which box scrolls" already follow this — `scroll-container.ts`
+ * returns the element scroller OR the document, and the chrome autohide, the
+ * pager's scroll-to-top, the wall's warm gate and the comics catalog all read it
+ * through `scrollSourceOf`. Desktop is untouched: above 599.98px `.mv-main` is
+ * still the one scroller.
+ */
+@media (max-width: 599.98px) {
+  .mv-shell {
+    height: auto;
+    min-height: 100svh;
+    min-height: 100dvh;
+  }
+
+  .mv-main {
+    flex: 0 0 auto;
+    overflow-y: visible;
+  }
+}
+
 /* ── Слот #nav: навигация Галерея | Комиксы | Поиск (стили слот-контента
    живут здесь; отступ/группировку даёт .app-nav в AppHeader) ── */
 .mv-nav-link {

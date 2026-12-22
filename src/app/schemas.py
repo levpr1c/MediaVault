@@ -161,6 +161,23 @@ class UploadResult(BaseModel):
     name: str = ''
 
 
+class LibraryUploadResult(BaseModel):
+    """One file added to the media library (`POST /api/admin/upload`).
+
+    `path` is RELATIVE to `media_dir`, because that is the key every other
+    endpoint (`/api/media`, `/api/fileinfo`, `/api/save_file`) takes. The
+    dimensions come back so the upload modal can size its preview before the
+    thumbnail cache exists for the new file.
+    """
+    path: str = ''
+    name: str = ''
+    folder: str = ''
+    type: str = 'image'
+    size: int = 0
+    width: int = 0
+    height: int = 0
+
+
 class TagsMutateResult(BaseModel):
     ok: bool = True
     tags: str = ''

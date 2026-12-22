@@ -106,9 +106,12 @@ describe('auto-hide · the component and its hook', () => {
   })
 
   it('finds the scroller by reading computed overflow, and never by width or class name', () => {
-    expect(HOOK).toContain('overflowY')
-    expect(HOOK).toContain("addEventListener('scroll', onScroll, { passive: true })")
-    expect(HOOK).toContain("removeEventListener('scroll', onScroll)")
+    // Since 2026-12-08 the walk lives in `scroll-container.ts` and this hook asks
+    // it one question (`scrollSourceOf`), so the phone's DOCUMENT scroller and the
+    // desktop's element scroller are the same code path here.
+    expect(HOOK).toContain('scrollSourceOf(')
+    expect(HOOK).toContain('source.subscribe(onScroll)')
+    expect(HOOK).toContain('unsubscribe?.()')
     // Naming the shell's container would hard-code a class the gallery does not own;
     // sniffing the viewport is banned project-wide and asserted absent by 12 suites.
     // Read as CODE: this file's prose names both in order to forbid them.
@@ -129,8 +132,10 @@ describe('auto-hide · a page change still opens the new page from the top', () 
     const code = stripSfcComments(pagination)
     expect(code).not.toContain('scrollIntoView')
     expect(code).not.toContain('offsetTop')
-    expect(code).toContain('scrollParentOf(document.querySelector<HTMLElement>(CHROME_SELECTOR))')
-    expect(code).toContain('scroller.scrollTop = 0')
+    // `reset()` is `scrollTop = 0` (element) or `window.scrollTo` (the phone's
+    // document scroller) behind one call — see `scroll-container.ts`.
+    expect(code).toContain('scrollSourceOf(document.querySelector<HTMLElement>(CHROME_SELECTOR))')
+    expect(code).toContain('?.reset()')
     // The receipts live in the file that changed, not only in this suite.
     expect(pagination).toContain('1437.5 → 1437.5')
     expect(pagination).toContain('1439, not 16')

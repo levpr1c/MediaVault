@@ -242,6 +242,11 @@ describe('gallery ui/: the restored fx-* treatment is gated (Guard D)', () => {
       'MobileChrome.css': 0,
       'MobileChrome.vue': 0,
       'TileBackdrop.vue': 1,
+      // The upload dialog (2026-12-08) animates nothing: it is a `<dialog>` in
+      // the top layer, so it opens without a transition to gate. Both halves are
+      // listed so a gate added later is a red test rather than an unlisted file.
+      'UploadModal.css': 0,
+      'UploadModal.vue': 0,
     })
   })
 

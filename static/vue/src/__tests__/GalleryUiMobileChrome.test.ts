@@ -114,9 +114,12 @@ describe('phone chrome · the bar replaces the silhouette below 600px', () => {
     expect(view.find('[data-slot="mobile-chrome"]').exists()).toBe(false)
   })
 
-  it('starts the phone with the tag drawer CLOSED, even if desktop left it open', async () => {
-    // `sidebarOpen` lives in the persisted envelope; a desktop visit could have
-    // left it true. The phone must not restore an open drawer over a 360px wall.
+  it('leaves a desktop sidebar preference alone on a phone — there is no drawer to close', async () => {
+    // Until 2026-12-08 the phone closed a restored-open drawer because it covered
+    // the wall. The drawer is gone, so the write had no subject and kept a side
+    // effect: `toggleSidebar()` persists, so every phone visit closed the reader's
+    // DESKTOP column for a panel a phone never draws. The state is now left as the
+    // desktop left it.
     mockMatchMedia(true)
     const captured: { store?: ReturnType<typeof useGalleryStore> } = {}
     mountView((s) => {
@@ -125,7 +128,7 @@ describe('phone chrome · the bar replaces the silhouette below 600px', () => {
     })
     await nextTick()
 
-    expect(captured.store?.sidebarOpen).toBe(false)
+    expect(captured.store?.sidebarOpen).toBe(true)
   })
 
   it('renders the frame’s chip row: page readout, the three kinds, and the sheet count', async () => {

@@ -81,6 +81,19 @@ export function useGalleryPageUrl(): GalleryPageUrl {
     const query: LocationQuery = { ...currentQuery() }
     if (page > 1) query.page = String(page)
     else delete query.page
+    /*
+     * ── THE TAG FILTER IS THE OTHER WRITER'S PARAMETER (2026-12-08) ──────────
+     * This query is built from the address as it was BEFORE any write that is
+     * still in flight (`router.replace` is asynchronous), so `?tags=` here can
+     * name a filter the store has already dropped — the chip was removed, the
+     * page reset fires this writer, and the stale copy is written back. The store
+     * is the truth for the filter (`use-gallery-tags-url.ts` owns that direction),
+     * so this writer always re-states it from the store instead of echoing the
+     * address. Either writer may land last now; neither can resurrect a tag.
+     */
+    const tags = store.selectedTags
+    if (tags.length > 0) query.tags = tags.join(',')
+    else delete query.tags
     return query
   }
 

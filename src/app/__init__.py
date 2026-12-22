@@ -625,6 +625,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     from .routes.tagfetch_comics import tagfetch_comics_router
     from .routes.tags import tags_router
     from .routes.trash import trash_router
+    from .routes.upload import upload_router
 
     app.include_router(auth_router)
     app.include_router(admin_router)
@@ -646,6 +647,7 @@ def create_app(settings: dict | None = None) -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(realtime_router, prefix='/api')
     app.include_router(trash_router)
+    app.include_router(upload_router)
     from .routes.vault import vault_router
     app.include_router(vault_router)
 

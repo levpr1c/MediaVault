@@ -62,7 +62,7 @@ import GalleryTile from './GalleryTile.vue'
 import { captionHeightForPath, useGalleryCaptionMeasure } from './use-gallery-caption-measure'
 import { ensureTagCounts } from './use-gallery-priority-tags'
 import { galleryCaptionLinesFor, useGalleryCardStyle } from './use-gallery-card-style'
-import { scrollParentOf } from './scroll-container'
+import { scrollSourceOf, type ScrollSource } from './scroll-container'
 import { sidebarColumn, sidebarToggleDelta } from './use-gallery-sidebar-geometry'
 import { t } from './gallery-i18n'
 
@@ -458,8 +458,8 @@ function setWall(element: Element | ComponentPublicInstance | null): void {
   // scroller belongs to the shell (see `scroll-container.ts`).
   detachWarmScrollGate()
   if (containerRef.value !== null) {
-    warmScroller = scrollParentOf(containerRef.value)
-    warmScroller?.addEventListener('scroll', onWallScroll, { passive: true })
+    warmSource = scrollSourceOf(containerRef.value)
+    warmDetach = warmSource?.subscribe(onWallScroll) ?? null
   }
 }
 
@@ -862,7 +862,8 @@ const WARM_SCROLL_QUIET_MS = 250
 
 /** Non-null while a gesture is in flight, or within its quiet window. */
 let warmAfterScroll: ReturnType<typeof setTimeout> | null = null
-let warmScroller: HTMLElement | null = null
+let warmSource: ScrollSource | null = null
+let warmDetach: (() => void) | null = null
 
 function onWallScroll(): void {
   // A running queue is spending exactly the frames the reader is using.
@@ -875,10 +876,11 @@ function onWallScroll(): void {
 }
 
 function detachWarmScrollGate(): void {
-  if (warmScroller !== null) {
-    warmScroller.removeEventListener('scroll', onWallScroll)
-    warmScroller = null
+  if (warmDetach !== null) {
+    warmDetach()
+    warmDetach = null
   }
+  warmSource = null
   if (warmAfterScroll !== null) {
     clearTimeout(warmAfterScroll)
     warmAfterScroll = null

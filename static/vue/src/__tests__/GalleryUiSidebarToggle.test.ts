@@ -237,8 +237,9 @@ describe('sidebar toggle · it is the FIRST control of the chrome strip', () => 
     // The filter strip is the control AFTER it, which is what "the very start of
     // the top panel" means, and it is the whole of the seam's new content order.
     expect(second!.classList.contains('gv-toolbar')).toBe(true)
-    // Exactly two children: a second element in this frame would be a third box
-    // measured against a silhouette built for one.
+    // Two children in THIS session, because the third slot — the upload door —
+    // is front-gated on `download` and `readShellPerms` fails closed with no
+    // shell payload. The door's own placement is asserted separately below.
     expect((frame as HTMLElement).children).toHaveLength(2)
     // Inside the chrome, which is inside `.gv-main` — so it cannot cross the
     // sidebar, and the silhouette still starts 16px to the right of the card.
@@ -255,7 +256,13 @@ describe('sidebar toggle · it is the FIRST control of the chrome strip', () => 
     expect(toggle().closest('.gv-toolbar')).toBeNull()
     // …and it is a sibling of the scroller, not a child of it.
     const frame = toggle().parentElement!
-    expect([...frame.children].map((child) => child.classList.contains('gv-toolbar'))).toEqual([false, true])
+    // The first two children are still [control, scroller]; a third slot (the
+    // upload door, when the session may upload) is after the scroller and never
+    // inside it.
+    expect([...frame.children].slice(0, 2).map((child) => child.classList.contains('gv-toolbar'))).toEqual([
+      false,
+      true,
+    ])
   })
 
   it('the frame is a CENTRED flex row, so a 32px control cannot restretch a 41px panel', () => {

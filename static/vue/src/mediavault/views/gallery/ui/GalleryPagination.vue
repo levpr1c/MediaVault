@@ -179,7 +179,7 @@ import { computed, ref, watch } from 'vue'
 import { galleryTransitionBusy } from '../core/transition/use-grid-transition'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { t } from './gallery-i18n'
-import { scrollParentOf } from './scroll-container'
+import { scrollSourceOf } from './scroll-container'
 import { useGalleryPageUrl } from './use-gallery-page-url'
 
 const props = defineProps<{
@@ -379,9 +379,9 @@ const CHROME_SELECTOR = '.gv-chrome, .gvm'
  */
 function scrollGridIntoView(): void {
   if (props.placement === 'above-wall') return
-  const scroller = scrollParentOf(document.querySelector<HTMLElement>(CHROME_SELECTOR))
-  if (scroller === null) return
-  scroller.scrollTop = 0
+  // Element scroller on desktop, the document on a phone — the same source the
+  // chrome autohide reads (`scroll-container.ts`).
+  scrollSourceOf(document.querySelector<HTMLElement>(CHROME_SELECTOR))?.reset()
 }
 
 function goTo(page: number): void {

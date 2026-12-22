@@ -236,11 +236,12 @@ describe('the idle warm queue · a scroll gesture owns the frames', () => {
   }, 10_000)
 
   it('contract snapshot: the gate is a scroll listener on the FOUND scroller', () => {
-    // The wiring itself, because `scrollParentOf` walks `overflow-y` and cannot be
-    // faked into existence by geometry: if the listener moves off the found scroller
-    // (or onto the wall, which never scrolls), the queue runs under every gesture.
-    expect(GRID).toContain("addEventListener('scroll', onWallScroll")
-    expect(GRID).toContain('scrollParentOf(containerRef.value)')
+    // The wiring itself, because `scrollSourceOf` walks `overflow-y` (then falls
+    // back to the document, for the phone shell) and cannot be faked into
+    // existence by geometry: if the listener moves off the found source (or onto
+    // the wall, which never scrolls), the queue runs under every gesture.
+    expect(GRID).toContain('scrollSourceOf(containerRef.value)')
+    expect(GRID).toContain('subscribe(onWallScroll)')
     // …and `scheduleIdleWarm` refuses while the gesture is in flight.
     expect(GRID).toMatch(/warmAfterScroll !== null\) return/)
   })

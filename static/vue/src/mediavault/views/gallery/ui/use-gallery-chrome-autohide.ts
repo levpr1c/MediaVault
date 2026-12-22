@@ -38,7 +38,7 @@ import {
   resolveChromeAutohide,
   type ChromeAutohideState,
 } from '../core/chrome-autohide'
-import { scrollParentOf } from './scroll-container'
+import { scrollSourceOf, type ScrollSource } from './scroll-container'
 
 export interface GalleryChromeAutohide {
   /** `true` when the bar is away. The only field the view renders. */
@@ -58,31 +58,36 @@ export function useGalleryChromeAutohide(
   const state = ref<ChromeAutohideState>(chromeShownAt(0))
   const hidden = computed<boolean>(() => state.value.hidden)
 
-  let scroller: HTMLElement | null = null
+  let source: ScrollSource | null = null
+  let unsubscribe: (() => void) | null = null
 
   function onScroll(): void {
-    if (scroller === null) return
+    if (source === null) return
     state.value = resolveChromeAutohide(
       state.value,
-      scroller.scrollTop,
+      source.scrollTop(),
       CHROME_TOP_ZONE_PX,
       CHROME_HIDE_AFTER_PX,
     )
   }
 
   onMounted(() => {
-    scroller = scrollParentOf(root.value)
-    if (scroller === null) return
+    // The element walk first, then the DOCUMENT: on a phone the shell lets the
+    // page itself scroll so the browser's own toolbar can collapse
+    // (`scroll-container.ts` §THE DOCUMENT IS A SCROLL CONTAINER TOO).
+    source = scrollSourceOf(root.value)
+    if (source === null) return
     // The state is anchored where the reader already IS, not at 0: a restored
     // scroll position must not read as a downward jump that dismisses the bar
     // before the reader has touched anything.
-    state.value = chromeShownAt(scroller.scrollTop)
-    scroller.addEventListener('scroll', onScroll, { passive: true })
+    state.value = chromeShownAt(source.scrollTop())
+    unsubscribe = source.subscribe(onScroll)
   })
 
   onBeforeUnmount(() => {
-    scroller?.removeEventListener('scroll', onScroll)
-    scroller = null
+    unsubscribe?.()
+    unsubscribe = null
+    source = null
   })
 
   return { hidden, reduceMotion }

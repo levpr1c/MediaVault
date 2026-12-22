@@ -19,7 +19,10 @@
 // against this list first — and fix the child or this paragraph. Narrowing the
 // claim to "every seam except…" is how the exception becomes permanent.
 
-import { PhCaretLeft, PhCaretRight } from '@phosphor-icons/vue'
+import { PhCaretLeft, PhCaretRight, PhUploadSimple } from '@phosphor-icons/vue'
+import { computed, ref } from 'vue'
+
+import { can, readShellPerms } from '@/shared/perms'
 
 import GalleryBackground from './GalleryBackground.vue'
 import GalleryChrome from './GalleryChrome.vue'
@@ -29,6 +32,7 @@ import GalleryPagination from './GalleryPagination.vue'
 import GallerySidebar from './GallerySidebar.vue'
 import MobileChrome from './MobileChrome.vue'
 import SettingsToolbar from './SettingsToolbar.vue'
+import UploadModal from './UploadModal.vue'
 import { t } from './gallery-i18n'
 import { useGalleryMobileView } from './use-gallery-mobile-view'
 import { useGallerySidebarToggle } from './use-gallery-sidebar-toggle'
@@ -50,6 +54,24 @@ const { open: sidebarOpen, toggle: toggleSidebar } = useGallerySidebarToggle()
 // restored open from the desktop prefs. The hook owns both facts (media query +
 // the single close), so this file stays assembly only. See its header.
 const { phone } = useGalleryMobileView()
+
+/**
+ * ── «ДОБАВИТЬ ФАЙЛ В БИБЛИОТЕКУ» (2026-12-08) ────────────────────────────────
+ * One modal, two entry points: the desktop chrome strip and the phone bar. The
+ * modal owns the whole flow (`UploadModal.vue`), so this file only owns WHETHER
+ * it is open — the same split as every other seam in this view.
+ *
+ * The affordance is front-gated on `download`, the permission the endpoint
+ * enforces (`require_permission('download')`). `shared/perms` fails CLOSED on a
+ * shell with no payload, so a session that cannot upload never sees the button;
+ * the server stays the authority either way.
+ */
+const uploadOpen = ref(false)
+const canUpload = computed<boolean>(() => can(readShellPerms(), 'download'))
+
+function openUpload(): void {
+  uploadOpen.value = true
+}
 </script>
 
 <template>
@@ -143,7 +165,7 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
           controls in no view at all. Above 600px this component is not mounted,
           so desktop is byte-for-byte what it was: notch, 8px drop, autohide.
         -->
-        <MobileChrome v-if="phone" />
+        <MobileChrome v-if="phone" @upload="openUpload" />
 
         <!--
           SLOT chrome — `GalleryChrome.vue`. The toolbar row and the top pager are
@@ -202,6 +224,30 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
               <PhCaretRight v-else :size="18" aria-hidden="true" focusable="false" />
             </button>
             <SettingsToolbar />
+
+            <!--
+              THE UPLOAD DOOR, LAST IN THE PANEL FRAME — the mirror of the
+              sidebar toggle's position (first) and for the same measured reason:
+              it is a flex item of `.gv-chrome__panel`, OUTSIDE the toolbar's own
+              horizontal scroller (`SettingsToolbar.css`'s `overflow-x: auto`), so
+              it never scrolls out of reach at the widths where the strip is
+              already overflowing. Same 32px box, same hairline, same
+              `pointer-events: auto` — the frame is `pointer-events: none`.
+
+              Front-gated on `download` (see `canUpload` above): the server
+              enforces it, this only avoids offering a door that answers 403.
+            -->
+            <button
+              v-if="canUpload"
+              class="gv-upload"
+              type="button"
+              data-testid="gallery-upload"
+              :aria-label="t('mv.gallery.uploadTitle')"
+              :title="t('mv.gallery.uploadTitle')"
+              @click="openUpload"
+            >
+              <PhUploadSimple :size="18" aria-hidden="true" focusable="false" />
+            </button>
           </template>
 
           <!--
@@ -276,6 +322,15 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
         silently renumber the two the guard reads.
       -->
       </div>
+
+      <!--
+        THE UPLOAD MODAL. Mounted at the view root and OUTSIDE `.gv-body`, so it
+        never becomes a third flex item of the row `GalleryUiSidebarGeometry`
+        destructures (`[sidebar, main] = body.children`). A `<dialog>` is promoted
+        to the top layer when opened, so its position in this tree is about
+        ownership, not stacking: the view opens it and the view closes it.
+      -->
+      <UploadModal :open="uploadOpen" @close="uploadOpen = false" />
     </div>
   </div>
 </template>
@@ -637,6 +692,49 @@ RESOLVED 2026-10-11, HERE rather than in the shell. The blocker was never the
 }
 
 .gv-sidebar-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ── THE UPLOAD DOOR ─────────────────────────────────────────────────────────
+   The sidebar toggle's own recipe, mirrored to the other end of the strip: a
+   32px box, `flex: none` so the toolbar's basis absorbs the shrink, the same
+   accent HAIRLINE instead of a filled pill, and `pointer-events: auto` because
+   `.gv-chrome__panel` is `pointer-events: none` (a frame over a moving
+   background). The 10px margin is the strip's own inset, so the control sits
+   inside the silhouette's 13px corner arc rather than against it.
+
+   THE COLOR IS `--v2c-on-surface-variant`, not the toggle's `on-surface`: the
+   toggle changes STATE (it collapses the panel) and this one opens a door, so it
+   reads as secondary until hover. Hover promotes it to the same on-surface ink. */
+.gv-upload {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0 10px 0 4px;
+  color: var(--v2c-on-surface-variant);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: 8px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.gv-upload:hover {
+  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  color: var(--v2c-on-surface);
+}
+
+.gv-upload:focus-visible {
+  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline-offset: 1px;
+}
+
+.gv-upload svg {
   width: 18px;
   height: 18px;
 }

@@ -123,6 +123,48 @@ describe('LightboxMobile', () => {
     w.unmount()
   })
 
+  it('builds the top bar as three fixed slots: close | counter | download', () => {
+    const w = mountMobile({ canDownload: true })
+    const bar = w.get('.lbm-bar')
+    const slots = Array.from(bar.element.children)
+    expect(slots[0]?.getAttribute('data-testid')).toBe('lbm-close')
+    expect(slots[1]?.classList.contains('lbm-bar__center')).toBe(true)
+    expect(slots[2]?.getAttribute('data-testid')).toBe('lbm-download')
+    expect(w.get('.lbm-bar__center .lb-pos').text()).toBe('1 / 3')
+    // The counter is a pill, and the bar is a grid of two 44px edges, so the
+    // layout does not shift when download is absent (right slot = spacer).
+    expect(cssBlock('.lbm-bar')).toContain('grid-template-columns: 44px minmax(0, 1fr) 44px')
+    // Buttons and the readout share the sheet's `.lbm-act` language (12px,
+    // hairline border), not the circular video bar plates.
+    expect(cssBlock('.lbm-bar .lbm-btn')).toContain('border-radius: 12px')
+    expect(cssBlock('.lbm-bar .lbm-btn')).toContain('border: 1px solid')
+    expect(cssBlock('.lbm-count')).toContain('border-radius: 12px')
+    w.unmount()
+  })
+
+  it('keeps the right slot filled by a spacer when download is unavailable', () => {
+    const w = mountMobile({ canDownload: false })
+    const slots = Array.from(w.get('.lbm-bar').element.children)
+    expect(slots).toHaveLength(3)
+    expect(slots[2]?.classList.contains('lbm-bar__pad')).toBe(true)
+    w.unmount()
+  })
+
+  it('shows a top-bar download button when download is available and emits download', async () => {
+    const w = mountMobile({ canDownload: true })
+    const btn = w.get('[data-testid="lbm-download"]')
+    expect(btn.attributes('aria-label')).toBe('Download')
+    await btn.trigger('click')
+    expect(w.emitted('download')?.[0]).toEqual([FILES[0]])
+    w.unmount()
+  })
+
+  it('hides the top-bar download button when download is not available', () => {
+    const w = mountMobile({ canDownload: false })
+    expect(w.find('[data-testid="lbm-download"]').exists()).toBe(false)
+    w.unmount()
+  })
+
   /* ─── The sheet at rest is a HANDLE, in both orientations ─── */
 
   it('rests as a handle only: the filename row is hidden until the sheet opens', async () => {
@@ -142,6 +184,11 @@ describe('LightboxMobile', () => {
   it('keeps the resting handle at a fingertip size and off the picture', () => {
     const root = cssBlock('.lbm')
     expect(root, 'the handle token is missing').toMatch(/--lbm-peek:\s*calc\(44px \+ env\(safe-area-inset-bottom/)
+    // The root follows the DYNAMIC viewport: when the mobile browser hides its
+    // toolbar on scroll, `svh` leaves a dead band at the bottom (owner report
+    // 2026-12-06). `dvh` must come after `svh`, so it wins where supported.
+    expect(root).toContain('100dvh')
+    expect(root.indexOf('100dvh')).toBeGreaterThan(root.indexOf('100svh'))
     // The sheet's resting transform is the handle, not a band.
     expect(SRC).toMatch(/transform:\s*translateY\(calc\(100% - var\(--lbm-peek\)\)\)/)
     // The picture reserves the handle instead of growing underneath it — this is
@@ -251,6 +298,45 @@ describe('LightboxMobile', () => {
     expect(requestFullscreen).toHaveBeenCalledTimes(1)
     // The bar is a CHILD of the fullscreen element, never a sibling of it.
     expect(host.querySelector('[data-testid="lbm-video-ui"]')).toBeTruthy()
+    w.unmount()
+  })
+
+  /* ─── Long pages read by scrolling, not by contain-fit ─── */
+
+  it('renders a page taller than 21:9 as a vertical scroller (manga mode)', () => {
+    // 720x2400 = 10:3, well past 21:9 (2.333).
+    const long: LightboxFile[] = [{ path: '/test/long.jpg', name: 'long.jpg', width: 720, height: 2400 }]
+    const w = mountMobile({ files: long, currentFile: long[0], positionText: '1 / 1' })
+
+    expect(w.get('.lbm').classes()).toContain('is-long')
+    expect(w.get('.lbm-photo').classes()).toContain('lbm-photo--long')
+    // The page gets the width, not the height, and the scroller owns Y.
+    expect(cssBlock('.lbm-photo--long')).toContain('overflow-y: auto')
+    expect(cssBlock('.lbm-photo--long .lbm-photo__img')).toContain('max-height: none')
+    expect(cssBlock('.lbm-photo--long .lbm-photo__img')).toContain('width: 100%')
+    w.unmount()
+  })
+
+  it('keeps contain-fit for a page at or under 21:9', () => {
+    // 1080x1920 = 16:9 portrait, 1.78 tall per unit wide.
+    const tall: LightboxFile[] = [{ path: '/test/tall.jpg', name: 'tall.jpg', width: 1080, height: 1920 }]
+    const w = mountMobile({ files: tall, currentFile: tall[0], positionText: '1 / 1' })
+
+    expect(w.get('.lbm').classes()).not.toContain('is-long')
+    expect(w.get('.lbm-photo').classes()).not.toContain('lbm-photo--long')
+    w.unmount()
+  })
+
+  it('a long page does not steal the swipe-down dismissal from its scroller', async () => {
+    const long: LightboxFile[] = [{ path: '/test/long.jpg', name: 'long.jpg', width: 720, height: 2400 }]
+    const w = mountMobile({ files: long, currentFile: long[0], positionText: '1 / 1' })
+    const stage = w.get('.lbm-stage')
+    stage.element.dispatchEvent(pointer('pointerdown', { clientX: 195, clientY: 300 }))
+    stage.element.dispatchEvent(pointer('pointermove', { clientX: 195, clientY: 420 }))
+    stage.element.dispatchEvent(pointer('pointerup', { clientX: 195, clientY: 420 }))
+    await nextTick()
+    // The browser scrolls the page; a vertical drag must not close the viewer.
+    expect(w.emitted('close')).toBeFalsy()
     w.unmount()
   })
 

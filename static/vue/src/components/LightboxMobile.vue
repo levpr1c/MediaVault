@@ -192,6 +192,28 @@ function onSheetTap(): void {
 
 /* ─── Pager ─── */
 const paging = computed(() => props.mode === 'default')
+
+/* ─── LONG ("webtoon") FILES: VERTICAL SCROLL, NOT CONTAIN-FIT ──────────────
+ * Owner, 2026-12-06: «для длинных файлов сделай просмотр как мангу с норм
+ * скролом… 9:21 больше такого соотношения — это манга и делаем скролл».
+ * `object-fit: contain` shrinks a 1:4 strip until its width is a few dozen
+ * pixels, which is what made long files unreadable. A file taller than 21:9 is
+ * therefore rendered at the slide's full width inside its own vertical
+ * scroller, top-aligned, exactly how a long manga page is read.
+ *
+ * The threshold is height / width, NOT the width / height the DB calls
+ * "aspect" — a 9:21 page is 21/9 ≈ 2.333 tall per unit wide.
+ */
+const LONG_IMAGE_RATIO = 21 / 9
+function isLongImage(file: LightboxFile | null): boolean {
+  if (!file) return false
+  const w = Number(file.width) || 0
+  const h = Number(file.height) || 0
+  if (w <= 0 || h <= 0) return false
+  return h / w > LONG_IMAGE_RATIO
+}
+const isLongCurrent = computed(() => !props.isVideo && isLongImage(props.currentFile))
+
 /** True while a second finger is down: the track must not page under the pinch. */
 const pinching = ref(false)
 let scrollTimer: ReturnType<typeof setTimeout> | null = null
@@ -339,6 +361,14 @@ function isTouchPointer(e: PointerEvent): boolean {
 
 function onStagePointerDown(e: PointerEvent): void {
   if (!isTouchPointer(e)) return
+  /*
+   * A long page owns the vertical axis: the browser must be the one scrolling
+   * its `.lbm-photo--long` container, so capturing the pointer here would
+   * retarget the gesture away from the scroller and freeze it. Horizontal
+   * paging stays native too — `is-long` widens the stage's `touch-action` to
+   * both axes and lets the track snap as usual.
+   */
+  if (isLongCurrent.value) return
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
   try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* synthetic pointer */ }
 
@@ -768,23 +798,40 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   <div
     ref="rootRef"
     class="lbm"
-    :class="{ 'is-zoomed': isZoomed, 'is-sheet-open': sheetExpanded, 'is-pinching': pinching, 'is-dismissing': dismissDy > 0 }"
+    :class="{ 'is-zoomed': isZoomed, 'is-sheet-open': sheetExpanded, 'is-pinching': pinching, 'is-dismissing': dismissDy > 0, 'is-long': isLongCurrent }"
     :style="rootStyle"
     data-testid="lb-mobile"
   >
     <header class="lbm-bar">
-      <button class="lbm-btn" type="button" aria-label="Close lightbox" @click="emit('close')">
+      <button
+        class="lbm-btn"
+        type="button"
+        data-testid="lbm-close"
+        aria-label="Close lightbox"
+        @click="emit('close')"
+      >
         <PhX :size="20" weight="bold" />
       </button>
-      <span class="lb-pos lbm-count">{{ positionText }}</span>
-      <span class="lbm-bar__spacer"></span>
+      <div class="lbm-bar__center">
+        <span class="lb-pos lbm-count">{{ positionText }}</span>
+        <button
+          v-if="isZoomed"
+          class="lbm-btn lbm-btn--zoom"
+          type="button"
+          :aria-label="`Zoom ${zoomBadge}. Reset zoom`"
+          @click="resetZoom"
+        >{{ zoomBadge }}</button>
+      </div>
       <button
-        v-if="isZoomed"
-        class="lbm-btn lbm-btn--zoom"
+        v-if="canDownload && currentFile"
+        class="lbm-btn"
         type="button"
-        :aria-label="`Zoom ${zoomBadge}. Reset zoom`"
-        @click="resetZoom"
-      >{{ zoomBadge }}</button>
+        data-testid="lbm-download"
+        aria-label="Download"
+        @click="emit('download', currentFile!)"
+      >
+        <PhDownloadSimple :size="20" weight="bold" />
+      </button>
       <span v-else class="lbm-bar__pad"></span>
     </header>
 
@@ -809,7 +856,7 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
           >
             <div
               class="lbm-photo"
-              :class="{ 'lbm-photo--video': i === index && isVideo }"
+              :class="{ 'lbm-photo--video': i === index && isVideo, 'lbm-photo--long': i === index && isLongCurrent }"
               :style="i === index ? photoStyle : undefined"
             >
               <video
@@ -1004,7 +1051,13 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   top: 0;
   left: 0;
   right: 0;
+  /* DYNAMIC, not small. `100svh` is the viewport WITH the mobile browser's
+     retractable toolbar visible; when that toolbar hides on scroll, the root
+     kept the smaller size and left a dead band at the bottom instead of
+     growing into the space (owner report 2026-12-06). `dvh` tracks the live
+     visual viewport; `svh` stays as the fallback for engines without `dvh`. */
   height: 100svh;
+  height: 100dvh;
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -1026,19 +1079,29 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   /* Chrome does not page: a drag that starts on the bar must not reach the wall
      behind the viewer. Buttons still click (`touch-action` never blocks taps). */
   touch-action: none;
-  display: flex;
+  /* Three symmetric slots: close | live counter (+zoom) | download. The side
+     columns are the 44px target itself, so the bar cannot drift when the
+     download control is absent — the right slot becomes an equal spacer. */
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 8px;
-  height: calc(48px + env(safe-area-inset-top, 0px));
-  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
+  height: calc(56px + env(safe-area-inset-top, 0px));
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
   position: relative;
   z-index: 4;
 }
-.lbm-bar__spacer {
-  flex: 1;
+.lbm-bar__center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
 }
 .lbm-bar__pad {
   width: 44px;
+  height: 44px;
+  justify-self: end;
 }
 .lbm-btn {
   appearance: none;
@@ -1052,6 +1115,7 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  justify-self: end;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background 150ms ease-out, scale 150ms ease-out;
@@ -1070,16 +1134,49 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   width: auto;
   min-width: 56px;
   padding: 0 12px;
+  flex: none;
   font-variant-numeric: tabular-nums;
   font-size: 13px;
   letter-spacing: 0.02em;
 }
+/* ─── TOP-BAR BUTTONS SPEAK THE SHEET'S LANGUAGE (2026-12-06) ───────────────
+   Owner: «я бы сделал в стиле кнопок из выпадающего меню». The sheet's own
+   `Download` / `Source` are `.lbm-act` — 12px radius, hairline border, 5% fill.
+   The bar reuses that recipe on its two 44x44 plates (and on the zoom chip),
+   while the VIDEO transport keeps its circular `.lbm-btn` plates: this is
+   scoped to `.lbm-bar` on purpose, never to the shared class. */
+.lbm-bar .lbm-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.lbm-bar .lbm-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.lbm-bar .lbm-btn:active {
+  scale: 0.97;
+}
+.lbm-bar .lbm-btn:focus-visible {
+  outline-offset: 2px;
+}
+/* The readout is the quiet sibling of those two plates: same family, lower
+   height, no 44px target — it is not pressable. */
 .lbm-count {
-  flex: 1;
-  text-align: center;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(233, 235, 242, 0.92);
   font-size: 13px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: rgba(233, 235, 242, 0.72);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 /* ─── Stage + native pager ─── */
@@ -1094,6 +1191,12 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
 .lbm.is-zoomed .lbm-stage,
 .lbm.is-pinching .lbm-stage {
   touch-action: none;
+}
+/* A long page needs the vertical axis back from the stage (`pan-x` by
+   default). Both axes stay native: the scroller takes vertical pans and the
+   track keeps its horizontal snap paging. */
+.lbm.is-long .lbm-stage {
+  touch-action: pan-x pan-y;
 }
 .lbm.is-pinching .lbm-track {
   /* Freeze the pager under a pinch; the snapped position is restored on release. */
@@ -1152,6 +1255,43 @@ defineExpose({ resetZoom, zoomAtCenter, isZoomed, togglePlay, videoPlaying })
   height: 100%;
   object-fit: contain;
   background: #000;
+}
+/*
+ * ── LONG (WEBTOON) PAGES READ BY SCROLL, NOT BY CONTAIN-FIT ────────────────
+ * Owner, 2026-12-06: «для длинных файлов сделай просмотр как мангу с норм
+ * скролом… 9:21 больше такого соотношения — это манга и делаем скролл».
+ * `object-fit: contain` fits a 1:4 strip by its HEIGHT, so its width collapses
+ * to a sliver. Anything taller than 21:9 is therefore laid out at the slide's
+ * full width inside its own vertical scroller, top-aligned, which is how a
+ * manga page is read. The class is applied only to the CURRENT slide
+ * (`isLongCurrent`), so the pager's other pages keep the contain-fit box.
+ */
+.lbm-photo--long {
+  display: block;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* The page is the scroll surface; do not chain its overscroll into the
+     sheet/dismiss gesture that the stage's pointer handlers own. */
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  /* BOTH axes stay native on the page: vertical goes to this scroller and
+     horizontal to the pager's snap track. Narrowing this to `pan-y` would take
+     the next-photo swipe away from a long page. */
+  touch-action: pan-x pan-y;
+  scrollbar-width: none;
+  padding-bottom: calc(var(--lbm-peek) + 24px);
+}
+.lbm-photo--long::-webkit-scrollbar {
+  display: none;
+}
+.lbm-photo--long .lbm-photo__img {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  object-fit: fill;
+  border-radius: 0;
+  margin: 0 auto;
 }
 /* ─── Video transport: one 44px row, over the video's own bottom edge ───
    It sits ABOVE the resting handle (`--lbm-peek`) rather than on it, and it

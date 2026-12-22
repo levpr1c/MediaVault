@@ -277,7 +277,8 @@ describe('the menu offers the META words', () => {
     const head = wrapper?.find('[data-testid="sidebar-suggestion-meta-head"]')
     expect(head?.exists()).toBe(true)
     expect(head?.attributes('role')).toBe('presentation')
-    expect(head?.text()).toBe('Not a tag')
+    // 2026-12-08: label clarified to "Meta tag" (was "Not a tag") per owner.
+    expect(head?.text()).toBe('Meta tag')
     // A tag heading appears only when a tag row follows the META row.
     expect(wrapper?.find('[data-testid="sidebar-suggestion-tag-head"]').exists()).toBe(false)
   })
@@ -290,7 +291,7 @@ describe('the menu offers the META words', () => {
     expect(option.attributes('title')).toBe('images without tags')
     const label = option.attributes('aria-label') ?? ''
     expect(label).toContain('images without tags')
-    expect(label).toContain('not a tag')
+    expect(label).toContain('meta tag')
   })
 
   it('trims and ignores case, like any other needle', async () => {
@@ -424,8 +425,8 @@ describe('selecting a META word filters the wall', () => {
     // screen reader gets when it lands on the chip).
     expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(true)
     expect(chip.find('svg.gsb-chip-meta-icon').attributes('aria-hidden')).toBe('true')
-    expect(chip.find('.gsb-chip-kind').text()).toBe('Not a tag')
-    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBe('video — not a tag')
+    expect(chip.find('.gsb-chip-kind').text()).toBe('Meta tag')
+    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBe('video — meta tag')
     // The basket is the one visible statement of what is filtering, so the box is
     // left empty by the pick — same contract as a tag suggestion.
     expect(input().value).toBe('')
@@ -558,7 +559,7 @@ describe('selecting a META word filters the wall', () => {
  * 4 · THE PHONE — its one search affordance focuses this field
  * ═══════════════════════════════════════════════════════════════════ */
 describe('on a phone', () => {
-  it('the bar\'s search button reaches the META row', async () => {
+  it('the bar\'s own field reaches the META row', async () => {
     mockMatchMedia(true)
     const pinia = createPinia()
     setActivePinia(pinia)
@@ -570,14 +571,13 @@ describe('on a phone', () => {
 
     await wrapper.vm.$nextTick()
 
-    await wrapper.find('[data-testid="mobile-search"]').trigger('click')
-    await wrapper?.vm.$nextTick()
-
-    // The phone has ONE field: the drawer's. `MobileChrome.openSearch` focuses it
-    // rather than adding a second input bound to the same query.
-    const field = document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')
-    expect(field).not.toBeNull()
-    expect(document.activeElement).toBe(field)
+    // The phone has ONE field, and it lives in the bar itself (2026-12-08): the
+    // drawer and the fake button that reached for it are gone, so there is no
+    // click between the reader and the input.
+    const fields = document.querySelectorAll<HTMLInputElement>('[data-testid="sidebar-search"]')
+    expect(fields).toHaveLength(1)
+    const field = fields[0]!
+    expect(field.closest('[data-testid="mobile-search"]')).not.toBeNull()
 
     await wrapper.find('[data-testid="sidebar-search"]').setValue('video')
     expect(wrapper.findAll('[data-testid="sidebar-suggestion-meta"]')).toHaveLength(1)

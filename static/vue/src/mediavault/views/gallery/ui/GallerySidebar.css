@@ -16,18 +16,20 @@
    measured in Firefox at 1920px, which is what `use-grid-layout.ts`'s
    `ResizeObserver` and its 200ms trailing debounce exist to absorb.
 
-   At and below that breakpoint it is a `position: fixed` modal drawer with a
-   scrim, and that is not a preference: an in-flow 276px column at 375px would
-   leave the wall about 100px, which is not a wall. The two are the SAME PANEL
-   and the SAME CARD — only the geometry around them changes.
+   At and below that breakpoint THE PHONE HAS NO SIDEBAR AT ALL (2026-12-08): the
+   box is `display: none`. It used to be a `position: fixed` modal drawer with a
+   scrim, and the owner removed it — «Side Bar мобильный должен быть убран
+   вообще»: the phone bar owns the tag search inline (`MobileChrome.vue` mounts
+   the same `GallerySidebarSearch.vue`), so a second panel would be a second
+   input for one filter. The component stays MOUNTED on a phone because it hosts
+   the tag-selection and `?tags=` mirrors; only its rendering is gone.
 
-   The card keeps the floating glass surface in both worlds (radius 14, blur 12,
-   surface at 88%, the accent hairline, the two-layer shadow). It is a card
-   docked in a column on desktop and a card floating in a drawer on a phone, and
-   neither of those is a reason to take the card off. What the column changed is
-   how the collapse MOVES, never how the panel looks: the column animates its
-   own `--gsb-column` and the card is translated out of it by the same value, so
-   the card is never squeezed, clipped or scaled on the way out. */
+   The card keeps the floating glass surface (radius 14, blur 12, surface at 88%,
+   the accent hairline, the two-layer shadow) where it is drawn — the desktop
+   column. What the column changed is how the collapse MOVES, never how the panel
+   looks: the column animates its own `--gsb-column` and the card is translated
+   out of it by the same value, so the card is never squeezed, clipped or scaled
+   on the way out. */
 
 /* ---------- the column ----------
    This box IS the sidebar on desktop: the left flex item of `.gv-body`, 276px,
@@ -296,56 +298,6 @@
 .gv-sidebar:not(.gv-sidebar--collapsed) .gv-panel {
   visibility: visible;
   transition-delay: 0s;
-}
-
-/* ---------- the drawer's head (phone only) ----------
-   The drawer is modal on a phone (see `GallerySidebar.vue`), and a modal needs a
-   name and a visible way out. The bar's own toggle is behind the inert layer
-   while the drawer is open, so the close control lives INSIDE the dialog, and it
-   mirrors the filter sheet's head — title on the left, a 44px button on the
-   right — because the two overlays now share one modality contract.
-
-   The heading takes `--font-display` for the same reason `.gv-heading` does: it
-   is one of the gallery's heading surfaces, and the owner's two-family decision
-   (`mediavault/AGENTS.md`) puts Unbounded on headings only. The button is 44×44,
-   the phone's touch floor (`MobileChrome.css`), with the pager/toolbar's 2px
-   accent ring rather than `outline: none`. It only ever renders below 599.98px,
-   so nothing here reaches the desktop column. */
-.gv-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 12px;
-}
-
-.gv-drawer-title {
-  margin: 0;
-  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--v2c-on-surface);
-}
-
-.gv-drawer-close {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  color: var(--v2c-primary, #6366f1);
-  background: transparent;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 24%, transparent);
-  border-radius: 12px;
-  cursor: pointer;
-}
-
-.gv-drawer-close:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
-  outline-offset: 2px;
 }
 
 /* ---------- the desktop collapse ----------
@@ -633,38 +585,6 @@
   opacity: 0.5;
 }
 
-/* ---------- the scrim ----------
-   GATED BY MEDIA QUERY, never by a `matchMedia` call and never by a width read,
-   because the panel's layout has to be decided by the engine that performs it or
-   the first paint after a resize would be in the wrong mode.
-
-   `display: none` is the gate, and it is a DELIBERATE one, not leftover plumbing.
-   Above the breakpoint the sidebar is a COLUMN — persistent chrome beside a wall
-   the reader is meant to keep using — so a scrim there would dim and BLOCK that
-   wall to no end: there is no drawer to dismiss, and the column is not going
-   anywhere. Below it the panel IS a modal drawer over a 320–599px viewport where
-   almost the whole wall is behind it, and there the scrim earns its place: it
-   dims what is behind and its one tap closes the drawer. `GallerySidebar.vue` only
-   renders it while the panel is open, so the two states cannot disagree.
-
-It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
-    them displays it, because a positioned scrim is the only thing that reliably
-    covers the whole page from inside a 276px column, and a scrim that covered
-    only the column would be a second overlay contract to keep in step.
-
-   `pointer-events: auto` is restated because the box above is `none` and this is
-   its only interactive child that must survive that. */
-.gv-scrim {
-  display: none;
-  position: fixed;
-  inset: 0;
-  z-index: 940;
-  padding: 0;
-  background: var(--v2c-shadow);
-  cursor: pointer;
-  pointer-events: auto;
-}
-
 /* ---------- the header's own 600px switch ----------
    ONE declaration. It USED to be here because the sticky threshold was built out
    of `.gv-main`'s flow top, which was built out of a header's bottom margin; that
@@ -702,128 +622,24 @@ It is `position: fixed` and `inset: 0` in BOTH worlds even though only one of
   }
 }
 
-/* ---------- the drawer (≤ 599.98px) ----------
-   The breakpoint is vision 2f's own (`HomeVision2f.vue:810-822`), and it is the
-   same literal `AppHeader.css` gates the bar on, deliberately: the bar's 960
-   exists to out-rank this drawer, so the two must switch on the same pixel.
+/* ---------- the phone has no sidebar (≤ 599.98px) ----------
+   ONE declaration, and it is the whole phone contract: the panel is not drawn.
 
-   Everything here REPLACES the column contract rather than adding to it. That is
-   the point of the file's two-contract shape: on a phone the column would leave
-   the wall ~115px, so the box leaves the flow entirely and the panel becomes a
-   modal card at a 14px inset, and the collapse is a SLIDE (`translateX`) with no
-   width animation at all — `transition: none` below says so explicitly, because
-   the base rule declares one and a drawer that animated its own width would
-   animate a box the page cannot see anyway.
+   WHY `display: none` AND NOT `v-if`. The component must stay MOUNTED for the
+   view's whole life: it hosts `useGalleryTagSelection()` (the store ↔ shared
+   tag-selection mirror) and `useGalleryTagsUrl()` (`?tags=` ↔ store), and both
+   are two-way mirrors that must exist exactly once. Unmounting the component on a
+   phone would unmount them, and moving them into `MobileChrome.vue` would put
+   them behind a phone-only mount. So the box renders and is hidden, while its
+   search block — the one thing that must not exist twice — is gated on the same
+   query inside the SFC.
 
-   `--gsb-top` follows the CHROME on this breakpoint's own bars. It WAS 207, and
-   that number was built out of the same header offset `--gsb-flow-top` above just
-   gave back: in the mockup the header's margin dropped to 14px here, so `.gv-main`
-   started at 80, the chrome silhouette started at y=96, its bottom edge was
-   96 + 95 = 191, and 191 + 16 gave the 207. With no header the 80 is gone, so the
-   same arithmetic from the same 16px inset and the same measured 95 gives
-   16 + 95 + 16 = 127. It is the header's 80px that came out, not a new
-   measurement, and it is a POSITIONING token on a `position: fixed` drawer — the
-   same absent header the rest of this edit accounts for.
-
-   ── 2026-11-25: THE PHONE NO LONGER HAS THAT SILHOUETTE ─────────────────────
-   Below 600px `GalleryChrome` is not mounted any more; `MobileChrome.vue` draws a
-   compact bar instead. The drawer therefore starts UNDER THE APP HEADER, at
-   `56px` (the header's own height, `AppHeader.vue`) plus the safe-area top inset,
-   and COVERS the compact bar exactly as the chosen frame's drawer covers its app
-   bar. That is deliberate rather than a missing offset: the drawer is modal (its
-   scrim is above the header), so there is nothing useful to keep visible beside
-   it, and a drawer that started below a 112px bar would lose a fifth of a 640px
-   screen. The 95/127 arithmetic above is kept as the record of what the desktop
-   figure measured, not as a number this breakpoint still derives.
-
-   `top` is a viewport coordinate on a `position: fixed` box, and `.mv-main` — the
-   scroll container — begins at the header's 56px, so no scroll position moves it.
-
-   `position: relative; z-index: 950` on the CARD is not decoration: the scrim is
-   a positioned sibling inside this same box at `z-index: 940`, and a card that is
-   not itself positioned paints BELOW it whatever its parent's layer is. That was
-   caught in-browser, not reasoned out — the chips were unclickable in the open
-   drawer with the scrim intercepting every press. 950 is above the scrim and
-   below the bar's own 960 (`AppHeader.css:255-258`), which is the one control
-   that can close this drawer.
-
-   `z-index: 950` on THIS BOX is the other half of that pair, and it is not
-   redundant with the card's. `position: fixed` creates a stacking context
-   unconditionally, so the box's own `z-index` — not the scrim's — is what decides
-   whether the whole drawer sits above the wall: at `auto` the drawer is painted
-   in document order inside `.gv-view`'s stack and the wall's tiles draw straight
-   over the scrim. Measured, Chromium at 375px, open drawer: `elementFromPoint`
-   over a wall tile returned the tile's own `<img>`, while the same point returned
-   the scrim at 320px only because the tile was narrower there. The card's 950
-   lifts the card above the scrim; this box's 950 lifts both above the wall.
-
-   The 0.02px between 599.98 and 600 resolves to the column, because the column
-   is the base rule and this block is the override. That sliver is unreachable at
-   any device pixel ratio, and the alternative — a `min-width` query for the
-   column — would open a band where NEITHER contract applies. */
+   The desktop column is the base rule above this block, and the 0.02px between
+   599.98 and 600 resolves to it: the sliver stays a column, so a device that
+   rounds to 600px gets the layout it always had. */
 @media (max-width: 599.98px) {
   .gv-sidebar {
-    --gsb-top: calc(56px + env(safe-area-inset-top, 0px));
-    --gsb-left: 14px;
-    /* Docked to the bottom edge, so it carries the phone's bottom inset the way
-       the filter sheet does; `env()` is 0 until the page is drawn edge to edge. */
-    --gsb-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-    /* The card's width, RESTATED — `--gsb-panel-width` is declared on `.gv-panel`,
-       not on this box, so a `var()` here would resolve to nothing and the width
-       declaration below would be dropped (leaving a shrink-to-fit drawer). The
-       value is the same 260px the card uses; this box needs its own copy to cap
-       the drawer against the viewport. */
-    --gsb-panel-width: 260px;
-    position: fixed;
-    top: var(--gsb-top);
-    left: var(--gsb-left);
-    bottom: var(--gsb-bottom);
-    /* A drawer, not a 260px column. `80vw` first as the fallback for engines
-       without `dvw`; the `min()` keeps a peek of the wall on every phone and the
-       card follows the box rather than the other way round. The desktop's 260px
-       stays the cap, so the drawer never grows wider than the column it replaces. */
-    width: min(var(--gsb-panel-width), 80vw);
-    width: min(var(--gsb-panel-width), 80dvw);
-    z-index: 950;
-    transition: none;
-  }
-
-  .gv-panel {
-    position: relative;
-    /* The CARD follows the drawer's width here. On desktop the two are the same
-       260px; on a phone the box is capped by the viewport, and a card still
-       declaring 260 would hang out of a 256px drawer at 320px. */
-    width: 100%;
-    /* OPAQUE on a phone. The desktop card is the 88% glass plate because it
-       floats beside a wall it is not covering; the drawer covers the wall, and a
-       bright tile at 12% through a column of 10px tag chips made the panel harder
-       to read than the page behind it. The frame's drawer is solid. */
-    background: var(--v2c-surface);
-    /* `top` is zeroed with the margin for the same reason: the desktop rule's
-       sticky threshold would otherwise survive into a `position: relative` box,
-       which is offset BY its `top` rather than bounded by it — a card 108px lower
-       than its box, hanging out of the bottom of the drawer. */
-    top: auto;
-    z-index: 950;
-    /* The desktop inset is a MARGIN and does not travel to the drawer: here the
-       BOX is positioned at `--gsb-left` and the card is flush inside it, which is
-       what puts its left edge at 14. The margin is zeroed rather than left to
-       fight `left`, because a 16px margin on a card inside a `left`-positioned
-       box would offset it a second time and land it at 30. */
-    margin: 0;
-  }
-
-  /* The drawer's slide: the card's own width PLUS the 14px inset it sits at, so
-     the last pixel of it clears the viewport edge instead of parking on top of the
-     wall. The desktop rule above is a different gesture on the same element and is
-     replaced here rather than fought — a `-100%` and a `calc()` of two variables
-     cannot both be the answer to one question. */
-  .gv-sidebar--collapsed .gv-panel {
-    transform: translateX(calc(-100% - var(--gsb-left)));
-  }
-
-  .gv-scrim {
-    display: block;
+    display: none;
   }
 }
 

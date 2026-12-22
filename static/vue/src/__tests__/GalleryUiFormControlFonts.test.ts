@@ -115,7 +115,11 @@ describe('gallery ui/: form controls are SELECTED, so they can follow the page',
     const measured: [string, string][] = [
       ['gv-chip', 'GallerySidebar.vue'],
       ['gv-tile__hit', 'GalleryTile.vue'],
-      ['gv-scrim', 'GallerySidebar.vue'],
+      // `.gv-scrim` was the third row until 2026-12-08, when the phone drawer it
+      // belonged to was deleted. The rule it proved — a form control needs a family
+      // of its own — still holds, and the search block's clear button is the
+      // nearest surviving `<button>` in that component.
+      ['gsb-clear', 'GallerySidebarSearch.vue'],
     ]
     for (const [cls, file] of measured) {
       expect(templateOf(file), `${file} must render .${cls} on a <button>`).toMatch(

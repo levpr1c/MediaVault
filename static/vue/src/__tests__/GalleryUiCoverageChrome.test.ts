@@ -211,7 +211,11 @@ describe('phone chip row · the same number, one chip', () => {
     // It rides the CONTROL row, next to the filter button — NOT the chip row,
     // whose six chips do not fit 340px and would push it onto a second line.
     expect(chip.element.closest('.gvm__row--chips')).toBeNull()
-    expect(chip.element.parentElement?.classList.contains('gvm__row')).toBe(true)
+    // Since 2026-12-08 it rides the SEARCH row's own line, inside the search
+    // block's `row-tail` slot (`.gsb-row`), immediately before the filter button —
+    // the same place it held when the row's first control was a fake field.
+    expect(chip.element.parentElement?.classList.contains('gsb-row')).toBe(true)
+    expect(chip.element.nextElementSibling?.getAttribute('data-testid')).toBe('mobile-filters')
     expect(chip.attributes('aria-label')).toBe('Comics +2')
 
     await chip.trigger('click')

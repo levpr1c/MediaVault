@@ -180,4 +180,26 @@ describe('useGalleryTagsUrl · store → address', () => {
     expect(router.currentRoute.value.query.tags).toBe('alpha')
     expect(router.currentRoute.value.query.page).toBeUndefined()
   })
+
+  /*
+   * ── REMOVING A CHIP MUST NOT RESURRECT IT FROM THE ADDRESS (2026-12-08) ────
+   * Owner: «нажимаю "убрать" — он убирается, и через несколько секунд заново
+   * применяется, потому что он захардкожен в ссылке». A filter change resets the
+   * page, so the pager's writer fires in the same tick and builds its query from
+   * the address as it was BEFORE the removal — the two `replace`s land in either
+   * order, and when the stale one lands last the ADDRESS carries the removed tag
+   * again. Nothing then moved the store, so the tag reappeared applied.
+   */
+  it('removing a tag does not come back from a stale `?tags=` write', async () => {
+    const store = await mountAt('/gallery?tags=alpha,beta&page=3', BothHarness)
+    expect(store.selectedTags).toEqual(['alpha', 'beta'])
+
+    store.toggleTag('alpha')
+    await settle()
+    await settle()
+
+    expect(store.selectedTags).toEqual(['beta'])
+    expect(router.currentRoute.value.query.tags).toBe('beta')
+    expect(router.currentRoute.value.query.page).toBeUndefined()
+  })
 })

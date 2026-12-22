@@ -317,9 +317,9 @@ describe('contract snapshot: the sidebar is a column beside the wall, and the ca
     // padding on the COLUMN because `width: 0` when collapsed cannot shrink away a
     // padding, and a padded column would leave the wall a dead 16px strip.
     expect(declaration(panel, 'margin')).toBe('16px 0 0 16px')
-    // …and the drawer zeroes it, or a `left`-positioned drawer box would offset the
-    // card twice and land it at 30 instead of `--gsb-left`'s 14.
-    expect(css.slice(css.indexOf(GATE))).toMatch(/\.gv-panel\s*\{[^}]*margin:\s*0/)
+    // …and NOTHING after the phone gate restates it: the drawer that used to zero
+    // this margin is gone (2026-12-08), so the one margin above is the only answer.
+    expect(css.slice(css.indexOf(GATE))).not.toMatch(/\.gv-panel\s*\{[^}]*margin:/)
     // Capped against the SCROLLPORT. Was `calc(100vh - 92px - 32px)`: leaving the
     // 92 would cap the card 92px shorter than the space it has. `dvh` because
     // `.mv-main` is the scroll container and a mobile URL bar makes `vh` taller than
@@ -383,12 +383,15 @@ describe('contract snapshot: the sidebar is a column beside the wall, and the ca
     expect(declaration(main![1], 'margin-left')).toBeNull()
   })
 
-  it('the scrim exists only below the drawer breakpoint, and nowhere else', () => {
-    const gate = css.indexOf(GATE)
-    expect(gate).toBeGreaterThan(-1)
-    expect(declaration(rule('.gv-scrim'), 'display')).toBe('none')
-    expect(css.slice(0, gate)).not.toMatch(/\.gv-scrim\s*\{[^}]*display:\s*block/)
-    expect(css.slice(gate)).toMatch(/\.gv-scrim\s*\{[^}]*display:\s*block/)
+  it('the phone gate hides the PANEL and carries no overlay of its own', () => {
+    // 2026-12-08: the phone sidebar and its scrim are deleted, not hidden behind a
+    // breakpoint. The gate has exactly one job — take the box out of the drawing —
+    // and any `position: fixed`, `inset` or scrim rule inside it would be the
+    // drawer growing back.
+    const gate = css.slice(css.indexOf(GATE))
+    expect(gate).toMatch(/\.gv-sidebar\s*\{\s*display:\s*none;/)
+    expect(gate).not.toMatch(/gv-scrim/)
+    expect(gate).not.toMatch(/position:\s*fixed/)
   })
 })
 

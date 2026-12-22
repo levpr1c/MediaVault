@@ -157,111 +157,46 @@ afterEach(() => {
 })
 
 /* ────────────────────────────────────────────────────────────────────────────
-   THE DRAWER
+   THE DRAWER IS GONE (2026-12-08)
    ──────────────────────────────────────────────────────────────────────────── */
 
-describe('drawer · it is a modal surface, not a fixed box', () => {
-  it('opening declares the dialog, inerts the main column, and pushes one marker', async () => {
+describe('the phone has no drawer · the bar owns the tag search', () => {
+  it('renders no drawer control, no scrim, no drawer head and no modal panel', async () => {
     await mountPhone()
-    const pinia = store()
-    expect(pinia.sidebarOpen, 'the phone starts with the drawer closed').toBe(false)
+
+    expect(document.querySelector('[data-testid="mobile-drawer-toggle"]')).toBeNull()
+    expect(document.querySelector('[data-testid="sidebar-scrim"]')).toBeNull()
+    expect(document.querySelector('[data-testid="drawer-close"]')).toBeNull()
+    expect(document.getElementById('gv-drawer-title')).toBeNull()
+
+    // The COMPONENT is still mounted — it hosts the tag-selection and `?tags=`
+    // mirrors, which must exist exactly once for the view's life — but on a phone
+    // it is not drawn and declares no modality.
+    expect(document.querySelector('.gv-sidebar')).not.toBeNull()
+    expect(panel().getAttribute('role')).toBeNull()
+    expect(panel().getAttribute('aria-modal')).toBeNull()
+
+    // …and switching the store no longer opens anything, because there is no
+    // control that could switch it and no overlay to appear.
     pushSpy.mockClear()
-
-    pinia.toggleSidebar()
-    await nextTick()
-    await nextTick()
-
-    expect(pushSpy, 'one history entry per open').toHaveBeenCalledTimes(1)
-    expect(pushSpy.mock.calls[0]?.[0]).toMatchObject({ mvOverlay: true })
-    expect(panel().getAttribute('role')).toBe('dialog')
-    expect(panel().getAttribute('aria-modal')).toBe('true')
-    // The drawer is a sibling of the main column, so `.gv-main` (the wall, the
-    // bar, both pagers) is exactly what the inert walk must reach.
-    expect(box('.gv-main').hasAttribute('inert'), 'the wall behind is inert').toBe(true)
-    expect(document.getElementById('gv-drawer-title')?.textContent).toContain('Tags')
-  })
-
-  it('Back closes the drawer and leaves the gallery standing', async () => {
-    await mountPhone()
     store().toggleSidebar()
     await nextTick()
     await nextTick()
-
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    await nextTick()
-
-    expect(store().sidebarOpen, 'the browser Back closed the drawer').toBe(false)
-    expect(backSpy, 'the entry is already gone — no second step').not.toHaveBeenCalled()
+    expect(pushSpy, 'no history marker: the drawer is not a surface any more').not.toHaveBeenCalled()
     expect(box('.gv-main').hasAttribute('inert')).toBe(false)
   })
 
-  it('closing from the drawer itself consumes the entry, so the next Back still works', async () => {
+  it('the bar mounts the ONE search block, and the sidebar does not render a second', async () => {
     await mountPhone()
-    store().toggleSidebar()
-    await nextTick()
-    await nextTick()
-    expect(pushSpy).toHaveBeenCalledTimes(1)
 
-    box('[data-testid="drawer-close"]').click()
-    await nextTick()
-    expect(store().sidebarOpen).toBe(false)
-    expect(backSpy, 'a UI close steps over its own marker').toHaveBeenCalledTimes(1)
-
-    // The popstate our own `back()` produces must not close anything twice.
-    window.dispatchEvent(new PopStateEvent('popstate'))
-    await flushPromises()
-    expect(store().sidebarOpen).toBe(false)
-  })
-
-  it('Tab cycles inside the panel and cannot reach the wall', async () => {
-    await mountPhone()
-    store().toggleSidebar()
-    await nextTick()
-    await nextTick()
-
-    const root = panel()
-    const items = focusables(root)
-    expect(items.length, 'the panel has focusables to cycle').toBeGreaterThanOrEqual(2)
-
-    // The hook puts the caret in the drawer's one search field.
-    const search = root.querySelector<HTMLElement>('[data-testid="sidebar-search"]')
-    expect(document.activeElement, 'initial focus is the search field').toBe(search)
-
-    // Forward twice: the ring advances and never leaves the panel.
-    const at = items.indexOf(search as HTMLElement)
-    tab(document.activeElement!)
-    expect(document.activeElement).toBe(items[(at + 1) % items.length])
-    tab(document.activeElement!)
-    expect(document.activeElement).toBe(items[(at + 2) % items.length])
-    expect(root.contains(document.activeElement)).toBe(true)
-
-    // Wrap at both ends: last → first, first → last.
-    items[items.length - 1]!.focus()
-    tab(document.activeElement!)
-    expect(document.activeElement).toBe(items[0])
-    items[0]!.focus()
-    tab(document.activeElement!, true)
-    expect(document.activeElement).toBe(items[items.length - 1])
-
-    // A scripted focus on the inert background is refused and pulled back.
-    const bar = box('[data-testid="mobile-drawer-toggle"]')
-    bar.focus()
-    expect(document.activeElement).not.toBe(bar)
-    expect(root.contains(document.activeElement)).toBe(true)
-  })
-
-  it('Escape closes it and releases the wall', async () => {
-    await mountPhone()
-    store().toggleSidebar()
-    await nextTick()
-    await nextTick()
-
-    escape(document.activeElement ?? document.body)
-    await nextTick()
-
-    expect(store().sidebarOpen).toBe(false)
-    expect(box('.gv-main').hasAttribute('inert')).toBe(false)
-    expect(panel().hasAttribute('aria-modal')).toBe(false)
+    const inputs = document.querySelectorAll<HTMLInputElement>('[data-testid="sidebar-search"]')
+    expect(inputs, 'one input, one listbox id, at any width').toHaveLength(1)
+    const field = inputs[0]!
+    expect(field.getAttribute('role')).toBe('combobox')
+    expect(field.getAttribute('aria-controls')).toBe('gsb-suggestions')
+    // It is a real input inside the bar, not a button that reaches for one.
+    expect(field.closest('[data-testid="mobile-search"]')).not.toBeNull()
+    expect(field.closest('[data-testid="sidebar-panel"]')).toBeNull()
   })
 })
 
@@ -330,18 +265,26 @@ describe('filter sheet · the same contract, not a second mechanism', () => {
     expect(backSpy, 'Escape is a UI close and steps over its own marker').toHaveBeenCalledTimes(1)
   })
 
-  it('opening either overlay leaves the other one closed — one modality at a time', async () => {
+  it('opening the sheet opens ONE modality — a phone has no second overlay left', async () => {
+    // Until 2026-12-08 this asserted that opening the sheet did not also open the
+    // tag drawer, and that Back closed the sheet without opening the drawer behind
+    // it. The owner removed the phone drawer entirely, so the second modality no
+    // longer exists and the old assertion was measuring a state nobody can see.
+    // What survives is the part that is still true: the sheet is the only overlay,
+    // and there is no drawer scrim or drawer head in the phone tree at all.
     await mountPhone()
     box('[data-testid="mobile-filters"]').click()
     await nextTick()
     await nextTick()
     expect(sheet().open).toBe(true)
-    expect(store().sidebarOpen).toBe(false)
+    expect(document.querySelector('[data-testid="drawer-close"]')).toBeNull()
+    expect(document.querySelector('.gv-sidebar__scrim')).toBeNull()
 
-    // Back closes the sheet; the drawer must not have been opened behind it.
+    // Back closes the sheet, and nothing appears in its place.
     window.dispatchEvent(new PopStateEvent('popstate'))
     await nextTick()
     expect(sheet().open).toBe(false)
-    expect(store().sidebarOpen).toBe(false)
+    expect(document.querySelector('.gv-sidebar__scrim')).toBeNull()
+    expect(store().sidebarOpen).toBe(true)
   })
 })

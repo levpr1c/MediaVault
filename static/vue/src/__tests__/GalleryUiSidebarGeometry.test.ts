@@ -1,8 +1,8 @@
 /**
  * PORTED 2026-10-11 from `gallery-mockup/src/ui/sidebar-geometry.spec.ts`.
  *
- * Sidebar geometry — a column beside the wall on desktop, a drawer over it on a
- * phone, and a chrome silhouette that never crosses either.
+ * Sidebar geometry — a column beside the wall on desktop, NO sidebar at all on a
+ * phone (since 2026-12-08), and a chrome silhouette that never crosses either.
  *
  * ── WHAT DID NOT SURVIVE THE PORT, STATED RATHER THAN SILENTLY DROPPED ────────
  * This is a narrower file than the mockup's, and every narrowing has a cause:
@@ -67,15 +67,6 @@ function desktopSheet(): string {
 /** Every `.gv-sidebar` rule before the drawer block, comment-stripped. */
 function desktopSidebarRules(): readonly string[] {
   return [...desktopSheet().matchAll(/\.gv-sidebar\s*(?![\w-])[^{}]*\{([^}]*)\}/g)].map((m) => m[1] as string)
-}
-
-/** The drawer's own `.gv-sidebar` body. */
-function drawerBody(): string {
-  const block = new RegExp(
-    `@media\\s*\\(max-width:\\s*599\\.98px\\)\\s*\\{[\\s\\S]*?\\.gv-sidebar\\s*\\{([^}]*)\\}`,
-  ).exec(sheet)
-  if (block === null) throw new Error('no @media (max-width: 599.98px) .gv-sidebar rule')
-  return block[1] as string
 }
 
 /** The drawer block's own slice of the sheet, from its at-rule to its close. */
@@ -252,63 +243,45 @@ describe('contract snapshot: the desktop sidebar is a column, not an overlay', (
   })
 })
 
-describe('contract snapshot: the drawer still leaves the flow', () => {
-  it('the drawer block is the ONLY place the box leaves the flow', () => {
-    const body = drawerBody()
-    expect(declaration(body, 'position')).toBe('fixed')
-    // …and it is the LAST such declaration: nothing AFTER the block may re-fix it.
-    // Scanned from the block's close, not from its open — starting at the at-rule
-    // would match the very declaration being checked.
-    const after = sheet.slice(sheet.indexOf(drawerBlock()) + drawerBlock().length)
-    expect(after).not.toMatch(/\.gv-sidebar\s*(?![\w-])[^{}]*\{[^}]*position:\s*fixed/)
-    // The one other `position: fixed` in the sheet is the SCRIM, which is genuinely
-    // an overlay and always was.
-    expect(cssBlock(sidebarCss, '.gv-scrim')).toMatch(/position:\s*fixed/)
+describe('contract snapshot: the phone has no sidebar at all', () => {
+  /*
+   * 2026-12-08. The owner removed the phone drawer — «Side Bar мобильный должен
+   * быть убран вообще» — because the phone bar now owns the tag search inline
+   * (`MobileChrome.vue` mounts the same `GallerySidebarSearch.vue`). The blocks
+   * this describe used to pin (fixed inset, `--gsb-top`, the slide, the scrim) had
+   * no subject left, so they are REPLACED rather than deleted: what a phone must
+   * now prove is that none of them came back.
+   */
+  it('the phone block takes the box out of the drawing, and only that', () => {
+    const block = drawerBlock()
+    expect(block).toMatch(/\.gv-sidebar\s*\{\s*display:\s*none;/)
+    // No geometry of its own: a fixed box, an inset or a width here would be the
+    // drawer regrowing inside a breakpoint that is supposed to remove it.
+    expect(block).not.toMatch(/position:\s*fixed/)
+    expect(block).not.toMatch(/\binset:/)
+    expect(block).not.toMatch(/--gsb-(top|left|bottom|panel-width):/)
   })
 
-  it('`--gsb-top` clears the app header, and the chrome band it used to clear is gone', () => {
-    const body = drawerBody()
-    // Until 2026-11-25 this was 127px = 16 + 95 (the silhouette) + 16, the
-    // mockup's 207 with the 80px header removed. The phone no longer mounts the
-    // silhouette at all — `MobileChrome.vue`'s compact bar stands in for it — so
-    // the drawer starts under the app header (`AppHeader.vue`: 56px) and covers
-    // that bar, exactly as the chosen frame's drawer covers its app bar.
-    expect(declaration(body, '--gsb-top')).toBe('calc(56px + env(safe-area-inset-top, 0px))')
-    expect(declaration(body, '--gsb-left')).toBe('14px')
-    expect(declaration(body, '--gsb-bottom')).toBe('calc(14px + env(safe-area-inset-bottom, 0px))')
+  it('nothing anywhere is `position: fixed` — the scrim went with the drawer', () => {
+    expect(sheet).not.toMatch(/gv-scrim/)
+    expect(sheet).not.toMatch(/position:\s*fixed/)
   })
 
-  it('one source of truth per axis: `top`/`left`/`bottom` are the tokens, with no literal left', () => {
-    const body = drawerBody()
-    expect(declaration(body, 'top')).toBe('var(--gsb-top)')
-    expect(declaration(body, 'left')).toBe('var(--gsb-left)')
-    expect(declaration(body, 'bottom')).toBe('var(--gsb-bottom)')
-    // The desktop column width, capped by a viewport share so a 320px phone gets
-    // a drawer with a peek of wall rather than a 260px card out of a 264px box.
-    expect(declaration(body, 'width')).toBe('min(var(--gsb-panel-width), 80vw)')
+  it('the drawer head is gone too: no phone-only title and no close button', () => {
+    const vue = readUi('GallerySidebar.vue')
+    expect(vue).not.toMatch(/gv-drawer/)
+    // The search block is desktop-only now — the bar mounts the one instance.
+    expect(vue).toMatch(/<GallerySidebarSearch v-if="!phone" \/>/)
   })
 
-  it('the drawer SLIDES by its own inset, not by the desktop column arithmetic', () => {
-    // TWO different collapses, and conflating them is the bug this row exists to
-    // stop. On DESKTOP the column shrinks 276 → 0 and the card is carried by the
-    // difference, so its transform names all three terms. In the DRAWER there is no
-    // column to shrink — the box is fixed and its own width never changes — so the
-    // transform is `-100%` plus the left inset. Reading the base rule here would
-    // pass while the drawer, which is the one that animates, regressed.
-    const drawer = /\.gv-sidebar--collapsed\s+\.gv-panel\s*\{([^}]*)\}/.exec(drawerBlock())?.[1] ?? ''
-    expect(drawer).not.toBe('')
-    expect(declaration(drawer, 'transform')).toBe('translateX(calc(-100% - var(--gsb-left)))')
-    expect(declaration(drawer, 'transform')).not.toContain('--gsb-column')
-
+  it('the DESKTOP collapse is untouched: the column shrinks and the card rides it out', () => {
+    // The half that still animates. Reading it here keeps one file owning the whole
+    // collapse story even though the phone's half is now an absence.
     const desktop = /\.gv-sidebar--collapsed\s+\.gv-panel\s*\{([^}]*)\}/.exec(desktopSheet())?.[1] ?? ''
+    expect(desktop).not.toBe('')
     expect(declaration(desktop, 'transform')).toBe(
       'translateX(calc(var(--gsb-column) - var(--gsb-panel-width) - 16px))',
     )
-    // The identity that makes the desktop flight land flush: the card travels the
-    // column's full width, so its right edge leaves nothing behind. `--gsb-column`
-    // is a `calc()`, so it is the CASCADE STRING that is pinned (as the mockup
-    // pinned it) plus the two numbers it is composed of — never a parsed `calc()`,
-    // which is not a length.
     const column = desktopSidebarRules().find((b) => /--gsb-column/.test(b))!
     expect(declaration(column, '--gsb-column')).toBe('calc(260px + var(--gsb-inset))')
     expect(tokenPx(column, '--gsb-inset') + 260).toBe(276)

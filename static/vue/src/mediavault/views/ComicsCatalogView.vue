@@ -83,7 +83,7 @@ import ComicViewerModal from '../components/ComicViewerModal.vue'
 import GalleryBackground from '../views/gallery/ui/GalleryBackground.vue'
 import { useGalleryCardStyle } from '../views/gallery/ui/use-gallery-card-style'
 import { useGalleryChromeAutohide } from '../views/gallery/ui/use-gallery-chrome-autohide'
-import { scrollParentOf } from '../views/gallery/ui/scroll-container'
+import { scrollSourceOf } from '../views/gallery/ui/scroll-container'
 import ComicsCatalogPager from './ComicsCatalogPager.vue'
 import {
   filterComics,
@@ -355,9 +355,9 @@ function goToPage(next: number, scroll = true): void {
 /** The container's own top — the one number neither `offsetTop` nor `scrollIntoView`
  *  can taint while the bar is sticky (`scroll-container.ts` records the measurement). */
 function scrollToTop(): void {
-  const scroller = scrollParentOf(chromeRoot.value)
-  if (scroller !== null) {
-    scroller.scrollTop = 0
+  const source = scrollSourceOf(chromeRoot.value)
+  if (source !== null) {
+    source.reset()
     return
   }
   chromeRoot.value?.scrollIntoView({ block: 'start' })

@@ -1,6 +1,10 @@
 <script setup lang="ts">
-// The panel's search block — the only writer of `query` in the sidebar, and the
-// only caller of `clearTags`.
+// The tag search block — the only writer of `query`, and the only caller of
+// `clearTags`. It is the sidebar's child on desktop and the PHONE BAR's child
+// below 600px (`MobileChrome.vue`); the two surfaces are mutually exclusive, so
+// there is exactly one `<input>` and one listbox id in the DOM at any width.
+// Since 2026-12-08 the phone has no drawer at all: this block IS the phone's tag
+// search, with the popular-tag menu dropping out of the field itself.
 //
 // A child of `GallerySidebar.vue` rather than part of it, for the same reason the
 // reference has its own `GallerySearchField.vue`: this block owns the debounce, so
@@ -83,10 +87,10 @@
 // of the keys in the basket are not tags.
 //
 // THE CHIP SAYS SO TOO. A tag chip is a word on a wash; a META chip carries its
-// own glyph, the panel's word for the kind («Not a tag») and an `aria-label` that
-// repeats it, because a chip in this row is the only thing left on screen once
-// the menu has closed and `photo` alone cannot explain that it means «images with
-// no tags».
+// own glyph, the panel's word for the kind («Мета-тег» / meta tag) and an
+// `aria-label` that repeats it, because a chip in this row is the only thing left
+// on screen once the menu has closed and `photo` alone cannot explain that it means
+// «images without tags».
 //
 // EXACT WORD, trimmed, case-insensitive (`metaTagKeyOf`). NOT a prefix and NOT a
 // plural: tag aliases were deleted from this project because nothing consumed
@@ -270,7 +274,7 @@ const selectedChips = computed<
     // group heading that said where it came from is gone. The source is the
     // taxonomy family (`artist` / `copyright` / `general` / `character`) the
     // sidebar's groups are built from, so it rides the SAME quiet qualifier a
-    // META chip uses for «Not a tag» — one row, one vocabulary. Unknown family
+    // META chip uses for «Мета-тег» — one row, one vocabulary. Unknown family
     // (the map has not landed, or the tag is not in it) draws no qualifier
     // rather than inventing one.
     const family = meta === null ? categoryMap().get(tag) : undefined
@@ -512,6 +516,18 @@ onBeforeUnmount(cancelPending)
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
+        <!--
+          THE ROW'S TAIL — one optional control AFTER the clear button.
+
+          The phone bar needs the filter button on the field's own line (the
+          drawer it used to sit beside is gone), and the alternative was a second
+          `<input>` bound to the same `query` — the split brain this block's
+          header exists to prevent. A slot keeps ONE field and lets the surface
+          that mounts it add its own trailing control, exactly as a form's
+          trailing submit button does. Nothing here is required, so the desktop
+          sidebar renders the slot empty and its geometry is unchanged.
+        -->
+        <slot name="row-tail" />
       </div>
 
       <!--
@@ -1056,13 +1072,19 @@ onBeforeUnmount(cancelPending)
    `GalleryUiFxMotionGates` pins this file's gate count at exactly 0. */
 
 /* ---------- the phone: a menu row is a finger target ----------
-   One component on both surfaces, but a 26px row is a POINTER row. In the drawer
-   (below 600px, `GallerySidebar.css`) the reader is a thumb, so an option takes
-   the 44px floor `MobileChrome.css` sets for every other control on that screen.
-   The listbox's own `max-height` is unchanged, so the menu scrolls to make up the
-   difference instead of growing the card. No width is sniffed: the drawer's own
+   One component on both surfaces, but a 26px row is a POINTER row. In the phone
+   bar (below 600px, `MobileChrome.vue`) the reader is a thumb, so the field, an
+   option and a filter chip all take the 44px floor `MobileChrome.css` sets for
+   every other control on that screen. The listbox's own `max-height` is
+   unchanged in principle — it grows to 280px and SCROLLS, which is exactly what
+   the owner asked of the popular-tags menu: «выпадает менюшка с популярными
+   тегами, которые можно скроллить». No width is sniffed: the bar's own
    breakpoint is the query. */
 @media (max-width: 599.98px) {
+  .gsb-input {
+    min-height: 44px;
+  }
+
   .gsb-option {
     min-height: 44px;
     align-items: center;
@@ -1070,14 +1092,29 @@ onBeforeUnmount(cancelPending)
   }
 
   /* Six 44px rows instead of eight 24px ones: the desktop cap is arithmetic for
-     a 218px card, and the drawer is 844px tall — the same cap there would hide
-     the tag suggestions behind a scroll after two rows. */
+     a 218px card, and the bar's menu opens over a wall it must leave readable —
+     a 280px menu is six rows and a scroll. */
   .gsb-listbox {
     max-height: 280px;
   }
 
   .gsb-group-head {
     padding-top: 8px;
+  }
+
+  /* A chip's ✕ is the chip's only action, so it grows with the row instead of
+     staying a 16px pointer target. 28px inside a 44px chip: the chip itself is
+     the touch target and the glyph does not become a second 44px plate in a row
+     of tags (`form-factor-adaptation`: 44×44 for controls, and this one is inside
+     one). */
+  .gsb-chip {
+    min-height: 44px;
+    padding: 4px 6px 4px 12px;
+  }
+
+  .gsb-chip-x {
+    width: 28px;
+    height: 28px;
   }
 }
 

@@ -1,9 +1,20 @@
 <script setup lang="ts">
-// The tag panel — search and five tag groups, a glass card floating in the left
-// column of the gallery on desktop and a fixed drawer on a phone. The collapse is
-// triggered from the bar above it, not from here; see below.
+// The tag panel — search and five tag groups: the glass card floating in the left
+// column of the gallery on desktop. The collapse is triggered from the bar above
+// it, not from here; see below.
 //
-// ── THE COLLAPSE POLICY, AND THE TWO WORLDS IT HAS TO SPAN ──────────────────
+// ── THE PHONE HAS NO SIDEBAR AT ALL (2026-12-08) ────────────────────────────
+// Owner: «В мобильном варианте галереи, когда нажимаю поиск, у меня открывается
+// табло слева. Мне не надо… Side Bar мобильный должен быть убран вообще».
+// Below 600px this component is still MOUNTED (it hosts the tag-selection and
+// `?tags=` mirrors, which must run once for the view's whole life) but it is
+// `display: none` (`GallerySidebar.css`), and its search block is not rendered
+// there — `MobileChrome.vue` mounts the same `GallerySidebarSearch.vue` in the
+// phone bar instead, so there is one input and one listbox id in the DOM at any
+// width. The old modal drawer (fixed card, scrim, `useModalSurface`, Back marker,
+// drawer head) is deleted, not hidden.
+//
+// ── THE COLLAPSE POLICY ON DESKTOP ──────────────────────────────────────────
 // The sidebar is an in-flow flex column above 599.98px, so its width IS the wall's
 // width to subtract: opening and closing it moves the wall's column count —
 // measured on the running app at 1920px, 7 masonry columns open and 8 collapsed —
@@ -11,12 +22,6 @@
 // the reader for the 350ms the width takes to travel. That is the same contract
 // this component had before the panel was floated, and it is the contract
 // `use-grid-layout.ts:31-44` still documents.
-//
-// Below 599.98px none of it applies: the box is `position: fixed`, the wall is
-// full-bleed, and collapsing is a `translateX` + `opacity` on the card with no
-// width to hand back. An in-flow 276px column at 375px would leave the wall about
-// 100px, which is not a wall — so the drawer is modal, it has a scrim, and the
-// desktop repack stops at the same breakpoint the drawer starts.
 //
 // The trade the desktop column makes, stated rather than buried: opening the
 // sidebar takes 276px of the wall — the 260px card plus the 16px it floats by —
@@ -69,13 +74,11 @@
 //   prop-driven component would need a second edit to that file. `GalleryGrid`
 //   already reads the store directly; so does this.
 
-import { computed, onMounted, useTemplateRef } from 'vue'
-import { PhX } from '@phosphor-icons/vue'
+import { computed, onMounted } from 'vue'
 
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useMediaQuery } from '../../../../composables/useMediaQuery'
-import { useModalSurface } from '@/shared/modal/useModalSurface'
-import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '@/shared/tagSelect'
+import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '../../../../shared/tagSelect'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
 import { useGalleryTagSelection } from './use-gallery-tag-selection'
@@ -92,53 +95,18 @@ const open = computed<boolean>(() => store.sidebarOpen)
 const groups = computed(() => sidebarGroups(store.items, store.categories))
 
 /*
- * ── THE DRAWER IS A MODAL SURFACE, AND IT IS THE SHEET'S CONTRACT ────────────
- * On a phone this panel is an overlay, not a column: it wears a scrim, it covers
- * the wall, and the reader is meant to deal with it before the wall. Until this
- * pass it was only *drawn* as one — a `position: fixed` box with no role, no
- * `aria-modal`, no inert background and no Tab trap, so a keyboard walked straight
- * into the tiles behind it, and Back left the gallery while the drawer stayed on
- * the screen it belonged to.
+ * ── WHY THE `phone` QUERY IS STILL READ HERE ────────────────────────────────
+ * Only to decide whether this panel renders its SEARCH BLOCK. Below 600px the
+ * phone bar mounts that same block (`MobileChrome.vue`), and rendering it twice
+ * would put two `<input>`s and two listbox ids on one screen — the split brain
+ * `GallerySidebarSearch.vue` exists to prevent. This is a read of a media query,
+ * never a second holder of any state: the store still owns `sidebarOpen` and
+ * `use-gallery-sidebar-toggle.ts` is still the only reader/writer seam.
  *
- * The fix reuses the contract the filter sheet already calls
- * (`shared/modal/useModalSurface.ts`) instead of inventing a second mechanism:
- *   · `role="dialog" aria-modal="true"` while the drawer is modal (phone + open),
- *     so the panel announces itself as the modal it now is;
- *   · the page behind gets `inert` for exactly as long as it is open;
- *   · Tab cycles the panel, Escape closes, focus returns to the trigger;
- *   · `useOverlayHistory` pushes ONE marker on open and consumes it on a UI
- *     close, so browser Back closes the drawer instead of the gallery.
- *
- * WHY THE `phone` QUERY LIVES HERE AND NOT AS A PROP. This component takes no
- * props by contract (see the header), and `use-gallery-mobile-view.ts` is a HOOK
- * WITH A WRITE — it closes a drawer restored from desktop prefs. Calling it a
- * second time would be a second consumer of that write for no gain. This is a
- * read of the SAME media query, never a second holder of the drawer state: the
- * store still owns `sidebarOpen` and `use-gallery-sidebar-toggle.ts` is still the
- * only reader/writer seam.
- *
- * DESKTOP IS UNTOUCHED: above 599.98px `drawerModal` is false, so no role, no
- * aria-modal, no inert, no history marker, and the in-flow column behaves exactly
- * as it did.
+ * DESKTOP IS UNTOUCHED: above 599.98px `phone` is false, so the search block
+ * renders here exactly as it always did.
  */
 const phone = useMediaQuery('(max-width: 599.98px)', false)
-const sidebarRoot = useTemplateRef<HTMLElement>('sidebarRoot')
-const panelEl = useTemplateRef<HTMLElement>('panel')
-const drawerModal = computed<boolean>(() => phone.value && open.value)
-
-/** Close only — never a toggle, so a stray Back cannot reopen a closed drawer. */
-function closeDrawer(): void {
-  if (open.value) store.toggleSidebar()
-}
-
-useModalSurface({
-  open: () => drawerModal.value,
-  close: closeDrawer,
-  root: sidebarRoot,
-  panel: panelEl,
-  initialFocus: () =>
-    panelEl.value?.querySelector<HTMLElement>('[data-testid="sidebar-search"]') ?? null,
-})
 
 /*
  * ── THE PANEL OWNS THE MIRROR, AND IT IS ONE HOOK ───────────────────────────
@@ -219,67 +187,26 @@ function onChipClick(tag: string): void {
 
     The wrapper carries no geometry from `GalleryView.vue` at all: that file owns
     the row this box sits in and nothing about the box itself, so the whole of its
-    geometry — column width, drawer insets, card, scrim — is declared once in
-    `GallerySidebar.css`.
+    geometry — column width, card — is declared once in `GallerySidebar.css`.
   -->
   <div
-    ref="sidebarRoot"
     class="gv-sidebar"
     :class="{ 'gv-sidebar--collapsed': !open }"
     data-slot="sidebar"
     :data-open="open"
-    :data-modal="drawerModal ? 'true' : undefined"
   >
-    <!--
-      Drawer scrim. `display: none` above 600px — the sidebar is a column beside
-      the wall there, the wall keeps being used, and a scrim would dim and block
-      that wall to dismiss nothing — so it costs nothing and intercepts nothing
-      outside the drawer. It is rendered only while the panel is open, so it
-      cannot outlive the state it exists for; `GallerySidebar.css` owns the rest.
-
-      It sits INSIDE the modal surface's root and OUTSIDE the dialog box: the
-      inert walk starts at `.gv-sidebar`, so the scrim stays clickable while the
-      page behind it is inert, and the Tab ring stays on the panel.
-    -->
-    <button
-      v-if="open"
-      class="gv-scrim"
-      type="button"
-      data-testid="sidebar-scrim"
-      :aria-label="t('mv.gallery.sidebarClose')"
-      @click="closeDrawer"
-    />
-
     <aside
       id="gv-sidebar-panel"
-      ref="panel"
       class="gv-panel"
       data-testid="sidebar-panel"
-      :role="drawerModal ? 'dialog' : undefined"
-      :aria-modal="drawerModal ? 'true' : undefined"
-      :aria-labelledby="drawerModal ? 'gv-drawer-title' : undefined"
     >
       <!--
-        THE DRAWER'S HEAD, PHONE ONLY. A modal needs a name and a way out that is
-        not the browser's Back button; the bar's own toggle is behind the inert
-        layer while this is open, so the one control that can close it has to live
-        inside the dialog. It mirrors the filter sheet's head (title + a 44px
-        button), which is the same modality on the same screen.
+        THE SEARCH BLOCK IS DESKTOP-ONLY NOW. Below 600px the phone bar mounts the
+        same component (`MobileChrome.vue`), so rendering it here as well would put
+        two inputs and two listbox ids on one screen. The sidebar itself is
+        `display: none` there and hosts nothing but the two mirror hooks.
       -->
-      <div v-if="phone" class="gv-drawer-head">
-        <h2 id="gv-drawer-title" class="gv-drawer-title">{{ t('mv.gallery.tagsTitle') }}</h2>
-        <button
-          class="gv-drawer-close"
-          type="button"
-          data-testid="drawer-close"
-          :aria-label="t('mv.gallery.sidebarClose')"
-          @click="closeDrawer"
-        >
-          <PhX :size="18" aria-hidden="true" focusable="false" />
-        </button>
-      </div>
-
-      <GallerySidebarSearch />
+      <GallerySidebarSearch v-if="!phone" />
 
       <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">{{ t('mv.gallery.tagsEmpty') }}</p>
 

@@ -572,3 +572,281 @@ html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
     animation: none !important;
   }
 }
+
+/* ═══ OBSIDIAN · перекраска страницы галереи (2026-12-24) ═══
+   Палитра взята из градиента Obsidian (Augustas, «feel free to steal my color
+   palettes», 03/10): 0% #D8DBE0 · 25% #8A8F98 · 50% #3B3F46 · 75% #17191D ·
+   100% #050506. Монохром: чистый чёрный ground, графитовые поверхности,
+   серебряные чернила; акцент — тот же серебряный свет, без цветного оттенка.
+
+   Скоуп — маршрут галереи: `data-gv-theme="obsidian"` ставит на <html>
+   `views/gallery/GalleryView.vue` и снимает при уходе. Все `:root` /
+   `[data-theme="light"]` токены и все исходники компонентов остаются
+   нетронутыми; перекраска идёт аддитивным каскадом поверх. */
+:root {
+  --ob-ground: #050506;
+  --ob-well: #17191d;
+  --ob-raise: color-mix(in srgb, #17191d 55%, #3b3f46);
+  --ob-rule: #3b3f46;
+  --ob-rule-soft: color-mix(in srgb, #3b3f46 55%, transparent);
+  --ob-muted: #8a8f98;
+  --ob-ink: #d8dbe0;
+  --ob-ink-bright: #f2f4f6;
+  --ob-accent: #d8dbe0;
+  --ob-accent-ink: #050506;
+  --ob-accent-wash: rgba(216, 219, 224, 0.12);
+  --ob-focus: #d8dbe0;
+  --ob-field-edge: #8a8f98;
+  --ob-glass: rgba(23, 25, 29, 0.78);
+  --ob-scrim: rgba(5, 5, 6, 0.72);
+  --ob-preview: rgba(5, 5, 6, 0.55);
+  --ob-shadow: rgba(0, 0, 0, 0.65);
+  --ob-vignette: rgba(5, 5, 6, 0.12);
+}
+
+[data-theme='light'] {
+  --ob-ground: #d8dbe0;
+  --ob-well: #eef0f2;
+  --ob-raise: #f7f8f9;
+  --ob-rule: #8a8f98;
+  --ob-rule-soft: color-mix(in srgb, #8a8f98 55%, transparent);
+  --ob-muted: #3b3f46;
+  --ob-ink: #050506;
+  --ob-ink-bright: #050506;
+  --ob-accent: #050506;
+  --ob-accent-ink: #d8dbe0;
+  --ob-accent-wash: rgba(5, 5, 6, 0.08);
+  --ob-focus: #050506;
+  --ob-field-edge: #3b3f46;
+  --ob-glass: rgba(238, 240, 242, 0.86);
+  --ob-scrim: rgba(5, 5, 6, 0.55);
+  --ob-preview: rgba(5, 5, 6, 0.45);
+  --ob-shadow: rgba(5, 5, 6, 0.25);
+  --ob-vignette: rgba(5, 5, 6, 0.12);
+}
+
+/* Документ, оболочка и общий хедер на маршруте галереи. */
+html[data-gv-theme='obsidian'],
+html[data-gv-theme='obsidian'] body,
+html[data-gv-theme='obsidian'] .mv-shell {
+  background-color: var(--ob-ground);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .app-header {
+  --brand: var(--ob-accent) !important;
+  background: var(--ob-well);
+  border-bottom-color: var(--ob-rule);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .app-header .app-btn {
+  border-color: var(--ob-rule-soft);
+  background: transparent;
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .app-header .app-btn:hover {
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .mv-nav-link {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .mv-nav-link:hover {
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+/* Каскад токенов на `.gv-stack` (общий предок `.v2c-bg` и `.gv-view`):
+   фон-виньетка читает `--v2c-bg` с того же узла, что и вся галерея. */
+html[data-gv-theme='obsidian'] .gv-stack {
+  --bg: var(--ob-ground);
+  --surface: var(--ob-well);
+  --surface2: var(--ob-raise);
+  --surface3: var(--ob-rule);
+  --text: var(--ob-ink);
+  --text2: var(--ob-muted);
+  --border: var(--ob-rule);
+  --border-light: var(--ob-muted);
+  --accent: var(--ob-accent);
+  --accent-glow: var(--ob-accent-wash);
+  --danger: var(--ob-ink);
+  --success: var(--ob-muted);
+  --warning: var(--ob-muted);
+  --v2c-bg: var(--ob-ground);
+  --v2c-surface: var(--ob-well);
+  --v2c-surface-container: var(--ob-well);
+  --v2c-surface-container-high: var(--ob-raise);
+  --v2c-on-surface: var(--ob-ink);
+  --v2c-on-surface-variant: var(--ob-muted);
+  --v2c-primary: var(--ob-accent);
+  --v2c-primary-container: var(--ob-accent-wash);
+  --v2c-on-primary-container: var(--ob-ink);
+  --v2c-shadow: var(--ob-shadow);
+  --glass-bg: var(--ob-glass);
+  --glass-border: var(--ob-rule-soft);
+  --input-bg: var(--ob-accent-wash);
+  --input-border: var(--ob-rule);
+  --tile-shadow: 0 3px 8px var(--ob-shadow);
+  --tile-shadow-hover: 0 3px 12px var(--ob-shadow);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .gv-stack .v2c-bg {
+  background-color: var(--ob-ground);
+}
+
+html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg {
+  background-image: radial-gradient(112% 92% at 50% 24%, transparent 34%, var(--ob-vignette) 100%);
+}
+
+html[data-gv-theme='obsidian'] .gv-view {
+  color: var(--ob-ink);
+}
+
+/* Поверхности и линейки: чёткие 1px по палитре вместо 8–14% примеси акцента. */
+html[data-gv-theme='obsidian'] .gv-view .gv-panel {
+  border-color: var(--ob-rule);
+  background: var(--ob-well);
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chrome__fill {
+  fill: var(--ob-well);
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chrome__edge {
+  stroke: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-pagination__card {
+  border-color: var(--ob-rule);
+  background: var(--ob-well);
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gsb-input {
+  background: var(--ob-ground);
+  border-color: var(--ob-field-edge);
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-pagination__field {
+  background: var(--ob-ground);
+  border-color: var(--ob-field-edge);
+}
+
+/* Чипы тегов красятся inline категорийным hex из БД (sidebarChipPaint /
+   chipPaint). В монохроме Obsidian категорийный цвет — единственный источник
+   хроматики, поэтому для галереи он приводится к палитре: графитовая плашка,
+   серебряные чернила, выбранный — залитая серебром. */
+html[data-gv-theme='obsidian'] .gv-view .gv-chip {
+  background: var(--ob-raise) !important;
+  color: var(--ob-ink) !important;
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chip:hover {
+  background: var(--ob-rule) !important;
+  color: var(--ob-ink-bright) !important;
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chip[aria-pressed='true'] {
+  background: var(--ob-accent) !important;
+  color: var(--ob-accent-ink) !important;
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chip-count {
+  color: var(--ob-muted) !important;
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-chip[aria-pressed='true'] .gv-chip-count {
+  color: var(--ob-accent-ink) !important;
+}
+
+html[data-gv-theme='obsidian'] .gv-view .gv-btn:hover {
+  color: var(--ob-ink-bright);
+}
+
+/* Телепортированный лайтбокс: холодный чёрный лист, серебряные чернила,
+   без цветного акцента. */
+html[data-gv-theme='obsidian'] #gvOverlay .sl-overlay-bg {
+  background: var(--ob-scrim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-content {
+  background: var(--ob-well);
+  border: 1px solid var(--ob-rule);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close {
+  border-radius: 0;
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close:hover {
+  background: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow {
+  border-radius: 0;
+  border: 1px solid var(--ob-rule);
+  background: var(--ob-well);
+  color: var(--ob-ink);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow:hover {
+  background: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar {
+  border-radius: 0;
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar button {
+  border-radius: 0;
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar button:hover {
+  background: var(--ob-raise);
+  color: var(--ob-ink-bright);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata {
+  background: var(--ob-well);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-download-btn {
+  border-radius: 0;
+  background: var(--ob-raise);
+  border-color: var(--ob-rule);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-download-btn:hover {
+  background: var(--ob-accent);
+  border-color: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input {
+  border-radius: 0;
+  background: var(--ob-ground);
+  border-color: var(--ob-field-edge);
+  color: var(--ob-ink);
+}

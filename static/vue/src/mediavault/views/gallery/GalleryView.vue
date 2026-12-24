@@ -13,7 +13,19 @@
   compilation. One level of indirection, no behaviour.
 -->
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
 import GalleryView from './ui/GalleryView.vue'
+
+/* Obsidian restyle scoped to the gallery route: the attribute on <html> lets the
+   additive token layer in mediavault/style.css reach what lives OUTSIDE `.gv-view`
+   — the shell/header, the document ground and the teleported lightbox. Other
+   mediavault routes never carry the attribute. */
+onMounted(() => {
+  document.documentElement.dataset.gvTheme = 'obsidian'
+})
+onBeforeUnmount(() => {
+  delete document.documentElement.dataset.gvTheme
+})
 </script>
 
 <template>

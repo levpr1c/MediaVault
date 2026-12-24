@@ -906,3 +906,257 @@ html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input {
   border-color: var(--ob-field-edge);
   color: var(--ob-ink);
 }
+
+/* ── Лайтбокс целиком: внутренности панели метаданных, чипы тегов, формы,
+   автокомплит, удаление, тулбар и шорткаты. Общие компоненты Lightbox*
+   не трогаем — всё переопределяется аддитивно и только на маршруте галереи. ── */
+html[data-gv-theme='obsidian'] #gvOverlay button,
+html[data-gv-theme='obsidian'] #gvOverlay input,
+html[data-gv-theme='obsidian'] #gvOverlay select,
+html[data-gv-theme='obsidian'] #gvOverlay textarea {
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata,
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata--manga {
+  background: var(--ob-well);
+  color: var(--ob-ink);
+  box-shadow: inset 1px 0 0 var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata h3 {
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ob-ink);
+  overflow-wrap: anywhere;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata .meta,
+html[data-gv-theme='obsidian'] #gvOverlay .lb-meta-text,
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-count {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn {
+  border-radius: 0;
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn:hover,
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn.active,
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-warn {
+  color: var(--ob-ink-bright);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-bar {
+  border-top-color: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-confirm {
+  border-radius: 0;
+  background: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-del-cancel {
+  border-radius: 0;
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+/* Секции тегов и чипы: категорийный hex приходит inline — в монохроме он
+   приводится к палитре; выбранный чип — залит серебром. */
+html[data-gv-theme='obsidian'] #gvOverlay .lb-section-header {
+  color: var(--ob-muted) !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-cat-dot {
+  background: var(--ob-muted) !important;
+  border-radius: 0;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip {
+  border-radius: 0;
+  background: var(--ob-raise) !important;
+  color: var(--ob-ink) !important;
+  box-shadow: inset 0 0 0 1px var(--ob-rule-soft);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip:hover {
+  background: var(--ob-rule) !important;
+  color: var(--ob-ink-bright) !important;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip:focus-visible {
+  outline: 2px solid var(--ob-focus);
+  outline-offset: 1px;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip[aria-pressed='true'],
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.sel {
+  background: var(--ob-accent) !important;
+  background-image: none !important;
+  color: var(--ob-accent-ink) !important;
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.match,
+html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.match--best {
+  background-image: none !important;
+  background: var(--ob-rule) !important;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input[type='text'] {
+  border-radius: 0;
+  background: var(--ob-ground);
+  border-color: var(--ob-field-edge);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input[type='text']:focus-visible {
+  outline: 2px solid var(--ob-focus);
+  outline-offset: 1px;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-autocomplete-dropdown {
+  border-radius: 0;
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .ac-item {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .ac-item:hover {
+  background: var(--ob-raise);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-open-source-btn {
+  border-radius: 0;
+  background: var(--ob-raise);
+  border-color: var(--ob-rule);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-open-source-btn:hover {
+  background: var(--ob-accent);
+  border-color: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel {
+  background: var(--ob-well);
+  border-top-color: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn {
+  border-radius: 0;
+  font-family: inherit;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__gallery {
+  background: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__sites {
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__reset {
+  background: transparent;
+  color: var(--ob-muted);
+  border-color: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn:hover {
+  background: var(--ob-rule);
+  color: var(--ob-ink-bright);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn:focus-visible {
+  outline: 2px solid var(--ob-focus);
+  outline-offset: 1px;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-img-wrap {
+  border-radius: 0;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-media.lb-loading {
+  background: var(--ob-well);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar .zoom-level,
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar .lb-pos {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close {
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+}
+
+html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow {
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+}
+
+/* Шорткаты и зум-оверлей (могут монтироваться вне #gvOverlay). */
+html[data-gv-theme='obsidian'] .lb-shortcuts-overlay {
+  background: var(--ob-scrim);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcuts-panel {
+  background: var(--ob-well);
+  border: 1px solid var(--ob-rule);
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcuts-header h3 {
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcuts-header button {
+  border-radius: 0;
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcuts-header button:hover {
+  color: var(--ob-ink-bright);
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcuts-note {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcut {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .lb-shortcut kbd {
+  border-radius: 0;
+  background: var(--ob-raise);
+  border-color: var(--ob-rule);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .zoom-overlay {
+  background: var(--ob-scrim);
+}

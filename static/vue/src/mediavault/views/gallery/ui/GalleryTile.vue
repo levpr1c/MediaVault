@@ -276,6 +276,19 @@ function slotPaint(slot: PriorityTag): string {
  */
 function chipPaint(slot: PriorityTag): CSSProperties {
   const hex = slot.colour ?? FALLBACK_CAT_COLORS[slot.family] ?? '#888888'
+  // Gallery Obsidian: every tile chip — `below`, `card`, `simple` — takes the
+  // sidebar's exact inline paint (`sidebarChipPaint`): tagChipWash at 0.12 plus
+  // the 0.5px text stroke that gives the sidebar its weight and contrast. The
+  // box geometry stays the tile's own (pinned by the caption packer); only the
+  // paint is unified. Other routes/themes keep the old branch below.
+  if (typeof document !== 'undefined' && document.documentElement.dataset.gvTheme === 'obsidian') {
+    const wash = tagChipWash(hex, isTagSelected(slot.tag), 0.12, uiTheme.value)
+    return {
+      color: wash.color,
+      background: wash.background,
+      WebkitTextStroke: wash.WebkitTextStroke,
+    }
+  }
   // ── WHERE THE SIDEBAR'S PAINT IS CORRECT, AND WHERE IT IS NOT ───────────────
   // The owner asked for the tile chip to be «точь-в-точь» the sidebar chip, and in
   // `below` it now is: the caption plate is `--v2c-surface`, the ground is a known

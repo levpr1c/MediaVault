@@ -606,8 +606,6 @@ html[data-gv-theme='obsidian'] {
   /* Lightbox (shared component) geometry/type under the gallery theme. Every
      consumer reads them with the original literal as fallback, so other routes
      and other builds keep the old lightbox pixel-for-pixel. */
-  --ob-lb-radius: 0px;
-  --ob-lb-pill: 0px;
   --ob-lb-backdrop: none;
   --ob-lb-shadow: none;
   --ob-lb-border: 1px solid var(--ob-rule);
@@ -758,11 +756,6 @@ html[data-gv-theme='obsidian'] .gv-view .gv-chrome__fill {
 
 html[data-gv-theme='obsidian'] .gv-view .gv-chrome__edge {
   stroke: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] .gv-view .gv-pagination__card {
-  border-color: var(--ob-rule);
-  background: var(--ob-well);
 }
 
 html[data-gv-theme='obsidian'] .gv-view .gsb-input {

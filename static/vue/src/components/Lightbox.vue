@@ -1756,10 +1756,10 @@ onUnmounted(() => {
 .shared-lightbox:focus{outline:none}
 .shared-lightbox button,.shared-lightbox input,.shared-lightbox select,.shared-lightbox textarea{font-family:var(--ob-lb-ui-font,initial)}
 .shared-lightbox.initial-open{transform:none!important;transition:opacity .18s ease!important}
-.shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:var(--ob-raise,rgba(0,0,0,.3));border:none;color:var(--ob-ink,#fff);width:36px;height:36px;border-radius:var(--ob-lb-radius,8px);cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(4px));backdrop-filter:var(--ob-lb-backdrop,blur(4px))}
+.shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:var(--ob-raise,rgba(0,0,0,.3));border:none;color:var(--ob-ink,#fff);width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(4px));backdrop-filter:var(--ob-lb-backdrop,blur(4px))}
 .shared-lightbox .lightbox-close:hover{background:var(--ob-rule,rgba(255,255,255,.2))}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:var(--ob-scrim,rgba(0,0,0,.55));backdrop-filter:var(--ob-lb-backdrop,blur(10px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(10px));pointer-events:none}
-.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;overflow:hidden;border-radius:var(--ob-lb-radius,12px);border:var(--ob-lb-border,none);background:var(--ob-well,rgba(32,32,32,0.85));backdrop-filter:var(--ob-lb-backdrop,blur(16px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(16px));box-shadow:var(--ob-lb-shadow,0 8px 40px rgba(0,0,0,.5))}
+.shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;overflow:hidden;border-radius:12px;border:var(--ob-lb-border,none);background:var(--ob-well,rgba(32,32,32,0.85));backdrop-filter:var(--ob-lb-backdrop,blur(16px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(16px));box-shadow:var(--ob-lb-shadow,0 8px 40px rgba(0,0,0,.5))}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
@@ -1790,7 +1790,7 @@ onUnmounted(() => {
 .lb-typeahead--leaving{opacity:0}
 .lb-typeahead__text{max-width:100%;font-family:var(--font-display,Unbounded,'Medeo Sans',system-ui,sans-serif);font-size:clamp(28px,4.6vw,64px);font-weight:600;line-height:1.12;letter-spacing:.01em;text-align:center;overflow-wrap:anywhere;color:#fff;-webkit-text-stroke:1.5px rgba(0,0,0,.62);paint-order:stroke fill;stroke-linejoin:round;text-shadow:0 1px 2px rgba(0,0,0,.92),0 2px 10px rgba(0,0,0,.72),0 0 22px rgba(0,0,0,.55)}
 /* Loading shimmer for lightbox images */
-.lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:var(--ob-lb-radius,4px)}
+.lb-img-wrap{position:relative;overflow:hidden;background:rgba(255,255,255,0.04);border-radius:4px}
 .lb-img-wrap::before{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent 0%,rgba(255,255,255,0.08) 50%,transparent 100%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;pointer-events:none;z-index:1}
 .lb-img-wrap.lb-loaded::before{animation:none;opacity:0}
 /* Static pre-load bg hides once the image is loaded (no light glow around non-fullscreen photos) */
@@ -1808,22 +1808,22 @@ onUnmounted(() => {
 .lb-nav-zone{position:absolute;top:0;bottom:0;width:15%;z-index:5;cursor:pointer}
 .lb-nav-zone.left{left:0}
 .lb-nav-zone.right{right:0}
-.lb-arrow{position:absolute;top:50%;z-index:10;transform:translateY(-50%);width:40px;height:40px;border:var(--ob-lb-border,none);background:var(--ob-well,rgba(0,0,0,.4));color:var(--ob-ink,#fff);border-radius:var(--ob-lb-pill,50%);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,transform .15s;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(4px));backdrop-filter:var(--ob-lb-backdrop,blur(4px));opacity:0}
+.lb-arrow{position:absolute;top:50%;z-index:10;transform:translateY(-50%);width:40px;height:40px;border:var(--ob-lb-border,none);background:var(--ob-well,rgba(0,0,0,.4));color:var(--ob-ink,#fff);border-radius:50%;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s,transform .15s;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(4px));backdrop-filter:var(--ob-lb-backdrop,blur(4px));opacity:0}
 .shared-lightbox.open .lb-arrow{opacity:1}
 .lb-arrow:hover{background:var(--ob-rule,rgba(0,0,0,.7));transform:translateY(-50%) scale(1.1)}
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:var(--ob-well,rgba(0,0,0,.65));backdrop-filter:var(--ob-lb-backdrop,blur(12px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(12px));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));padding:6px 10px;border-radius:var(--ob-lb-radius,10px);box-shadow:var(--ob-lb-shadow,0 4px 20px rgba(0,0,0,.4));transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:var(--ob-well,rgba(0,0,0,.65));backdrop-filter:var(--ob-lb-backdrop,blur(12px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(12px));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));padding:6px 10px;border-radius:10px;box-shadow:var(--ob-lb-shadow,0 4px 20px rgba(0,0,0,.4));transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
 .shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed!important;bottom:8px!important;left:50%!important;transform:translateX(-50%)!important;z-index:10002}
 .shared-lightbox .zoom-overlay .lightbox-toolbar{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:10002}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:520px}
-.shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:var(--ob-muted,rgba(255,255,255,.8));width:30px;height:30px;border-radius:var(--ob-lb-radius,6px);cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
+.shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:var(--ob-muted,rgba(255,255,255,.8));width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:var(--ob-raise,rgba(255,255,255,.12));color:var(--ob-ink-bright,#fff)}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:var(--ob-muted,rgba(255,255,255,.5));font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
 .shared-lightbox .lightbox-toolbar .lb-pos{color:var(--ob-muted,rgba(255,255,255,.5));font-size:11px;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
-.shared-lightbox .lb-download-btn{background:var(--ob-raise,var(--surface2,#333));border:1px solid var(--ob-rule,var(--border,#444));border-radius:var(--ob-lb-radius,6px);padding:4px 10px;cursor:pointer;color:var(--ob-ink,var(--text,#eee));font-size:16px;line-height:1;transition:all .15s}
+.shared-lightbox .lb-download-btn{background:var(--ob-raise,var(--surface2,#333));border:1px solid var(--ob-rule,var(--border,#444));border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ob-ink,var(--text,#eee));font-size:16px;line-height:1;transition:all .15s}
 .shared-lightbox .lb-download-btn:hover{background:var(--ob-accent,var(--accent,#4a9eff));color:var(--ob-accent-ink,#fff);border-color:var(--ob-accent,var(--accent,#4a9eff))}
 .shared-lightbox .lightbox-content.lb-pulse{animation:lbPulse .25s ease}
 
@@ -1884,10 +1884,10 @@ onUnmounted(() => {
 
 
 .lb-shortcuts-overlay{position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:var(--ob-scrim,rgba(0,0,0,.6));backdrop-filter:var(--ob-lb-backdrop,blur(6px));animation:fadeIn .15s ease}
-.lb-shortcuts-panel{background:var(--ob-well,rgba(40,40,40,.95));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));border-radius:var(--ob-lb-radius,12px);padding:20px 24px;min-width:280px;max-width:360px;box-shadow:var(--ob-lb-shadow,0 8px 40px rgba(0,0,0,.5));backdrop-filter:var(--ob-lb-backdrop,blur(12px))}
+.lb-shortcuts-panel{background:var(--ob-well,rgba(40,40,40,.95));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));border-radius:12px;padding:20px 24px;min-width:280px;max-width:360px;box-shadow:var(--ob-lb-shadow,0 8px 40px rgba(0,0,0,.5));backdrop-filter:var(--ob-lb-backdrop,blur(12px))}
 .lb-shortcuts-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .lb-shortcuts-header h3{margin:0;font-family:var(--ob-lb-title-font,inherit);letter-spacing:var(--ob-lb-tracking,normal);text-transform:var(--ob-lb-transform,none);font-size:var(--ob-lb-title-size,15px);color:var(--ob-ink,#e0e0e0)}
-.lb-shortcuts-header button{background:none;border:none;color:var(--ob-muted,rgba(255,255,255,.6));cursor:pointer;padding:4px;border-radius:var(--ob-lb-radius,4px);display:flex}
+.lb-shortcuts-header button{background:none;border:none;color:var(--ob-muted,rgba(255,255,255,.6));cursor:pointer;padding:4px;border-radius:4px;display:flex}
 .lb-shortcuts-header button:hover{color:var(--ob-ink-bright,#fff)}
 .lb-shortcuts-grid{display:flex;flex-direction:column;gap:6px}
 /* The one line that says WHEN the map is live (owner, 2026-11-22: the map is
@@ -1895,7 +1895,7 @@ onUnmounted(() => {
 .lb-shortcuts-note{margin:12px 0 0;font-size:11px;line-height:1.5;color:var(--ob-muted,rgba(255,255,255,.5))}
 .lb-shortcut{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ob-ink,rgba(255,255,255,.7))}
 .lb-shortcut span{flex:1}
-.lb-shortcut kbd{background:var(--ob-raise,rgba(255,255,255,.1));border:1px solid var(--ob-rule,rgba(255,255,255,.2));border-radius:var(--ob-lb-radius,4px);padding:2px 7px;font-family:inherit;font-size:12px;color:var(--ob-ink,#e0e0e0);min-width:24px;text-align:center}
+.lb-shortcut kbd{background:var(--ob-raise,rgba(255,255,255,.1));border:1px solid var(--ob-rule,rgba(255,255,255,.2));border-radius:4px;padding:2px 7px;font-family:inherit;font-size:12px;color:var(--ob-ink,#e0e0e0);min-width:24px;text-align:center}
 
 /* ─── SFW mask (purely client-side) ───
    Blur is applied to the MEDIA nodes that are already loaded, and to NOTHING

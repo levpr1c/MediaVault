@@ -376,7 +376,7 @@ onBeforeUnmount(() => {
   padding: 12px 8px;
   background: var(--ob-well, rgba(0,0,0,.85));
   border: var(--ob-lb-toolbar-border, 1px solid rgba(255,255,255,.15));
-  border-radius: var(--ob-lb-radius, 8px);
+  border-radius: 8px;
   box-shadow: var(--ob-lb-shadow, 4px 20px rgba(0,0,0,.4));
 }
 
@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   transition: background .15s, color .15s;
 }
 

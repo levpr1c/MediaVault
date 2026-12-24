@@ -880,7 +880,7 @@ function handleDownload(): void {
   cursor: pointer;
   font-size: 14px;
   padding: 4px;
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   display: flex;
   opacity: 0.4;
   transition: opacity 0.15s;
@@ -925,7 +925,7 @@ function handleDownload(): void {
   color: var(--ob-accent-ink, #fff);
   border: none;
   padding: 4px 12px;
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
 }
@@ -935,7 +935,7 @@ function handleDownload(): void {
   color: var(--ob-ink, #eee);
   border: none;
   padding: 4px 12px;
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
 }
@@ -961,7 +961,7 @@ function handleDownload(): void {
   display: inline-block;
   padding: 4px 10px;
   border: none;
-  border-radius: var(--ob-lb-radius, 6px);
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -1102,7 +1102,7 @@ function handleDownload(): void {
   text-align: center;
   text-decoration: none;
   border: none;
-  border-radius: var(--ob-lb-radius, 6px);
+  border-radius: 6px;
   padding: 8px 12px;
   font-family: inherit;
   font-size: 13px;
@@ -1184,7 +1184,7 @@ function handleDownload(): void {
 .lb-cat-dot {
   width: 6px;
   height: 6px;
-  border-radius: var(--ob-lb-pill, 50%);
+  border-radius: 50%;
   flex-shrink: 0;
 }
 
@@ -1201,7 +1201,7 @@ function handleDownload(): void {
   box-sizing: border-box;
   padding: 6px 8px;
   border: 1px solid var(--ob-field-edge, var(--border, #444));
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   background: var(--ob-ground, var(--bg, #1a1a1a));
   color: var(--ob-ink, var(--text, #eee));
   font-size: 13px;
@@ -1221,7 +1221,7 @@ function handleDownload(): void {
   margin-bottom: 4px;
   background: var(--ob-well, #222);
   border: 1px solid var(--ob-rule, #444);
-  border-radius: var(--ob-lb-radius, 4px);
+  border-radius: 4px;
   z-index: 10;
   max-height: 200px;
   overflow-y: auto;
@@ -1244,7 +1244,7 @@ function handleDownload(): void {
 .lb-download-btn {
   background: var(--ob-raise, #333);
   border: 1px solid var(--ob-rule, #444);
-  border-radius: var(--ob-lb-radius, 6px);
+  border-radius: 6px;
   padding: 4px 10px;
   cursor: pointer;
   color: var(--ob-ink, #eee);
@@ -1267,7 +1267,7 @@ function handleDownload(): void {
 .lb-open-source-btn {
   background: var(--ob-raise, #333);
   border: 1px solid var(--ob-rule, #444);
-  border-radius: var(--ob-lb-radius, 6px);
+  border-radius: 6px;
   padding: 4px 10px;
   cursor: pointer;
   color: var(--ob-ink, #eee);

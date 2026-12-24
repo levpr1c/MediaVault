@@ -535,11 +535,48 @@ function onSitesClick(event: MouseEvent): void {
  * chip that ignored the theme entirely.
  */
 function chipPaint(colour: string | undefined, tag: string): Record<string, string> {
+  if (isObsidianTheme()) {
+    const selected = isSelected(tag)
+    // Gallery Obsidian restyle: monochrome chips (graphite rest, silver selected).
+    return {
+      color: selected ? 'var(--ob-accent-ink)' : 'var(--ob-ink)',
+      background: selected ? 'var(--ob-accent)' : 'var(--ob-raise)',
+      WebkitTextStroke: '0',
+    }
+  }
   const wash = tagChipWash(colour || CHIP_NEUTRAL, isSelected(tag), 0.08, panelTheme.value)
   // Re-keyed rather than returned as-is: `ChipWash` is an interface and Vue's
   // `:style` wants an index signature. Spelling the three declarations out keeps
   // the binding typed without a cast.
   return { color: wash.color, background: wash.background, WebkitTextStroke: wash.WebkitTextStroke }
+}
+
+/** Gallery route carries `data-gv-theme="obsidian"` on <html>; other routes do not. */
+function isObsidianTheme(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.dataset.gvTheme === 'obsidian'
+}
+
+/** Category ink for the panel's section header and dot; monochrome under Obsidian. */
+function categoryInk(colour: string): string {
+  return isObsidianTheme() ? 'var(--ob-muted)' : colour
+}
+
+/** Autocomplete row paint: category-tinted normally, monochrome under Obsidian. */
+function autocompletePaint(colour: string): Record<string, string> {
+  if (isObsidianTheme()) {
+    return {
+      color: 'var(--ob-muted)',
+      borderLeft: '3px solid var(--ob-rule)',
+      paddingLeft: '9px',
+      background: 'var(--ob-raise)',
+    }
+  }
+  return {
+    color: colour,
+    borderLeft: '3px solid ' + colour,
+    paddingLeft: '9px',
+    background: _hexToRgba(colour, 0.08),
+  }
 }
 
 /** The neutral a tag with no category colour is painted with. */
@@ -655,8 +692,8 @@ function handleDownload(): void {
         class="lb-section-grp"
         style="margin-bottom:10px"
       >
-        <div class="lb-section-header" :style="{ color: g.cat.color }">
-          <span class="lb-cat-dot" :style="{ background: g.cat.color }"></span>
+        <div class="lb-section-header" :style="{ color: categoryInk(g.cat.color) }">
+          <span class="lb-cat-dot" :style="{ background: categoryInk(g.cat.color) }"></span>
           {{ g.cat.name }}
         </div>
         <div class="lb-section-tags">
@@ -714,12 +751,7 @@ function handleDownload(): void {
           :key="item.tag"
           class="ac-item"
           :data-tag="item.tag"
-          :style="item.color ? {
-            color: item.color,
-            borderLeft: '3px solid ' + item.color,
-            paddingLeft: '9px',
-            background: _hexToRgba(item.color, 0.08),
-          } : {}"
+          :style="item.color ? autocompletePaint(item.color) : {}"
           @mousedown.prevent="onAutocompleteSelect(item.tag)"
         >{{ item.tag }}</div>
       </div>
@@ -791,20 +823,21 @@ function handleDownload(): void {
   width: 300px;
   flex: 0 0 300px;
   min-width: 300px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--ob-well, rgba(32, 32, 32, 0.85));
+  backdrop-filter: var(--ob-lb-backdrop, blur(16px));
+  -webkit-backdrop-filter: var(--ob-lb-backdrop, blur(16px));
+  box-shadow: var(--ob-lb-panel-shadow, none);
   padding: 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  color: #e0e0e0;
+  color: var(--ob-ink, #e0e0e0);
 }
 
 /* Manga mode: solid background, no blur, correct z-index */
 .lb-metadata--manga {
-  background: rgba(24, 24, 24, 0.98);
+  background: var(--ob-well, rgba(24, 24, 24, 0.98));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   position: relative;
@@ -812,8 +845,13 @@ function handleDownload(): void {
 }
 
 .lb-metadata h3 {
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--ob-lb-title-font, inherit);
+  font-size: var(--ob-lb-title-size, 14px);
+  font-weight: var(--ob-lb-title-weight, 600);
+  line-height: var(--ob-lb-title-line, 1.5);
+  letter-spacing: var(--ob-lb-tracking, normal);
+  text-transform: var(--ob-lb-transform, none);
+  color: var(--ob-ink, inherit);
   word-break: break-all;
   flex: 1;
   margin: 0;
@@ -821,7 +859,7 @@ function handleDownload(): void {
 
 .lb-metadata .meta {
   font-size: 12px;
-  color: #888;
+  color: var(--ob-muted, #888);
 }
 
 /* ─── Header ─── */
@@ -838,11 +876,11 @@ function handleDownload(): void {
 .lb-del-btn {
   background: none;
   border: none;
-  color: #888;
+  color: var(--ob-muted, #888);
   cursor: pointer;
   font-size: 14px;
   padding: 4px;
-  border-radius: 4px;
+  border-radius: var(--ob-lb-radius, 4px);
   display: flex;
   opacity: 0.4;
   transition: opacity 0.15s;
@@ -850,7 +888,7 @@ function handleDownload(): void {
 
 .lb-del-btn.active {
   opacity: 1;
-  color: #ff4444;
+  color: var(--ob-ink-bright, #ff4444);
 }
 
 .lb-del-btn:hover {
@@ -861,7 +899,7 @@ function handleDownload(): void {
 
 .lb-del-warn {
   font-size: 11px;
-  color: #ff4444;
+  color: var(--ob-ink-bright, #ff4444);
   margin-bottom: 6px;
 }
 
@@ -873,31 +911,31 @@ function handleDownload(): void {
   gap: 6px;
   margin-bottom: 8px;
   padding: 6px 0;
-  border-top: 1px solid #444;
+  border-top: 1px solid var(--ob-rule, #444);
 }
 
 .lb-del-count {
   font-size: 12px;
-  color: #888;
+  color: var(--ob-muted, #888);
   flex: 1;
 }
 
 .lb-del-confirm {
-  background: #ff4444;
-  color: #fff;
+  background: var(--ob-accent, #ff4444);
+  color: var(--ob-accent-ink, #fff);
   border: none;
   padding: 4px 12px;
-  border-radius: 4px;
+  border-radius: var(--ob-lb-radius, 4px);
   cursor: pointer;
   font-size: 12px;
 }
 
 .lb-del-cancel {
-  background: #333;
-  color: #eee;
+  background: var(--ob-raise, #333);
+  color: var(--ob-ink, #eee);
   border: none;
   padding: 4px 12px;
-  border-radius: 4px;
+  border-radius: var(--ob-lb-radius, 4px);
   cursor: pointer;
   font-size: 12px;
 }
@@ -923,7 +961,7 @@ function handleDownload(): void {
   display: inline-block;
   padding: 4px 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--ob-lb-radius, 6px);
   background: transparent;
   color: inherit;
   font-family: inherit;
@@ -945,7 +983,7 @@ function handleDownload(): void {
 }
 
 .tag-chip:focus-visible {
-  outline: 2px solid #8ab4f8;
+  outline: 2px solid var(--ob-focus, #8ab4f8);
   outline-offset: 1px;
 }
 
@@ -974,25 +1012,25 @@ function handleDownload(): void {
  * matching cannot reflow the list under the reader's cursor.
  */
 .tag-chip.match {
-  outline: 2px dashed var(--warning, #ffc107);
+  outline: 2px dashed var(--ob-warning, var(--warning, #ffc107));
   outline-offset: 2px;
 }
 
 .tag-chip.match--best {
-  outline: 2px solid var(--warning, #ffc107);
+  outline: 2px solid var(--ob-warning, var(--warning, #ffc107));
   outline-offset: 2px;
   /* `background-image`, not `background`: the chip's wash is written INLINE by
      `chipPaint`, and an inline declaration beats any rule in this stylesheet. A
      gradient is a property the inline style never sets, so it layers over the
      wash instead of fighting it — the amber tells the truth on a marked chip too. */
-  background-image: linear-gradient(rgba(255, 193, 7, 0.16), rgba(255, 193, 7, 0.16));
+  background-image: var(--ob-lb-match-wash, linear-gradient(rgba(255, 193, 7, 0.16), rgba(255, 193, 7, 0.16)));
 }
 
 /* Delete mode's own selection, unchanged. */
 .tag-chip.sel {
-  outline: 2px solid #ff4444;
+  outline: 2px solid var(--ob-ink, #ff4444);
   outline-offset: 1px;
-  background: rgba(255, 68, 68, 0.15);
+  background: var(--ob-accent-wash, rgba(255, 68, 68, 0.15));
 }
 
 /* ─── The tag selection's action bar ─── */
@@ -1041,7 +1079,7 @@ function handleDownload(): void {
   bottom: -16px;
   z-index: 2;
   background: var(--surface, #1e1e1e);
-  border-top: 1px solid var(--border, #333);
+  border-top: 1px solid var(--ob-rule, var(--border, #333));
 }
 
 /* Row 1 on its own, both columns: the local search is the owner's ask and the
@@ -1064,7 +1102,7 @@ function handleDownload(): void {
   text-align: center;
   text-decoration: none;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--ob-lb-radius, 6px);
   padding: 8px 12px;
   font-family: inherit;
   font-size: 13px;
@@ -1081,23 +1119,23 @@ function handleDownload(): void {
 
 /* The local search — the owner's ask. */
 .lb-tagsel__gallery {
-  background: var(--accent, #64b5f6);
-  color: #08111c;
+  background: var(--ob-accent, var(--accent, #64b5f6));
+  color: var(--ob-accent-ink, #08111c);
   font-weight: 700;
 }
 
 /* Leaving the app for `?q=`: secondary, but still a real surface. */
 .lb-tagsel__sites {
-  background: var(--surface2, #2a2a2a);
-  color: var(--text, #e0e0e0);
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
+  color: var(--ob-ink, var(--text, #e0e0e0));
   font-weight: 500;
 }
 
 /* Dropping the marks: quietest of the three, bordered rather than filled. */
 .lb-tagsel__reset {
   background: transparent;
-  color: var(--text2, #999);
-  border: 1px solid var(--border, #333);
+  color: var(--ob-muted, var(--text2, #999));
+  border: 1px solid var(--ob-rule, var(--border, #333));
   font-weight: 500;
 }
 
@@ -1106,7 +1144,7 @@ function handleDownload(): void {
 }
 
 .lb-tagsel__btn:focus-visible {
-  outline: 2px solid var(--accent, #64b5f6);
+  outline: 2px solid var(--ob-focus, var(--accent, #64b5f6));
   outline-offset: 2px;
 }
 
@@ -1138,7 +1176,7 @@ function handleDownload(): void {
 .lb-meta-text {
   margin-bottom: 10px;
   font-size: 13px;
-  color: #888;
+  color: var(--ob-muted, #888);
 }
 
 /* ─── Category dot ─── */
@@ -1146,7 +1184,7 @@ function handleDownload(): void {
 .lb-cat-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--ob-lb-pill, 50%);
   flex-shrink: 0;
 }
 
@@ -1162,10 +1200,10 @@ function handleDownload(): void {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
-  border: 1px solid var(--border, #444);
-  border-radius: 4px;
-  background: var(--bg, #1a1a1a);
-  color: var(--text, #eee);
+  border: 1px solid var(--ob-field-edge, var(--border, #444));
+  border-radius: var(--ob-lb-radius, 4px);
+  background: var(--ob-ground, var(--bg, #1a1a1a));
+  color: var(--ob-ink, var(--text, #eee));
   font-size: 13px;
 }
 
@@ -1181,9 +1219,9 @@ function handleDownload(): void {
   left: 0;
   right: 0;
   margin-bottom: 4px;
-  background: #222;
-  border: 1px solid #444;
-  border-radius: 4px;
+  background: var(--ob-well, #222);
+  border: 1px solid var(--ob-rule, #444);
+  border-radius: var(--ob-lb-radius, 4px);
   z-index: 10;
   max-height: 200px;
   overflow-y: auto;
@@ -1192,23 +1230,24 @@ function handleDownload(): void {
 .ac-item {
   padding: 6px 10px;
   font-size: 13px;
+  color: var(--ob-ink, inherit);
   cursor: pointer;
   transition: background 0.1s;
 }
 
 .ac-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--ob-raise, rgba(255, 255, 255, 0.08));
 }
 
 /* ─── Download button ─── */
 
 .lb-download-btn {
-  background: #333;
-  border: 1px solid #444;
-  border-radius: 6px;
+  background: var(--ob-raise, #333);
+  border: 1px solid var(--ob-rule, #444);
+  border-radius: var(--ob-lb-radius, 6px);
   padding: 4px 10px;
   cursor: pointer;
-  color: #eee;
+  color: var(--ob-ink, #eee);
   font-size: 16px;
   line-height: 1;
   transition: all 0.15s;
@@ -1218,20 +1257,20 @@ function handleDownload(): void {
 }
 
 .lb-download-btn:hover {
-  background: #4a9eff;
-  color: #fff;
-  border-color: #4a9eff;
+  background: var(--ob-accent, #4a9eff);
+  color: var(--ob-accent-ink, #fff);
+  border-color: var(--ob-accent, #4a9eff);
 }
 
 /* ─── Open source button ─── */
 
 .lb-open-source-btn {
-  background: #333;
-  border: 1px solid #444;
-  border-radius: 6px;
+  background: var(--ob-raise, #333);
+  border: 1px solid var(--ob-rule, #444);
+  border-radius: var(--ob-lb-radius, 6px);
   padding: 4px 10px;
   cursor: pointer;
-  color: #eee;
+  color: var(--ob-ink, #eee);
   font-size: 13px;
   line-height: 1;
   transition: all 0.15s;
@@ -1241,8 +1280,8 @@ function handleDownload(): void {
 }
 
 .lb-open-source-btn:hover {
-  background: #4a9eff;
-  color: #fff;
-  border-color: #4a9eff;
+  background: var(--ob-accent, #4a9eff);
+  color: var(--ob-accent-ink, #fff);
+  border-color: var(--ob-accent, #4a9eff);
 }
 </style>

@@ -583,7 +583,7 @@ html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
    `views/gallery/GalleryView.vue` и снимает при уходе. Все `:root` /
    `[data-theme="light"]` токены и все исходники компонентов остаются
    нетронутыми; перекраска идёт аддитивным каскадом поверх. */
-:root {
+html[data-gv-theme='obsidian'] {
   --ob-ground: #050506;
   --ob-well: #17191d;
   --ob-raise: color-mix(in srgb, #17191d 55%, #3b3f46);
@@ -602,9 +602,43 @@ html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
   --ob-preview: rgba(5, 5, 6, 0.55);
   --ob-shadow: rgba(0, 0, 0, 0.65);
   --ob-vignette: rgba(5, 5, 6, 0.12);
+  --ob-scrim-strong: rgba(5, 5, 6, 0.92);
+  /* Lightbox (shared component) geometry/type under the gallery theme. Every
+     consumer reads them with the original literal as fallback, so other routes
+     and other builds keep the old lightbox pixel-for-pixel. */
+  --ob-lb-radius: 0px;
+  --ob-lb-pill: 0px;
+  --ob-lb-backdrop: none;
+  --ob-lb-shadow: none;
+  --ob-lb-border: 1px solid var(--ob-rule);
+  --ob-lb-toolbar-border: 1px solid var(--ob-rule);
+  --ob-lb-ui-font: var(--font, 'Medeo Sans', sans-serif);
+  --ob-lb-title-font: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
+  --ob-lb-title-size: 12px;
+  --ob-lb-title-weight: 600;
+  --ob-lb-title-line: 1.5;
+  --ob-lb-transform: uppercase;
+  --ob-lb-tracking: 0.05em;
+  --ob-lb-panel-shadow: inset 1px 0 0 var(--ob-rule);
+  --ob-lb-match-wash: linear-gradient(rgba(216, 219, 224, 0.14), rgba(216, 219, 224, 0.14));
+  --ob-warning: var(--ob-ink);
+  /* Generic tokens for anything outside `.gv-stack` (teleported lightbox). */
+  --bg: var(--ob-ground);
+  --surface: var(--ob-well);
+  --surface2: var(--ob-raise);
+  --surface3: var(--ob-rule);
+  --text: var(--ob-ink);
+  --text2: var(--ob-muted);
+  --border: var(--ob-rule);
+  --border-light: var(--ob-muted);
+  --accent: var(--ob-accent);
+  --accent-glow: var(--ob-accent-wash);
+  --danger: var(--ob-ink);
+  --success: var(--ob-muted);
+  --warning: var(--ob-muted);
 }
 
-[data-theme='light'] {
+html[data-gv-theme='obsidian'][data-theme='light'] {
   --ob-ground: #d8dbe0;
   --ob-well: #eef0f2;
   --ob-raise: #f7f8f9;
@@ -695,6 +729,19 @@ html[data-gv-theme='obsidian'] .gv-stack {
   color: var(--ob-ink);
 }
 
+/* Простой фоновый градиент (не плоская заливка): мягкий свет сверху вниз
+   между двумя соседними ступенями палитры Obsidian — без граней, зерна и
+   дополнительных слоёв; одна краска на один композитный слой .v2c-bg. */
+html[data-gv-theme='obsidian'] .gv-stack .v2c-bg {
+  background-color: var(--ob-ground);
+  background-image: radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%);
+}
+
+html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg {
+  background-color: var(--ob-ground);
+  background-image: radial-gradient(130% 95% at 50% -10%, #e9ebee 0%, #d8dbe0 50%, #c9cdd3 100%);
+}
+
 html[data-gv-theme='obsidian'] .gv-view {
   color: var(--ob-ink);
 }
@@ -757,342 +804,4 @@ html[data-gv-theme='obsidian'] .gv-view .gv-chip[aria-pressed='true'] .gv-chip-c
 
 html[data-gv-theme='obsidian'] .gv-view .gv-btn:hover {
   color: var(--ob-ink-bright);
-}
-
-/* Телепортированный лайтбокс: холодный чёрный лист, серебряные чернила,
-   без цветного акцента. */
-html[data-gv-theme='obsidian'] #gvOverlay .sl-overlay-bg {
-  background: var(--ob-scrim);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-content {
-  background: var(--ob-well);
-  border: 1px solid var(--ob-rule);
-  border-radius: 0;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close {
-  border-radius: 0;
-  background: var(--ob-raise);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close:hover {
-  background: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow {
-  border-radius: 0;
-  border: 1px solid var(--ob-rule);
-  background: var(--ob-well);
-  color: var(--ob-ink);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow:hover {
-  background: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar {
-  border-radius: 0;
-  background: var(--ob-well);
-  border-color: var(--ob-rule);
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar button {
-  border-radius: 0;
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar button:hover {
-  background: var(--ob-raise);
-  color: var(--ob-ink-bright);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata {
-  background: var(--ob-well);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-download-btn {
-  border-radius: 0;
-  background: var(--ob-raise);
-  border-color: var(--ob-rule);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-download-btn:hover {
-  background: var(--ob-accent);
-  border-color: var(--ob-accent);
-  color: var(--ob-accent-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input {
-  border-radius: 0;
-  background: var(--ob-ground);
-  border-color: var(--ob-field-edge);
-  color: var(--ob-ink);
-}
-
-/* ── Лайтбокс целиком: внутренности панели метаданных, чипы тегов, формы,
-   автокомплит, удаление, тулбар и шорткаты. Общие компоненты Lightbox*
-   не трогаем — всё переопределяется аддитивно и только на маршруте галереи. ── */
-html[data-gv-theme='obsidian'] #gvOverlay button,
-html[data-gv-theme='obsidian'] #gvOverlay input,
-html[data-gv-theme='obsidian'] #gvOverlay select,
-html[data-gv-theme='obsidian'] #gvOverlay textarea {
-  font-family: var(--font, 'Medeo Sans', sans-serif);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata,
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata--manga {
-  background: var(--ob-well);
-  color: var(--ob-ink);
-  box-shadow: inset 1px 0 0 var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata h3 {
-  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--ob-ink);
-  overflow-wrap: anywhere;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata .meta,
-html[data-gv-theme='obsidian'] #gvOverlay .lb-meta-text,
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-count {
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn {
-  border-radius: 0;
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn:hover,
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-btn.active,
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-warn {
-  color: var(--ob-ink-bright);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-bar {
-  border-top-color: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-confirm {
-  border-radius: 0;
-  background: var(--ob-accent);
-  color: var(--ob-accent-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-del-cancel {
-  border-radius: 0;
-  background: var(--ob-raise);
-  color: var(--ob-ink);
-}
-
-/* Секции тегов и чипы: категорийный hex приходит inline — в монохроме он
-   приводится к палитре; выбранный чип — залит серебром. */
-html[data-gv-theme='obsidian'] #gvOverlay .lb-section-header {
-  color: var(--ob-muted) !important;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-cat-dot {
-  background: var(--ob-muted) !important;
-  border-radius: 0;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip {
-  border-radius: 0;
-  background: var(--ob-raise) !important;
-  color: var(--ob-ink) !important;
-  box-shadow: inset 0 0 0 1px var(--ob-rule-soft);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip:hover {
-  background: var(--ob-rule) !important;
-  color: var(--ob-ink-bright) !important;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip:focus-visible {
-  outline: 2px solid var(--ob-focus);
-  outline-offset: 1px;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip[aria-pressed='true'],
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.sel {
-  background: var(--ob-accent) !important;
-  background-image: none !important;
-  color: var(--ob-accent-ink) !important;
-  box-shadow: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.match,
-html[data-gv-theme='obsidian'] #gvOverlay .tag-chip.match--best {
-  background-image: none !important;
-  background: var(--ob-rule) !important;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input[type='text'] {
-  border-radius: 0;
-  background: var(--ob-ground);
-  border-color: var(--ob-field-edge);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-metadata input[type='text']:focus-visible {
-  outline: 2px solid var(--ob-focus);
-  outline-offset: 1px;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-autocomplete-dropdown {
-  border-radius: 0;
-  background: var(--ob-well);
-  border-color: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .ac-item {
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .ac-item:hover {
-  background: var(--ob-raise);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-open-source-btn {
-  border-radius: 0;
-  background: var(--ob-raise);
-  border-color: var(--ob-rule);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-open-source-btn:hover {
-  background: var(--ob-accent);
-  border-color: var(--ob-accent);
-  color: var(--ob-accent-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel {
-  background: var(--ob-well);
-  border-top-color: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn {
-  border-radius: 0;
-  font-family: inherit;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__gallery {
-  background: var(--ob-accent);
-  color: var(--ob-accent-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__sites {
-  background: var(--ob-raise);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__reset {
-  background: transparent;
-  color: var(--ob-muted);
-  border-color: var(--ob-rule);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn:hover {
-  background: var(--ob-rule);
-  color: var(--ob-ink-bright);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-tagsel__btn:focus-visible {
-  outline: 2px solid var(--ob-focus);
-  outline-offset: 1px;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-img-wrap {
-  border-radius: 0;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-media.lb-loading {
-  background: var(--ob-well);
-  box-shadow: none;
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar .zoom-level,
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-toolbar .lb-pos {
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lightbox-close {
-  font-family: var(--font, 'Medeo Sans', sans-serif);
-}
-
-html[data-gv-theme='obsidian'] #gvOverlay .lb-arrow {
-  font-family: var(--font, 'Medeo Sans', sans-serif);
-}
-
-/* Шорткаты и зум-оверлей (могут монтироваться вне #gvOverlay). */
-html[data-gv-theme='obsidian'] .lb-shortcuts-overlay {
-  background: var(--ob-scrim);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcuts-panel {
-  background: var(--ob-well);
-  border: 1px solid var(--ob-rule);
-  border-radius: 0;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcuts-header h3 {
-  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
-  font-size: 12px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcuts-header button {
-  border-radius: 0;
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcuts-header button:hover {
-  color: var(--ob-ink-bright);
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcuts-note {
-  color: var(--ob-muted);
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcut {
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] .lb-shortcut kbd {
-  border-radius: 0;
-  background: var(--ob-raise);
-  border-color: var(--ob-rule);
-  color: var(--ob-ink);
-}
-
-html[data-gv-theme='obsidian'] .zoom-overlay {
-  background: var(--ob-scrim);
 }

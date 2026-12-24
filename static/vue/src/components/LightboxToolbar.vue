@@ -330,7 +330,7 @@ onBeforeUnmount(() => {
   display: inline-block;
   width: 1px;
   height: 18px;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--ob-rule-soft, rgba(255, 255, 255, 0.15));
   flex-shrink: 0;
 }
 
@@ -374,10 +374,10 @@ onBeforeUnmount(() => {
   bottom: calc(100% + 8px);
   right: -8px;
   padding: 12px 8px;
-  background: rgba(0,0,0,.85);
-  border: 1px solid rgba(255,255,255,.15);
-  border-radius: 8px;
-  box-shadow: 0 4px 20px rgba(0,0,0,.4);
+  background: var(--ob-well, rgba(0,0,0,.85));
+  border: var(--ob-lb-toolbar-border, 1px solid rgba(255,255,255,.15));
+  border-radius: var(--ob-lb-radius, 8px);
+  box-shadow: var(--ob-lb-shadow, 4px 20px rgba(0,0,0,.4));
 }
 
 /* Vertical scale: modern cross-browser idiom (rtl puts 0 at the bottom,
@@ -408,7 +408,7 @@ onBeforeUnmount(() => {
 .lb-vol-btn {
   background: none;
   border: none;
-  color: rgba(255,255,255,.8);
+  color: var(--ob-muted, rgba(255,255,255,.8));
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -416,13 +416,13 @@ onBeforeUnmount(() => {
   width: 24px;
   height: 24px;
   padding: 0;
-  border-radius: 4px;
+  border-radius: var(--ob-lb-radius, 4px);
   transition: background .15s, color .15s;
 }
 
 .lb-vol-btn:hover {
-  background: rgba(255,255,255,.12);
-  color: #fff;
+  background: var(--ob-raise, rgba(255,255,255,.12));
+  color: var(--ob-ink-bright, #fff);
 }
 
 /* «The sound is off» hint: two beats of blink + scale on the button itself.

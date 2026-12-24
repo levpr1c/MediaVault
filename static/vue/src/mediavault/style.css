@@ -619,6 +619,24 @@ html[data-gv-theme='obsidian'] {
   --ob-lb-tracking: 0.05em;
   --ob-lb-panel-shadow: inset 1px 0 0 var(--ob-rule);
   --ob-lb-match-wash: linear-gradient(rgba(216, 219, 224, 0.14), rgba(216, 219, 224, 0.14));
+  /* Chips in the lightbox copy the sidebar's `.gv-chip` box and paint. */
+  --ob-chip-margin: 1px;
+  --ob-chip-pad: 3px 7px;
+  --ob-chip-radius: 4px;
+  --ob-chip-size: 12px;
+  --ob-chip-line: 1.5;
+  --ob-chip-maxw: 100%;
+  --ob-chip-ws: normal;
+  --ob-chip-hover: 0.75;
+  --ob-chip-outline: none;
+  --ob-chip-outline-offset: 0px;
+  --ob-chip-ring: 0 0 0 1px currentColor;
+  /* Lightbox category headings copy the sidebar's `.gv-heading`. */
+  --ob-lb-section-font: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
+  --ob-lb-section-size: 12px;
+  --ob-lb-section-transform: none;
+  --ob-lb-section-tracking: normal;
+  --ob-lb-cat-dot-display: none;
   --ob-warning: var(--ob-ink);
   /* Generic tokens for anything outside `.gv-stack` (teleported lightbox). */
   --bg: var(--ob-ground);
@@ -766,33 +784,6 @@ html[data-gv-theme='obsidian'] .gv-view .gsb-input {
 html[data-gv-theme='obsidian'] .gv-view .gv-pagination__field {
   background: var(--ob-ground);
   border-color: var(--ob-field-edge);
-}
-
-/* Чипы тегов красятся inline категорийным hex из БД (sidebarChipPaint /
-   chipPaint). В монохроме Obsidian категорийный цвет — единственный источник
-   хроматики, поэтому для галереи он приводится к палитре: графитовая плашка,
-   серебряные чернила, выбранный — залитая серебром. */
-html[data-gv-theme='obsidian'] .gv-view .gv-chip {
-  background: var(--ob-raise) !important;
-  color: var(--ob-ink) !important;
-}
-
-html[data-gv-theme='obsidian'] .gv-view .gv-chip:hover {
-  background: var(--ob-rule) !important;
-  color: var(--ob-ink-bright) !important;
-}
-
-html[data-gv-theme='obsidian'] .gv-view .gv-chip[aria-pressed='true'] {
-  background: var(--ob-accent) !important;
-  color: var(--ob-accent-ink) !important;
-}
-
-html[data-gv-theme='obsidian'] .gv-view .gv-chip-count {
-  color: var(--ob-muted) !important;
-}
-
-html[data-gv-theme='obsidian'] .gv-view .gv-chip[aria-pressed='true'] .gv-chip-count {
-  color: var(--ob-accent-ink) !important;
 }
 
 html[data-gv-theme='obsidian'] .gv-view .gv-btn:hover {

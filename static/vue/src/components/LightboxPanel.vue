@@ -536,12 +536,18 @@ function onSitesClick(event: MouseEvent): void {
  */
 function chipPaint(colour: string | undefined, tag: string): Record<string, string> {
   if (isObsidianTheme()) {
-    const selected = isSelected(tag)
-    // Gallery Obsidian restyle: monochrome chips (graphite rest, silver selected).
+    // Gallery Obsidian: byte-for-byte the sidebar chip recipe (`sidebarChipPaint`,
+    // `use-gallery-sidebar-groups.ts:584-592`): same 0.12 alpha, same 12px box,
+    // same 3px 7px padding, same stroke — so the panel under the photo and the
+    // sidebar read as one tag system.
+    const wash = tagChipWash(colour || CHIP_NEUTRAL, isSelected(tag), 0.12, panelTheme.value)
     return {
-      color: selected ? 'var(--ob-accent-ink)' : 'var(--ob-ink)',
-      background: selected ? 'var(--ob-accent)' : 'var(--ob-raise)',
-      WebkitTextStroke: '0',
+      cursor: 'pointer',
+      fontSize: '12px',
+      padding: '3px 7px',
+      color: wash.color,
+      background: wash.background,
+      WebkitTextStroke: wash.WebkitTextStroke,
     }
   }
   const wash = tagChipWash(colour || CHIP_NEUTRAL, isSelected(tag), 0.08, panelTheme.value)
@@ -558,6 +564,8 @@ function isObsidianTheme(): boolean {
 
 /** Category ink for the panel's section header and dot; monochrome under Obsidian. */
 function categoryInk(colour: string): string {
+  // Sidebar's `sidebarHeadingColour` falls back to --v2c-on-surface-variant; in
+  // the gallery Obsidian scope that is --ob-muted, so the section heads match.
   return isObsidianTheme() ? 'var(--ob-muted)' : colour
 }
 
@@ -959,14 +967,18 @@ function handleDownload(): void {
    the panel's ink. */
 .tag-chip {
   display: inline-block;
-  padding: 4px 10px;
+  margin: var(--ob-chip-margin, 0);
+  padding: var(--ob-chip-pad, 4px 10px);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--ob-chip-radius, 6px);
   background: transparent;
   color: inherit;
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: var(--ob-chip-size, 13px);
+  line-height: var(--ob-chip-line, 1.6);
+  max-width: var(--ob-chip-maxw, none);
+  white-space: var(--ob-chip-ws, normal);
+  overflow-wrap: anywhere;
   text-align: left;
   cursor: pointer;
   /* Selectable on purpose: a tag is the collection's index, and the owner had to
@@ -979,7 +991,7 @@ function handleDownload(): void {
 }
 
 .tag-chip:hover {
-  opacity: 0.85;
+  opacity: var(--ob-chip-hover, 0.85);
 }
 
 .tag-chip:focus-visible {
@@ -990,8 +1002,9 @@ function handleDownload(): void {
 /* Selected: ring + weight, so the state is never carried by colour alone. The
    INK is set inline by `chipPaint` (the category hex, or its muted rest pair). */
 .tag-chip[aria-pressed='true'] {
-  outline: 2px solid currentColor;
-  outline-offset: 1px;
+  outline: var(--ob-chip-outline, 2px solid currentColor);
+  outline-offset: var(--ob-chip-outline-offset, 1px);
+  box-shadow: var(--ob-chip-ring, none);
   font-weight: 700;
 }
 
@@ -1151,10 +1164,11 @@ function handleDownload(): void {
 /* ─── Section groups ─── */
 
 .lb-section-header {
-  font-size: 10px;
+  font-family: var(--ob-lb-section-font, inherit);
+  font-size: var(--ob-lb-section-size, 10px);
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  text-transform: var(--ob-lb-section-transform, uppercase);
+  letter-spacing: var(--ob-lb-section-tracking, 0.5px);
   margin-bottom: 4px;
   display: flex;
   align-items: center;
@@ -1182,6 +1196,7 @@ function handleDownload(): void {
 /* ─── Category dot ─── */
 
 .lb-cat-dot {
+  display: var(--ob-lb-cat-dot-display, inline-block);
   width: 6px;
   height: 6px;
   border-radius: 50%;

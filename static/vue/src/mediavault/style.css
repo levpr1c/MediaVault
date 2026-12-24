@@ -695,12 +695,68 @@ html[data-gv-theme='obsidian'] .gv-stack {
   color: var(--ob-ink);
 }
 
+/* Фон страницы: не плоская чернота, а «обсидиановое стекло» — холодный
+   графитовый отблеск сверху слева, диагональная грань-блик, глубокая
+   графитовая тень справа снизу и мелкое зерно (SVG-шум, 180px тайл).
+   Слои статичные: прошлый дрейфующих блобов был снят по замеру
+   производительности (p50 33.3 → 17.1 мс), здесь нет ни filter, ни
+   анимации — только один композитный слой .v2c-bg. */
 html[data-gv-theme='obsidian'] .gv-stack .v2c-bg {
   background-color: var(--ob-ground);
+  background-image:
+    radial-gradient(900px 540px at 12% -8%, rgba(216, 219, 224, 0.1), transparent 68%),
+    radial-gradient(1100px 760px at 88% 106%, rgba(59, 63, 70, 0.55), transparent 72%),
+    linear-gradient(
+      122deg,
+      transparent 0 40%,
+      rgba(138, 143, 152, 0.06) 45%,
+      rgba(216, 219, 224, 0.11) 49.5%,
+      rgba(138, 143, 152, 0.05) 54%,
+      transparent 59%
+    ),
+    conic-gradient(
+      from 205deg at 78% 12%,
+      transparent 0deg,
+      rgba(138, 143, 152, 0.08) 32deg,
+      transparent 58deg,
+      rgba(59, 63, 70, 0.38) 118deg,
+      transparent 154deg,
+      rgba(216, 219, 224, 0.05) 232deg,
+      transparent 280deg
+    ),
+    linear-gradient(160deg, #050506 0%, #0a0b0d 38%, #0e1013 55%, #050506 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.85 0 0 0 0 0.86 0 0 0 0 0.88 0 0 0 0.55 -0.18'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: auto, auto, auto, auto, auto, 180px 180px;
+  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg {
-  background-image: radial-gradient(112% 92% at 50% 24%, transparent 34%, var(--ob-vignette) 100%);
+  background-color: var(--ob-ground);
+  background-image:
+    radial-gradient(900px 540px at 12% -8%, rgba(255, 255, 255, 0.55), transparent 68%),
+    radial-gradient(1100px 760px at 88% 106%, rgba(138, 143, 152, 0.4), transparent 72%),
+    linear-gradient(
+      122deg,
+      transparent 0 40%,
+      rgba(5, 5, 6, 0.04) 45%,
+      rgba(255, 255, 255, 0.5) 49.5%,
+      rgba(5, 5, 6, 0.04) 54%,
+      transparent 59%
+    ),
+    conic-gradient(
+      from 205deg at 78% 12%,
+      transparent 0deg,
+      rgba(5, 5, 6, 0.06) 32deg,
+      transparent 58deg,
+      rgba(138, 143, 152, 0.35) 118deg,
+      transparent 154deg,
+      rgba(5, 5, 6, 0.05) 232deg,
+      transparent 280deg
+    ),
+    linear-gradient(160deg, #d8dbe0 0%, #e4e6ea 42%, #d2d5db 62%, #d8dbe0 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.05 0 0 0 0 0.05 0 0 0 0 0.06 0 0 0 0.5 -0.16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: auto, auto, auto, auto, auto, 180px 180px;
+  background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, repeat;
 }
 
 html[data-gv-theme='obsidian'] .gv-view {

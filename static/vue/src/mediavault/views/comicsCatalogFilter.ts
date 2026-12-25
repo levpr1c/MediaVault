@@ -46,16 +46,65 @@ export const CATALOG_SORTS: readonly CatalogSort[] = ['newest', 'oldest', 'title
 export const CATALOG_LANGUAGES: readonly CatalogLanguage[] = ['all', 'russian', 'english', 'other']
 
 /**
- * How many covers one page holds.
+ * Rows one page holds. The page size is `rows × active columns` so every page
+ * before the last is made of FULL rows — the owner rejected a ragged last row
+ * with empty space on the right (owner: «либо она ДО КОНЦА была заполнена,
+ * либо удалена вообще», chosen: same-size cards, full row).
  *
  * The old 24 was chosen for a 180px auto-fill grid and left wide monitors with a
- * half-empty screen (owner: «показывает только 24 файла — неправильно»). 60 is
- * six full rows on the widest 21:9 target (10 columns) and still 7–12 rows on
- * 16:9 / 4:3, so the grid fills the viewport while the pager stays meaningful.
- * Column counts themselves are purely CSS (`--cc-cols` media queries), so this
- * fixed page size does not need a viewport read in JS.
+ * half-empty screen. 10 rows keeps 60 on a 6-column wall and 70 on 16:9's 7.
  */
-export const CATALOG_PAGE_SIZE = 60
+export const CATALOG_ROWS_PER_PAGE = 10
+
+/** Column queries mirrored from the CSS media queries in `ComicsCatalogView.vue`. */
+export const CATALOG_COLUMN_QUERIES: readonly { readonly cols: number; readonly query: string }[] = [
+  { cols: 10, query: '(min-width: 1100px) and (min-aspect-ratio: 21/9)' },
+  { cols: 8, query: '(min-width: 1100px) and (min-aspect-ratio: 18/9)' },
+  { cols: 7, query: '(min-width: 1100px) and (min-aspect-ratio: 16/9)' },
+  { cols: 6, query: '(min-width: 1100px) and (min-aspect-ratio: 16/10)' },
+  { cols: 5, query: '(min-width: 1100px)' },
+  { cols: 4, query: '(min-width: 768px)' },
+  { cols: 3, query: '(min-width: 600px)' },
+]
+
+export const CATALOG_BASE_COLUMNS = 2
+
+/** Target columns for the current viewport, using the CSS queries above. */
+export function columnsForMedia(matches: (query: string) => boolean): number {
+  for (const entry of CATALOG_COLUMN_QUERIES) {
+    if (matches(entry.query)) return entry.cols
+  }
+  return CATALOG_BASE_COLUMNS
+}
+
+/** Covers on one full page at `columns` (always a whole number of rows). */
+export function catalogPageSize(columns: number): number {
+  return Math.max(1, Math.trunc(columns)) * CATALOG_ROWS_PER_PAGE
+}
+
+/**
+ * Columns for a page holding `count` covers: a divisor of `count` close to the
+ * target, so EVERY row is complete and all cards share one width. A full page
+ * returns `targetColumns`; a short last page narrows its columns to the factor
+ * that fills the width — e.g. 4 items → 4 columns, 14 items at target 7 → 7.
+ * For a prime remainder with no divisor near the target (e.g. 11 at 7) one full
+ * row of `count` is preferred over a mostly-empty one-card column.
+ */
+export function catalogGridColumnsForCount(count: number, targetColumns: number): number {
+  const target = Math.max(1, Math.trunc(targetColumns))
+  const n = Math.trunc(count)
+  if (n <= 0) return target
+  let best = 1
+  for (let d = 1; d <= Math.min(n, target); d += 1) {
+    if (n % d === 0) best = d
+  }
+  if (best === target) return target
+  // A divisor in the upper half of the target already looks like the wall.
+  if (best >= Math.ceil(target / 2)) return best
+  // Otherwise: one full row when it is not too thin, else keep the target wall.
+  if (n <= target * 4) return n
+  return target
+}
 
 export function isCatalogSort(value: unknown): value is CatalogSort {
   return CATALOG_SORTS.includes(value as CatalogSort)

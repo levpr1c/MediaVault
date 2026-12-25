@@ -76,9 +76,9 @@ afterEach(() => {
 })
 
 describe('ComicsCatalogView — pagers above and below the grid', () => {
-  it('60 covers a page, and the strip names the page it is on', async () => {
+  it('a full page is rows × columns (40 at 1024px), and the strip names the page', async () => {
     const { wrapper } = await mountCatalog(fetchMock(makeComics(90)))
-    expect(wrapper.findAll('.cc-card')).toHaveLength(60)
+    expect(wrapper.findAll('.cc-card')).toHaveLength(40)
     // One strip above the grid and one below it; both are the same component.
     expect(wrapper.findAll('.cc-pagination')).toHaveLength(2)
     expect(wrapper.find('[data-placement="above"]').exists()).toBe(true)
@@ -89,12 +89,12 @@ describe('ComicsCatalogView — pagers above and below the grid', () => {
   })
 
   it('the next step shows the remainder and moves the mark', async () => {
-    const { wrapper } = await mountCatalog(fetchMock(makeComics(90)))
+    const { wrapper } = await mountCatalog(fetchMock(makeComics(70)))
     await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-next"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.findAll('.cc-card')).toHaveLength(30)
-    expect(wrapper.find('.cc-card-title').text()).toBe('Comic 61')
+    expect(wrapper.find('.cc-card-title').text()).toBe('Comic 41')
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]')?.text()).toBe('2')
     wrapper.unmount()
   })

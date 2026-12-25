@@ -454,8 +454,16 @@ export function sidebarGroups(
     pushInto(buckets, familyOf.get(tag.toLowerCase()) ?? 'general', chip)
   }
 
+  // Gallery Obsidian order: copyright → character → artist → general (meta
+  // stays unrendered in the sidebar by design). Other callers/routes keep the
+  // pinned `GROUP_ORDER`.
+  const obsidian =
+    typeof document !== 'undefined' && document.documentElement.dataset.gvTheme === 'obsidian'
+  const order: readonly TagFamily[] = obsidian
+    ? ['copyright', 'character', 'artist', 'general']
+    : GROUP_ORDER
   const groups: TagGroup[] = []
-  for (const key of GROUP_ORDER) {
+  for (const key of order) {
     const bucket = buckets.get(key)
     if (bucket === undefined || bucket.length === 0) continue
     bucket.sort(byCountThenTag)

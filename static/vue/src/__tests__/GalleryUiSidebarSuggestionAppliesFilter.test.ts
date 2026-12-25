@@ -249,7 +249,7 @@ describe('a chosen suggestion applies as a tag filter', () => {
     expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor(FRIEREN))
 
     const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-    expect(chip.text()).toContain("frieren beyond journey's end")
+    expect(chip.text()).toContain("frieren_beyond_journey's_end")
     expect(chip.attributes('data-tag')).toBe(FRIEREN)
   })
 
@@ -395,14 +395,14 @@ describe('the visible state and the applied state cannot diverge', () => {
     // `tagDisplayName` — the same function `GallerySidebar.vue`'s chip uses, so
     // the two surfaces can never spell one tag differently.
     expect(source).toMatch(/store\.selectedTags\.map\(/)
-    expect(source).toMatch(/label:\s*tagDisplayName\(tag\)/)
+    expect(source).toMatch(/label:\s*decodeTagEntities\(tag\)/)
   })
 
   it('every basket mutation in the block goes through the store, never a local write', () => {
     const source = stripSfcComments(readUi('GallerySidebarSearch.vue'))
     const actions = new Set(source.match(/store\.(?:toggleTag|clearTags)\b/g) ?? [])
-    // The same two actions the sidebar itself uses — there is no fifth way in.
-    expect([...actions].sort()).toEqual(['store.clearTags', 'store.toggleTag'])
+    // The same action the sidebar itself uses — there is no fifth way in.
+    expect([...actions].sort()).toEqual(['store.toggleTag'])
   })
 })
 
@@ -436,15 +436,17 @@ describe('the combobox contract survives the filter change', () => {
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
   })
 
-  it('Enter with nothing pointed at still submits the typed query', async () => {
+  it('Enter with nothing pointed at applies the typed word as a tag token', async () => {
     mountSearch()
     await type('studio')
 
     await press('Enter')
 
-    expect(gallery().query).toBe('studio')
-    expect(gallery().selectedTags).toEqual([])
-    expect(chipTags()).toEqual([])
+    // The owner's rule (2026-12-26): Enter in the tag field is a TAG query, not
+    // a substring search; the token in the field is the visible filter.
+    expect(gallery().query).toBe('')
+    expect(gallery().selectedTags).toEqual(['studio'])
+    expect(chipTags()).toEqual(['studio'])
   })
 
   it('Escape still closes only the menu and keeps the needle', async () => {

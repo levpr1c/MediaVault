@@ -577,7 +577,9 @@ export function tagSuggestions(
   prefix: string,
   limit: number = MAX_TAG_SUGGESTIONS,
 ): readonly SidebarChip[] {
-  const needle = prefix.trim().toLowerCase()
+  // Booru shorthand: spaces in a multi-word tag stand for its underscores, so
+  // `big b` finds `big_breasts` just as `big_b` does.
+  const needle = prefix.trim().toLowerCase().replace(/\s+/g, '_')
   if (needle === '' || limit <= 0) return []
   const ranked: SidebarChip[] = []
   for (const [tag, count] of counts) {
@@ -607,7 +609,10 @@ export const MAX_TAG_SUGGESTIONS = 8
  * shapes, so `ke` cannot match `kekkon` by accident: `kekkon` is a single word.
  */
 function matchesTagPrefix(lowerTag: string, needle: string): boolean {
+  const spacedNeedle = needle.replace(/_/g, ' ')
   if (lowerTag.startsWith(needle)) return true
+  if (spacedNeedle !== needle && lowerTag.startsWith(spacedNeedle)) return true
+  if (lowerTag.replace(/_/g, ' ').startsWith(spacedNeedle)) return true
   return lowerTag.split('_').some((word) => word.startsWith(needle))
 }
 

@@ -111,9 +111,8 @@ import { useGalleryStore } from '../../../stores/useGallery'
 import { countMetaTag, metaTagKeyOf, type MetaTagKey } from '../core/meta-tags'
 import { t } from './gallery-i18n'
 import {
-  categoryMap,
   countTags,
-  tagDisplayName,
+  decodeTagEntities,
   tagSuggestions,
   type SidebarChip,
 } from './use-gallery-sidebar-groups'
@@ -140,7 +139,6 @@ const SEARCH_DEBOUNCE_MS = 300
 const LISTBOX_ID = 'gsb-suggestions'
 
 const store = useGalleryStore()
-const selectedCount = computed<number>(() => store.selectedTags.length)
 
 const draft = ref<string>(store.query)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
@@ -243,14 +241,21 @@ function optionTitle(row: SuggestionRow): string | undefined {
   return isFiltered(row.key) ? t('mv.gallery.suggestionFiltered') : undefined
 }
 
-/** The chips. A projection, never a copy that is written to. */
+/**
+ * The selected tags, rendered INSIDE the search field as booru-style tokens.
+ *
+ * The owner's rule (2026-12-26): a tag with several words is shown with the
+ * underscores that ARE its identity (`big_breasts`, not `big breasts`) — the
+ * field is a tag query, not a prettified label — and the old «General» family
+ * qualifier + «Clear all» line are gone. A token is its own remove button; the
+ * list stays a `computed` projection of `store.selectedTags`, never a copy.
+ */
 const selectedChips = computed<
   readonly {
     tag: string
     label: string
     hint: string | undefined
     icon: Component | undefined
-    kind: string | undefined
     /** Whether this row is a LIBRARY FIELD rather than one of the reader's tags. */
     meta: boolean
     ariaLabel: string | undefined
@@ -258,30 +263,14 @@ const selectedChips = computed<
 >(() =>
   store.selectedTags.map((tag) => {
     const meta = metaTagKeyOf(tag)
-    // The LABEL stays `tagDisplayName`'s answer for every key, pseudo-tag or
-    // not — one spelling of a chip in this panel, and `video` / `photo` are
-    // already words. Everything else in the row is what makes a META chip
-    // VISIBLY not a tag: its own glyph, the panel's word for the kind, an
-    // `aria-label` that says the same in words, and the hint as the tooltip.
-    //
-    // ── A REAL TAG SHOWS ITS SOURCE (2026-12-04) ───────────────────────────
-    // The owner's report: a tag picked from this menu is pinned here, and the
-    // group heading that said where it came from is gone. The source is the
-    // taxonomy family (`artist` / `copyright` / `general` / `character`) the
-    // sidebar's groups are built from, so it rides the SAME quiet qualifier a
-    // META chip uses for «Мета-тег» — one row, one vocabulary. Unknown family
-    // (the map has not landed, or the tag is not in it) draws no qualifier
-    // rather than inventing one.
-    const family = meta === null ? categoryMap().get(tag) : undefined
     return {
       tag,
-      label: tagDisplayName(tag),
-      hint: meta === null ? family : metaHint(meta),
+      label: decodeTagEntities(tag),
+      hint: meta === null ? undefined : metaHint(meta),
       icon: meta === null ? undefined : META_ICONS[meta],
-      kind: meta === null ? family : t('mv.gallery.metaGroup'),
       meta: meta !== null,
       ariaLabel:
-        meta === null ? undefined : t('mv.gallery.metaChipLabel', { label: tagDisplayName(tag) }),
+        meta === null ? undefined : t('mv.gallery.metaChipLabel', { label: decodeTagEntities(tag) }),
     }
   }),
 )
@@ -373,10 +362,53 @@ function pick(key: string): void {
   clearNeedle()
 }
 
-/** Enter submits immediately — a trailing debounce must not hold a submitted query. */
-function onSubmit(): void {
+/**
+ * Resolve a typed word to the canonical tag key when the corpus knows one.
+ * Spaces in a multi-word tag are the booru shorthand for its underscores:
+ * `big breasts` resolves to the real `big_breasts` key before any filter runs,
+ * so the token and the filter always carry the same identity.
+ */
+function canonicalTag(raw: string): string | null {
+  const norm = raw.trim().replace(/\s+/g, '_').toLowerCase()
+  if (norm === '') return null
+  for (const key of pageCounts.value.keys()) {
+    if (key.toLowerCase() === norm) return key
+  }
+  for (const item of store.items) {
+    for (const part of item.tags.split(',')) {
+      const tag = part.trim()
+      if (tag.toLowerCase() === norm) return tag
+    }
+  }
+  return null
+}
+
+/**
+ * Enter with no active suggestion applies what the reader typed AS TAGS, not as
+ * a substring query. This is the owner's report (2026-12-26): «пишу тег, нажимаю
+ * Enter — тег не применяется для поиска». A multi-word tag is normalised with
+ * underscores; comma/space-separated words become separate tokens unless the
+ * WHOLE draft is itself a known tag (`big breasts` → `big_breasts`).
+ */
+function addDraftAsTags(): void {
+  const raw = draft.value.trim()
+  if (raw === '') return
   cancelPending()
-  commit()
+  closePanel()
+  const whole = canonicalTag(raw)
+  const tags: string[] =
+    whole !== null
+      ? [whole]
+      : raw
+          .split(/[\s,]+/)
+          .map((part) => part.trim())
+          .filter((part) => part !== '')
+          .map((part) => canonicalTag(part) ?? part.replace(/\s+/g, '_').toLowerCase())
+  for (const tag of tags) {
+    if (tag !== '' && !store.selectedTags.includes(tag)) store.toggleTag(tag)
+  }
+  draft.value = ''
+  if (store.query !== '') store.setQuery('')
 }
 
 function clear(): void {
@@ -420,7 +452,7 @@ function onKeydown(event: KeyboardEvent): void {
         if (row !== undefined) pick(row.key)
         return
       }
-      onSubmit()
+      addDraftAsTags()
       return
     case 'Escape':
       if (!panelOpen.value) return
@@ -469,6 +501,56 @@ onBeforeUnmount(cancelPending)
             aria-hidden="true"
             focusable="false"
           />
+          <div
+            v-if="selectedChips.length > 0"
+            class="gsb-tokens"
+            data-testid="sidebar-filters"
+          >
+            <span
+              v-for="chip in selectedChips"
+              :key="chip.tag"
+              class="gsb-chip"
+              data-testid="sidebar-filter-chip"
+              :data-tag="chip.tag"
+              :data-meta="chip.meta ? 'true' : undefined"
+              :title="chip.hint"
+            >
+              <component
+                :is="chip.icon"
+                v-if="chip.icon"
+                class="gsb-chip-meta-icon"
+                :size="11"
+                weight="bold"
+                aria-hidden="true"
+                focusable="false"
+              />
+              <span
+                class="gsb-chip-label"
+                :aria-label="chip.ariaLabel"
+              >{{ chip.label }}</span>
+              <button
+                class="gsb-chip-x"
+                type="button"
+                data-testid="sidebar-filter-remove"
+                :aria-label="t('mv.gallery.filterRemove', { label: chip.label })"
+                @click="store.toggleTag(chip.tag)"
+              >
+                <svg
+                  width="10"
+                  height="10"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </span>
+          </div>
           <input
             ref="inputRef"
             class="gsb-input"
@@ -621,102 +703,6 @@ onBeforeUnmount(cancelPending)
       </ul>
     </div>
 
-    <!--
-      The filter chips, which are what «Reset all tags» became.
-
-      A `<span>` per chip with a `<button>` ✕ inside, never a button inside a
-      button: the chip is not itself interactive — removing is the only action
-      there is — and nesting interactive elements is what makes a chip's own
-      keyboard behaviour undefined.
-
-      `white-space: normal` + `overflow-wrap: anywhere` on the label, stated for
-      the same reason `GallerySidebar.css:496-497` states them: `corners.css:69`
-      puts a global `white-space: nowrap` on `.gv-chip`, and the owner's rule is
-      that content is never dropped to fit. A tag wraps instead.
-    -->
-    <div v-if="selectedChips.length > 0" class="gsb-filters" data-testid="sidebar-filters">
-      <span
-        v-for="chip in selectedChips"
-        :key="chip.tag"
-        class="gsb-chip"
-        data-testid="sidebar-filter-chip"
-        :data-tag="chip.tag"
-        :data-meta="chip.meta ? 'true' : undefined"
-        :title="chip.hint"
-      >
-        <!--
-          THE META MARK. A META chip carries its own glyph and the panel's word
-          for the kind, so the row says «this is a library field, not one of my
-          tags» without a colour the reader has to learn. Both are `aria-hidden`
-          — the accessible name is the `aria-label` on the label span, which says
-          it in words.
-
-          A REAL TAG now carries the same quiet qualifier (2026-12-04), but with
-          its SOURCE in it — the taxonomy family it was grouped under while it
-          was still a suggestion. It reuses `.gsb-chip-kind` on purpose: one
-          qualifier vocabulary in this row, so the eye does not have to tell two
-          kinds of small caps apart. `data-meta` still means exactly one thing —
-          «this is not a tag» — and a real tag never sets it.
-        -->
-        <component
-          :is="chip.icon"
-          v-if="chip.icon"
-          class="gsb-chip-meta-icon"
-          :size="11"
-          weight="bold"
-          aria-hidden="true"
-          focusable="false"
-        />
-        <span
-          class="gsb-chip-label"
-          :aria-label="chip.ariaLabel"
-        >{{ chip.label }}<span
-          v-if="chip.kind !== undefined"
-          class="gsb-chip-kind"
-        >{{ ' ' + chip.kind }}</span></span>
-        <button
-          class="gsb-chip-x"
-          type="button"
-          data-testid="sidebar-filter-remove"
-          :aria-label="t('mv.gallery.filterRemove', { label: chip.label })"
-          @click="store.toggleTag(chip.tag)"
-        >
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.5"
-            stroke-linecap="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
-      </span>
-
-      <!--
-        Clear-all, RESTYLED and MOVED. It used to be a line of 11px text under the
-        field reading «Reset all tags (3)»; the owner read it as not fitting, and
-        the reason is visible in the markup: a bare text line under a search box
-        belongs to no other control in this panel.
-
-        It is now the LAST item of the chip row — a ghost pill that borrows the
-        row's 4px radius and its 12px type, so it reads as one more thing in the
-        filter rather than a sentence about it. The count moved from the label to
-        `aria-label`: with one chip per filter the reader can count, and a screen
-        reader still gets the number.
-      -->
-      <button
-        class="gsb-reset"
-        type="button"
-        data-testid="sidebar-clear-tags"
-        :aria-label="t('mv.gallery.clearAllTags', { count: selectedCount })"
-        @click="store.clearTags()"
-      >{{ t('mv.gallery.clearAll') }}</button>
-    </div>
   </div>
 </template>
 
@@ -741,38 +727,51 @@ onBeforeUnmount(cancelPending)
 /* ---------- the row ---------- */
 .gsb-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   min-width: 0;
 }
 
-.gsb-input {
-  width: 100%;
+/* THE TAGGED SEARCH FIELD. The bordered box is the WRAPPER, not the bare input:
+   selected tags live inside it as booru-style tokens and the box grows DOWNWARD
+   with as many wrapped lines as the reader adds (`flex-wrap: wrap` + no height
+   cap). With no tokens the input alone occupies the box and nothing moves. */
+.gsb-input-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  flex: 1 1 auto;
   min-width: 0;
-  /* 30px on the left is the ICON's column, not spacing: 9px inset + 15px glyph
-     + 6px before the first character. Stated as padding and not as a sibling
-     box so the field keeps the row's full width and the clear button can appear
-     without the text column shifting. */
-  padding: 6px 8px 6px 30px;
+  padding: 4px 8px 4px 30px;
+  background: var(--v2c-surface-container);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: var(--radius-sm, 8px);
+}
+
+.gsb-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gsb-input {
+  flex: 1 1 80px;
+  width: auto;
+  min-width: 80px;
+  padding: 3px 0;
   /* ONE STEP UP FROM THE REFERENCE, both axes (owner, 2026-11-14:
-     «шрифт очень херовый — сделал бы потолще чуть-чуть»). The reference's 12px
-     at 400 read thin next to the 12px/500 chips below it, in a field whose
-     whole job is a tag name. 13px at 500 keeps it on the panel's weight ladder
-     (chips are 500, headings 700) instead of inventing a 600. */
+     «шрифт очень херовый — сделал бы потолще чуть-чуть»). */
   font-size: 13px;
   font-weight: 500;
   font-family: inherit;
   color: var(--v2c-on-surface);
-  background: var(--v2c-surface-container);
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  /* THE HEADER PILL'S RADIUS, not a new number. Measured live in Firefox at
-     1440×900 on 2026-11-14: every pill in the header strip and every control in
-     the toolbar computes `border-radius: 8px` (`.app-btn` and `.gv-btn` both read
-     `--radius-sm` through `corners.css`), so this reads the SAME token rather
-     than the literal that would drift from it. 8px, NOT a full round: no pill in
-     this build is a `9999px` capsule — that value is banned outright and counted
-     at zero by `MediaVaultCorners.test.ts`. */
-  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
   appearance: none;
 }
 
@@ -786,23 +785,17 @@ onBeforeUnmount(cancelPending)
    through it and land on the INPUT. Verified with `elementFromPoint` at the
    glyph's centre in both themes: the topmost element there is the `<input>`.
 
-   Centred by `top/bottom: 0` + `margin: auto 0` rather than by a transform: this
-   file declares no motion, and a static `transform` here would be one more line
-   for `GalleryUiFxMotionGates` to reason about for no gain. */
-.gsb-input-wrap {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
+   Anchored to the first text line (`top: 9px`) rather than centred in the whole
+   box: the box grows downward with wrapped tokens and the glyph belongs to the
+   input line. No transform: this file declares no motion, and a static
+   `transform` would be one more line for `GalleryUiFxMotionGates` to reason
+   about for no gain. */
 .gsb-icon {
   position: absolute;
-  top: 0;
-  bottom: 0;
+  top: 9px;
   left: 9px;
   width: 15px;
   height: 15px;
-  margin: auto 0;
   color: var(--v2c-on-surface-variant);
   pointer-events: none;
 }
@@ -975,13 +968,6 @@ onBeforeUnmount(cancelPending)
 }
 
 /* ---------- the filter chips ---------- */
-.gsb-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 6px 0 0;
-}
-
 /* The panel's own chip vocabulary and nothing else: `GallerySidebar.css:489-499`
    gives a sidebar chip `border-radius: 4px`, `font-weight: 500` and 12px type
    with the paint inline. A third chip shape in the same 260px panel would be a
@@ -1020,14 +1006,6 @@ onBeforeUnmount(cancelPending)
   opacity: 0.75;
 }
 
-.gsb-chip-kind {
-  margin-left: 4px;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  opacity: 0.55;
-}
-
 .gsb-chip-x {
   display: inline-flex;
   align-items: center;
@@ -1048,31 +1026,9 @@ onBeforeUnmount(cancelPending)
   opacity: 1;
 }
 
-/* ---------- clear-all ----------
-   A ghost pill, last in the chip row. The 4px radius and the 12px type are the
-   panel's; what makes it read as a CONTROL rather than a fifth tag is the
-   outline, which no chip in this panel has, and the verb, which no tag has.
-   There is no transition on it, so nothing here owes a motion gate. */
-.gsb-reset {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  font-size: 12px;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--v2c-on-surface-variant);
-  cursor: pointer;
-}
-
-.gsb-reset:hover {
-  color: var(--v2c-on-surface);
-}
-
 /* One focus rule for every small control in this block. */
 .gsb-clear:focus-visible,
-.gsb-chip-x:focus-visible,
-.gsb-reset:focus-visible {
+.gsb-chip-x:focus-visible {
   outline: 2px solid var(--v2c-primary);
   outline-offset: 1px;
 }

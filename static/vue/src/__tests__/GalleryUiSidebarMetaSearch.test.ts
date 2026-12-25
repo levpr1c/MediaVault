@@ -431,17 +431,17 @@ describe('selecting a META word filters the wall', () => {
     // screen reader gets when it lands on the chip).
     expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(true)
     expect(chip.find('svg.gsb-chip-meta-icon').attributes('aria-hidden')).toBe('true')
-    expect(chip.find('.gsb-chip-kind').text()).toBe('Meta tag')
+    // The old visible «Meta tag» qualifier is gone (owner: raw tags in the
+    // search field); the token keeps its tooltip + accessible name instead.
+    expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
     expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBe('video — meta tag')
+    expect(chip.find('.gsb-chip-label').text()).toBe('video')
     // The basket is the one visible statement of what is filtering, so the box is
     // left empty by the pick — same contract as a tag suggestion.
     expect(input().value).toBe('')
   })
 
-  it('a TAG chip carries none of the META marks — and invents no source it does not know', async () => {
-    // The family map is empty here (no `GET /api/categories` has landed), which is
-    // the pre-fetch state. The chip must then say NOTHING about the source rather
-    // than guess a family — see the seeded case below for the other half.
+  it('a TAG chip carries none of the META marks — and no source-family text', async () => {
     mountSearch()
     await type('landscape')
     await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
@@ -452,18 +452,17 @@ describe('selecting a META word filters the wall', () => {
     expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
     expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
     expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
+    expect(chip.attributes('title')).toBeUndefined()
     expect(chip.text()).toBe('landscape')
   })
 
   /*
-   * ── THE PINNED CHIP SHOWS ITS SOURCE (owner, 2026-12-04) ─────────────────
-   * He typed a tag, pressed Enter, and the chip that appeared said nothing about
-   * where the tag came from: the group heading that said `artist` belonged to the
-   * MENU, and the menu closes on the pick. The source is the taxonomy family the
-   * sidebar groups are built from — the only per-tag classification this project
-   * has (`tag_category_members`); a tag has no site of its own.
+   * ── THE TOKEN SHOWS THE TAG, NOT ITS CATEGORY (owner, 2026-12-26) ─────────
+   * The old «General» / family qualifier made a two-word tag read «big breasts
+   * General»; the owner rejected that and asked for booru-style tokens in the
+   * search box. A known taxonomy family therefore changes nothing visible.
    */
-  it('shows the tag’s source family on the pinned chip, and is still not a META row', async () => {
+  it('a known taxonomy family does not add a visible qualifier to the token', async () => {
     resetCategoryMap(new Map<string, TagFamily>([['landscape', 'copyright']]))
     try {
       mountSearch()
@@ -472,15 +471,12 @@ describe('selecting a META word filters the wall', () => {
       await wrapper?.vm.$nextTick()
 
       const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-      expect(chip.find('.gsb-chip-kind').text()).toBe('copyright')
-      // The qualifier is the family, not the META word — and the row keeps its
-      // tag identity: no glyph, no `data-meta`, no «not a tag» label.
+      expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
       expect(chip.attributes('data-meta')).toBeUndefined()
       expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
       expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
-      expect(chip.attributes('title')).toBe('copyright')
-      // The accessible name gains the qualifier because the span is real text.
-      expect(chip.text()).toBe('landscape copyright')
+      expect(chip.attributes('title')).toBeUndefined()
+      expect(chip.text()).toBe('landscape')
     } finally {
       resetCategoryMap()
     }

@@ -127,7 +127,6 @@ const CONTROLS: readonly Control[] = [
   { name: 'tag chip', selector: '.gv-chip', file: 'GallerySidebar.css' },
   { name: 'search input', selector: '.gsb-input', file: 'GallerySidebarSearch.vue' },
   { name: 'search clear', selector: '.gsb-clear', file: 'GallerySidebarSearch.vue' },
-  { name: 'reset-all tags', selector: '.gsb-reset', file: 'GallerySidebarSearch.vue' },
   { name: 'toolbar button', selector: '.gv-btn', file: 'SettingsToolbar.css' },
   { name: 'pager step', selector: '.gv-pagination__step', file: 'GalleryPagination.css' },
   { name: 'pager number', selector: '.gv-pagination__num', file: 'GalleryPagination.css' },

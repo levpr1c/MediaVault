@@ -55,7 +55,7 @@ import { inject, type InjectionKey } from 'vue'
 
 import { useGalleryStore } from '@/mediavault/stores/useGallery'
 import { can, readShellPerms } from '@/shared/perms'
-import { tagSelection } from '@/shared/tagSelect'
+import { clearSelection, setSelection, tagSelection } from '@/shared/tagSelect'
 import { openGalleryLightbox } from '@/mediavault/components/gallery/useLightboxBridge'
 
 import type { GalleryFile } from '../types'
@@ -105,12 +105,13 @@ function singletonBridge(): LightboxBridge {
       // `path` and falls back to 0, so a bad index degrades to "first item".
       const item = items[index]
       if (item === undefined) return
+      const store = useGalleryStore()
       openGalleryLightbox([...items], item, {
         canTag: canEditTags(),
         // The lightbox's "search by tag" is the gallery's own query box — the
         // same sink the toolbar writes to, so both routes land in one place.
         onSearchByTag: (tag: string) => {
-          useGalleryStore().setQuery(tag)
+          store.setQuery(tag)
         },
         /**
          * «Поиск по галерее» — the LOCAL destination, and the ONLY thing that
@@ -120,13 +121,26 @@ function singletonBridge(): LightboxBridge {
          * button about the wall, so the wall has to become visible.
          *
          * The marks are NOT cleared — they are the filter now, and the wall's
-         * chip row reads the same list.
+         * token field reads the same list.
          */
         onSearchInGallery: () => {
-          useGalleryStore().setTags(tagSelection.value)
+          store.setTags(tagSelection.value)
           window.Lb?.close()
         },
+        /**
+         * The gallery's active tag filter is NOT the lightbox's prepared-search
+         * marks. The owner's rule (2026-12-26): «когда у меня в поиске галереи
+         * выделен тег, он не должен в Lightbox выделяться». So opening the
+         * viewer starts with no tagged chips, and closing it puts the wall's
+         * own filter marks back so the sidebar/tokens still read the active
+         * filter. Opening before clearing matters: `__lbState.isOpen` is already
+         * true, so the selection→store mirror declines the transient empty list.
+         */
+        onClose: () => {
+          setSelection(store.selectedTags)
+        },
       })
+      clearSelection()
     },
     close(): void {
       window.Lb?.close()

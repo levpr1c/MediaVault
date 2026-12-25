@@ -88,6 +88,8 @@ export interface GalleryLightboxCtx {
    * can be an ACT (a button) rather than a side effect (a click).
    */
   onSearchInGallery?: () => void
+  /** Fired when the viewer closes (Escape / backdrop / close button). */
+  onClose?: () => void
 }
 
 // ─── Gallery lightbox category wiring ───────────────────────────────────────
@@ -300,5 +302,6 @@ export function openGalleryLightbox(
     ...(ctx.canTag ? { onSaveTags: saveTags } : {}),
     onSearchByTag: ctx.onSearchByTag,
     ...(ctx.onSearchInGallery ? { galleryApplyFilterFn: ctx.onSearchInGallery } : {}),
+    ...(ctx.onClose ? { onClose: ctx.onClose } : {}),
   })
 }

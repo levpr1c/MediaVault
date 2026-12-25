@@ -232,6 +232,14 @@ const RUNTIME_WRITTEN = new Set([
   // in `SettingsToolbar.css`; it carries the measured cell width in px. A new name
   // rather than reusing the retired `--gv-shift` (which described a sidebar clock).
   '--gv-expand-shift',
+  // ── THE SIDEBAR CHIP ENTRANCE CLOCK (2026-12-26) ───────────────────────────
+  // Written PER CHIP by `ui/GallerySidebar.vue`'s inline style (`chipEnterStyle`)
+  // from `sidebarChipMotion(...)` and read by the `.gv-chip[data-enter='true']`
+  // keyframes in `GallerySidebar.css`; the last chip's `delay + duration` equals
+  // the published `galleryPageFlightMs` on a page switch. Both carry fallbacks
+  // (`0.32s` / `0s`), so a chip without the binding still enters once.
+  '--gv-chip-duration',
+  '--gv-chip-delay',
   // ── THE LONG-PAGE PAN (2026-11-23) ─────────────────────────────────────────
   // `--gv-pan-distance` / `--gv-pan-duration` are written PER TILE by
   // `ui/GalleryTile.vue`'s `originalStyle` from `planLongPagePan()`

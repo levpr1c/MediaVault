@@ -70,6 +70,7 @@ const CORPUS = [
   row('seaside.jpg', 'seaside'),
   row('photo.jpg', 'photo'),
   row('lana.jpg', LANA),
+  row('big.jpg', 'big_breasts'),
 ]
 
 /** The listbox id the input's `aria-controls` must name. */
@@ -333,16 +334,37 @@ describe('search block · keyboard is complete', () => {
     expect(listboxOpen()).toBe(false)
   })
 
-  it('Enter with nothing active still submits what was typed — the old path is intact', async () => {
-    mountSearch()
+  it('Enter with nothing active applies what was typed as a TAG token', async () => {
+    const view = mountSearch()
     await type('studio')
     expect(listboxOpen()).toBe(true)
     await press('Enter')
+    await view.vm.$nextTick()
 
-    // The menu is open but nothing is pointed at, so Enter is a submit and NOT
-    // "pick the first suggestion": a keystroke is never hijacked by a menu the
-    // reader opened by accident.
-    expect(store().query).toBe('studio')
+    // The menu is open but nothing is pointed at, so Enter applies the typed
+    // word as its own filter token (not a substring query, and not an implicit
+    // pick of the first suggestion).
+    expect(store().selectedTags).toEqual(['studio'])
+    expect(store().query).toBe('')
+    expect(input().value).toBe('')
+    expect(
+      wrapper?.findAll('[data-testid="sidebar-filter-chip"]')[0]?.attributes('data-tag'),
+    ).toBe('studio')
+  })
+
+  it('Enter normalises a multi-word tag to its underscore key inside the field', async () => {
+    const view = mountSearch()
+    await type('Big Breasts')
+    await press('Enter')
+    await view.vm.$nextTick()
+
+    expect(store().selectedTags).toEqual(['big_breasts'])
+    expect(store().query).toBe('')
+    const chip = wrapper?.findAll('[data-testid="sidebar-filter-chip"]')[0]
+    expect(chip?.attributes('data-tag')).toBe('big_breasts')
+    expect(chip?.text()).toBe('big_breasts')
+    // The token lives INSIDE the search field box, before the input.
+    expect(chip?.element.closest('.gsb-input-wrap')).not.toBeNull()
   })
 
   it('Escape closes the menu and NOTHING ELSE — the field keeps its text', async () => {
@@ -412,18 +434,22 @@ describe('search block · keyboard is complete', () => {
  * 3 · THE FILTER CHIPS (owner todo 8)
  * ═══════════════════════════════════════════════════════════════════ */
 describe('search block · selected tags render as removable chips', () => {
-  it('renders one chip per selected tag, labelled the way the sidebar labels it', async () => {
+  it('renders one booru-style token per selected tag, inside the search field', async () => {
     mountSearch(['keiko_tanaka', LANA])
 
     const chips = wrapper?.findAll('[data-testid="sidebar-filter-chip"]') ?? []
     expect(chips).toHaveLength(2)
-    // `tagDisplayName`, the SAME function `GallerySidebar.vue`'s chip label comes
-    // from — so the two can never spell one tag differently. The entity-decoded key
-    // is the hard case: `lana&#039;s_mother_(pokemon)` renders `lana's mother`.
-    expect(chips[0]?.text()).toBe('keiko tanaka')
-    expect(chips[1]?.text()).toContain("lana's mother")
+    // Tokens show the column's own identity spelling: decoded entities, but
+    // underscores kept (`big_breasts`, not `big breasts`) and no family label.
+    expect(chips[0]?.text()).toBe('keiko_tanaka')
+    expect(chips[1]?.text()).toContain("lana's_mother_(pokemon)")
     // …and the chip keeps the RAW key, because that is what filters.
     expect(chips[1]?.attributes('data-tag')).toBe(LANA)
+    // The field box encloses the tokens; the box is what grows downward.
+    expect(chips[0]?.element.closest('.gsb-input-wrap')).not.toBeNull()
+    expect(
+      wrapper?.find('[data-testid="sidebar-filters"]')?.element.closest('[data-testid="sidebar-search-row"]'),
+    ).not.toBeNull()
   })
 
   it('the ✕ removes exactly that one tag and leaves the rest', async () => {
@@ -446,7 +472,7 @@ describe('search block · selected tags render as removable chips', () => {
     expect(remove.attributes('type')).toBe('button')
     const name = (remove.attributes('aria-label') ?? '').trim()
     expect(name.length).toBeGreaterThan(0)
-    expect(name).toContain("lana's mother")
+    expect(name).toContain("lana's_mother_(pokemon)")
     // The glyph is decorative; the name above is the control.
     expect(remove.find('svg').attributes('aria-hidden')).toBe('true')
     // A chip is a `<span>`, never a button containing a button: nesting interactive
@@ -477,49 +503,33 @@ describe('search block · selected tags render as removable chips', () => {
 })
 
 /* ═══════════════════════════════════════════════════════════════════
- * 4 · THE CLEAR-ALL CONTROL, RESTYLED
+ * 4 · THE TOKEN FIELD — no separate chip row, no «Clear all» pill
  * ═══════════════════════════════════════════════════════════════════ */
-describe('search block · clear-all is restyled into the chip row', () => {
-  it('still clears every selected tag', async () => {
-    const view = mountSearch(['keiko_tanaka', 'reiko_kaneko'])
-    await wrapper?.get('[data-testid="sidebar-clear-tags"]').trigger('click')
+describe('search block · tokens live in the field itself', () => {
+  it('has no separate clear-all control; each token removes itself', () => {
+    mountSearch(['keiko_tanaka', 'reiko_kaneko'])
+    expect(wrapper?.find('[data-testid="sidebar-clear-tags"]').exists()).toBe(false)
+    expect(wrapper?.find('.gsb-reset').exists()).toBe(false)
+    // The token strip is a child of the bordered search box, not a row below it.
+    const tokens = wrapper!.get('[data-testid="sidebar-filters"]')
+    expect(tokens.classes()).toContain('gsb-tokens')
+    expect(tokens.element.parentElement?.classList.contains('gsb-input-wrap')).toBe(true)
+    expect(tokens.element.closest('[data-testid="sidebar-search-row"]')).not.toBeNull()
+  })
+
+  it('removing one token leaves the rest in order', async () => {
+    const view = mountSearch(['keiko_tanaka', 'reiko_kaneko', LANA])
+    const removes = wrapper?.findAll('[data-testid="sidebar-filter-remove"]') ?? []
+    await removes[1]?.trigger('click')
     await view.vm.$nextTick()
 
-    expect(store().selectedTags).toEqual([])
-    expect(wrapper?.find('[data-testid="sidebar-filters"]').exists()).toBe(false)
+    expect(store().selectedTags).toEqual(['keiko_tanaka', LANA])
   })
 
-  it('is the LAST thing in the filter row, so it reads as part of the chips', () => {
-    mountSearch(['keiko_tanaka', 'reiko_kaneko'])
-    const row = wrapper!.get('[data-testid="sidebar-filters"]')
-    const last = (row.element as HTMLElement).lastElementChild
-
-    expect(last?.getAttribute('data-testid')).toBe('sidebar-clear-tags')
-  })
-
-  it('is no longer the «Reset all tags (N)» line under the field', async () => {
-    mountSearch(['keiko_tanaka', 'reiko_kaneko'])
-    const button = wrapper!.get('[data-testid="sidebar-clear-tags"]')
-
-    // The owner's reason was «кнопка Reset all tags не вписывается» — it did not
-    // fit. The same words in the same place would not be the fix.
-    expect(button.text()).not.toMatch(/reset/i)
-    expect(button.text().trim()).toBe('Clear all')
-    // The count moved to the accessible name: with one chip per filter the reader
-    // can count, and a screen reader still gets the number.
-    expect(button.attributes('aria-label')).toBe('Clear all tag filters (2)')
-    // And it is no longer inside the search row — it lives with the chips.
-    expect(button.element.closest('[data-testid="sidebar-search-row"]')).toBeNull()
-    // It is still the same capability under the class `GalleryUiAccessibilityFloor`
-    // pins a focus ring for, so that guard keeps guarding it.
-    expect(button.classes()).toContain('gsb-reset')
-  })
-
-  it('keeps a focus ring on every control it adds, because a control nobody can see is not one', () => {
+  it('keeps a focus ring on every control it adds', () => {
     mountSearch(['keiko_tanaka'])
     const rings = focusRings(stripComments(readUi('GallerySidebarSearch.vue')))
-
-    for (const selector of ['.gsb-clear', '.gsb-reset', '.gsb-chip-x']) {
+    for (const selector of ['.gsb-clear', '.gsb-chip-x']) {
       expect(rings, `no :focus-visible ring for ${selector}`).toContain(selector)
     }
   })
@@ -557,6 +567,20 @@ describe('search block · the sheet', () => {
     expect(declaration(chip, 'border-radius')).toBe('4px')
     expect(declaration(chip, 'font-weight')).toBe('500')
     expect(css).not.toMatch(/9999px/)
+  })
+
+  it('the search box is a wrapping token field that grows downward', () => {
+    const wrap = cssBlock(css, '.gsb-input-wrap')
+    expect(declaration(wrap, 'flex-wrap')).toBe('wrap')
+    // No height cap and no clipping: more rows of tokens make the box taller.
+    expect(declaration(wrap, 'max-height')).toBeNull()
+    expect(declaration(wrap, 'overflow')).toBeNull()
+    expect(declaration(wrap, 'overflow-y')).toBeNull()
+    const tokens = cssBlock(css, '.gsb-tokens')
+    expect(declaration(tokens, 'flex-wrap')).toBe('wrap')
+    // The border moved from the bare input to the wrapper that holds the tokens.
+    expect(declaration(cssBlock(css, '.gsb-input'), 'border')).toBe('0')
+    expect(declaration(wrap, 'border')).not.toBeNull()
   })
 
   it('declares NO motion, so the file owes no reduced-motion gate', () => {

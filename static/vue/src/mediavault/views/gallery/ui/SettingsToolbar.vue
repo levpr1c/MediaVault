@@ -1313,6 +1313,34 @@ function onStripScroll(): void {
   measureStripOverflow()
 }
 
+/**
+ * The strip's horizontal scroll, moved onto the wheel (2026-12-26).
+ *
+ * The native scrollbar under the row is hidden (`SettingsToolbar.css`), so a
+ * vertical wheel over the strip is translated into horizontal travel. A dominant
+ * `deltaX` (trackpad horizontal swipe) is used as-is. `preventDefault()` is called
+ * ONLY when the strip can still move in that direction, so at either edge the page
+ * takes over and keeps scrolling — the strip never traps the wheel. The listener is
+ * a Vue template handler (non-passive), which is what lets `preventDefault` work.
+ */
+function onStripWheel(event: WheelEvent): void {
+  const strip = stripEl.value
+  if (strip === null) return
+  const max = strip.scrollWidth - strip.clientWidth
+  if (max <= 0) return
+  const raw = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  if (raw === 0) return
+  // `deltaMode`: 0 = pixels, 1 = lines, 2 = pages.
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1
+  const delta = raw * unit
+  const atStart = strip.scrollLeft <= 0
+  const atEnd = strip.scrollLeft >= max - 0.5
+  if ((delta < 0 && atStart) || (delta > 0 && atEnd)) return
+  event.preventDefault()
+  strip.scrollLeft = Math.min(max, Math.max(0, strip.scrollLeft + delta))
+  measureStripOverflow()
+}
+
 function onWindowResize(): void {
   measureStripOverflow()
   measureInlineTier()
@@ -1432,6 +1460,7 @@ onBeforeUnmount(() => {
     :data-inline-tier="inlineTier"
     @keydown="onStripKeydown"
     @transitionend="onStripTransitionEnd"
+    @wheel="onStripWheel"
   >
     <!--
       ── VARIANT B: SEGMENTS WITH A REAL DIVIDER AND THE AXIS IN THE ROW ────────

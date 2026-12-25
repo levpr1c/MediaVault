@@ -30,10 +30,20 @@
  * landed in before — see {@link META_TAGS} for the measurement behind that.
  *
  * ── WHERE THE DATA COMES FROM ────────────────────────────────────────────────
- * Counts are over the WHOLE library, because the store's `categories` is
- * documented as the endpoint's UNFILTERED numbers. A sidebar whose counts
- * silently re-ranked themselves every time the reader turned a page would be a
- * different number wearing the same label.
+ * Counts are over the CURRENT PAGE (`store.paged`), not the whole library. The
+ * owner's rule (2026-12-26): on a page of 90 photos the sidebar lists the tags
+ * carried by THOSE 90 rows and each counter is a count of page files — a tag
+ * that happens to exist only on page 4 is not a sidebar chip while page 1 is on
+ * screen. `GallerySidebar.vue` therefore hands {@link sidebarGroups} the store's
+ * `paged` slice; this module stays pure and knows nothing about the store.
+ *
+ * The same basis is used by `GallerySidebarSearch.vue`'s suggestion menu and by
+ * `GallerySidebar.vue`'s group headings/chips, so every number in the panel
+ * answers one question: "what is on this page?". Selected tags stay in the
+ * filter chip row (`store.selectedTags`) even when the filtered page no longer
+ * carries them in its tag list — the chip row, not the group list, is the
+ * durable statement of what is filtering. An empty page yields no groups; the
+ * sidebar shows its empty-state line rather than falling back to the library.
  *
  * ── WHY MEMBERSHIP CANNOT BE READ FROM THE STORE ────────────────────────────
  * `store.categories` is a flat `tag -> #rrggbb` map with no category axis — none
@@ -83,8 +93,13 @@ export type TagFamily = 'artist' | 'copyright' | 'general' | 'character' | 'meta
  */
 export const GROUP_ORDER: readonly TagFamily[] = ['artist', 'copyright', 'general', 'character']
 
-/** Chips shown per group — `tags.js:162` `var maxShow = 20;`. */
-export const MAX_CHIPS_PER_GROUP = 20
+/**
+ * Chips shown per group — owner cap (2026-12-26): 15 visible, the rest folded
+ * into the «+N ещё» line. `tags.js:162` used `var maxShow = 20`; with a page-
+ * scoped sidebar the owner asked for a tighter list, so a 16th tag in one group
+ * reads as `+1 ещё` rather than a wall of chips.
+ */
+export const MAX_CHIPS_PER_GROUP = 15
 
 /** Alpha of the chip background — `tags.js:168` `hexToRgba(colour, 0.12)`. */
 export const CHIP_ALPHA = 0.12
@@ -478,12 +493,17 @@ export function sidebarGroups(
  * ranking, a different shape.
  *
  * COUNTS IN, NOT ROWS. {@link countTags} stays the one place the corpus is
- * counted, and the caller memoises its answer on the `items` identity — so this
- * function, which runs on every keystroke, costs a map walk and a sort over the
- * vocabulary instead of a scan over 2832 rows. It is deliberately NOT wired to
- * `use-gallery-priority-tags.ts`'s cache, which `GalleryGrid.vue` seeds from
- * `store.paged`: that is 30–90 rows, re-seeded per page, and a menu that changed
- * its vocabulary on page 2 would be a different number wearing the same label.
+ * counted, and the caller memoises its answer on the `paged` slice identity —
+ * so this function, which runs on every keystroke, costs a map walk and a sort
+ * over the page's vocabulary instead of re-scanning rows.
+ *
+ * The caller (`GallerySidebarSearch.vue`) feeds counts over `store.paged`, the
+ * CURRENT PAGE — the same basis as the sidebar groups. The suggestion vocabulary
+ * therefore changes when the reader turns a page, deliberately: it answers "what
+ * is on this page", and the filter chips remain the durable list of what filters.
+ * It is still not wired to `use-gallery-priority-tags.ts`'s cache, which counts
+ * the whole `store.items` library (see `GalleryGrid.vue`); a menu over that cache
+ * would disagree with the page-scoped counts beside it.
  *
  * ── THE PREFIX RULE IS WORD-BOUNDARY, NOT `startsWith` ───────────────────────
  * The vocabulary is `snake_case`, and `reiko_kaneko` is ONE tag. A reader who
@@ -495,7 +515,7 @@ export function sidebarGroups(
  *
  * An empty needle returns NOTHING rather than the head of the ranking: the panel
  * opens on typing, so an empty field that opened a menu would be offering the
- * whole library at a reader who has not asked a question yet.
+ * whole page vocabulary at a reader who has not asked a question yet.
  */
 export function tagSuggestions(
   counts: ReadonlyMap<string, number>,
@@ -517,11 +537,12 @@ export function tagSuggestions(
 /**
  * Suggestions offered at once.
  *
- * 8, not 20: the panel's content box is 260 − 20 − 20 = 218px, and a row is 12px
- * of type, 6px of padding and a 4px gap, so eight rows are 192px and a ninth
- * runs into the card's `max-height`. The sidebar's own 20-chip cap is a different
+ * Eight rows: the panel's content box is 260 − 20 − 20 = 218px. The menu is a
+ * compact shortlist; it sits in flow and is capped/scrolled by its own
+ * `max-height` (see `GallerySidebarSearch.vue`), so a longer page vocabulary
+ * never clips at the card's edge. The sidebar's own 15-chip cap is a different
  * question — that is how many chips a GROUP holds, not how many rows a menu
- * shows before it has to scroll.
+ * offers.
  */
 export const MAX_TAG_SUGGESTIONS = 8
 

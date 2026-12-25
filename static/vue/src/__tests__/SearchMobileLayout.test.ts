@@ -319,3 +319,67 @@ describe('the search field is a labelled search control', () => {
     wrapper.unmount()
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 4. AI Filter — a real checkbox styled as an app switch
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+describe('AI Filter switch', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps checkbox semantics, label, title and emits ai-filter on change', async () => {
+    const wrapper = mount(ContentSearchSourceBar, { props: sourceBarProps() })
+    await flushPromises()
+
+    const label = wrapper.find('label.cs-ai-toggle')
+    expect(label.exists()).toBe(true)
+    expect(label.attributes('title')).toContain('Exclude AI')
+
+    const input = label.find('input.cs-ai-toggle-input')
+    expect(input.exists()).toBe(true)
+    expect(input.attributes('type')).toBe('checkbox')
+    expect(input.attributes('role')).toBe('switch')
+    expect(input.attributes('data-testid')).toBe('cs-ai-toggle')
+    expect(label.text()).toContain('AI Filter')
+    expect(label.find('.cs-ai-toggle-track').exists()).toBe(true)
+    expect(label.find('.cs-ai-toggle-thumb').exists()).toBe(true)
+
+    await input.setValue(true)
+    expect(wrapper.emitted('ai-filter')?.at(-1)).toEqual([true])
+    await input.setValue(false)
+    expect(wrapper.emitted('ai-filter')?.at(-1)).toEqual([false])
+
+    wrapper.unmount()
+  })
+
+  it('styles the switch with tokens, focus-visible, 44px phone row and a reduced-motion gate', () => {
+    const toggle = cssBlock(SOURCE_BAR, '.cs-ai-toggle')
+    expect(declaration(toggle, 'min-height')).toBe('32px')
+
+    const input = cssBlock(SOURCE_BAR, '.cs-ai-toggle-input')
+    // visually hidden, not display:none — stays focusable/announced
+    expect(declaration(input, 'display')).toBeNull()
+    expect(declaration(input, 'opacity')).toBe('0')
+
+    const track = cssBlock(SOURCE_BAR, '.cs-ai-toggle-track')
+    expect(declaration(track, 'width')).toBe('40px')
+    expect(declaration(track, 'border-radius')).toBe('999px')
+    expect(track).toContain('var(--ob-rule, var(--border')
+
+    const thumb = cssBlock(SOURCE_BAR, '.cs-ai-toggle-thumb')
+    expect(thumb).toContain('border-radius: 50%')
+
+    expect(SOURCE_BAR).toContain('.cs-ai-toggle-input:focus-visible + .cs-ai-toggle-track')
+    expect(SOURCE_BAR).not.toContain('transition: all')
+
+    // Obsidian layer restyles the same selectors
+    expect(readFileSync(join(COMPONENTS_DIR, '..', 'views', 'search', 'search-obsidian.css'), 'utf8'))
+      .toContain(".cs-ai-toggle-input:focus-visible + .cs-ai-toggle-track")
+
+    const gated = atRuleBody(SOURCE_BAR, '@media (prefers-reduced-motion: reduce)')
+    expect(gated).toContain('.cs-ai-toggle-track')
+    expect(gated).toContain('.cs-ai-toggle-thumb')
+  })
+})

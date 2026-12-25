@@ -12,9 +12,13 @@ import { useNotify, NotifyHost } from '../../shared/notify'
 import {
   STATIC_SOURCES,
   CARD_WIDTHS,
+  DESKTOP_COLUMNS,
+  DESKTOP_QUERY,
   type CardSize,
   type JrDownloadMode,
 } from '../views/search/ContentSearchShared'
+import type { TagFrequencies } from '../views/search/accentTags'
+import { getCachedTagFrequencies, loadTagFrequencies } from '../views/search/tagFrequencies'
 import { FALLBACK_CAT_COLORS } from '../../shared/color'
 // Tag panels share ONE category order (artist → … → meta); the search payload
 // builds `tags_by_category` in whatever order the source's tags arrived, which
@@ -90,16 +94,24 @@ const cardSize = ref<CardSize>('m')
 /**
  * The wall's column width, and the phone halving.
  *
- * `CARD_WIDTHS` is tuned for a desktop gutter: at 180px a phone column is the
- * whole screen, so every result is one enormous card and the wall becomes a
- * list of single photographs. 0.8 of each preset keeps the three sizes
- * distinguishable (3 columns at S, 2 at M, 1 at L) with no dead space, and the
- * breakpoint is the same literal the filters panel and the pager use — read
- * through `matchMedia`, never `window.innerWidth`.
+ * `CARD_WIDTHS` is tuned for the auto (width-driven) layout used on phones and
+ * tablets: below the desktop breakpoint the wall picks as many columns as fit.
+ * On a desktop (`>= 1100px`) the owner wants an exact count per density preset
+ * — S = 9, M = 7, L = 6 (`DESKTOP_COLUMNS`) — so both `minColumns` and
+ * `maxColumns` are pinned to that number and the count no longer floats with
+ * the container width. `useMediaQuery` reads `matchMedia`, never
+ * `window.innerWidth`.
+ *
+ * On a phone the 0.8 factor keeps the three sizes distinguishable with no dead
+ * space; the breakpoint is the same literal the filters panel and the pager use.
  */
 const phone = useMediaQuery('(max-width: 599.98px)', false)
+const desktop = useMediaQuery(DESKTOP_QUERY, false)
 const cardColumnWidth = computed<number>(() =>
   phone.value ? Math.round(CARD_WIDTHS[cardSize.value] * 0.8) : CARD_WIDTHS[cardSize.value],
+)
+const desktopColumnCount = computed<number | undefined>(() =>
+  desktop.value ? DESKTOP_COLUMNS[cardSize.value] : undefined,
 )
 
 // ── Local State ─────────────────────────────────────────────────
@@ -107,6 +119,8 @@ const cardColumnWidth = computed<number>(() =>
 const searchInput = ref(query.value)
 const aiFilter = ref(false)
 const loadedImages = ref(new Set<string>())
+/** Local library tag frequencies for accent-tag ranking; null → static fallback. */
+const tagFrequencies = ref<TagFrequencies | null>(getCachedTagFrequencies())
 
 // ── Page-transition animation state ─────────────────────────────
 // Keep painting the previous page while the next one loads, so the grid
@@ -766,6 +780,13 @@ function closeSamples(): void {
 onMounted(async () => {
   initSourceState()
 
+  // Accent-tag ranking: one cached request per session, never blocks the page.
+  if (!tagFrequencies.value) {
+    void loadTagFrequencies().then((freq) => {
+      if (freq) tagFrequencies.value = freq
+    })
+  }
+
   const params = new URLSearchParams(window.location.search)
   const siteParam = params.get('site')
   const qParam = params.get('q')
@@ -1039,6 +1060,8 @@ watch(pageItems, (next) => {
     <ContentSearchResults
       :loading="loading"
       :column-width="cardColumnWidth"
+      :min-columns="desktopColumnCount"
+      :max-columns="desktopColumnCount"
       :gap="10"
       :row-major="true"
       :page-items="shownItems"
@@ -1049,6 +1072,7 @@ watch(pageItems, (next) => {
       :cat-colors="catColors"
       :source-labels="SOURCE_LABELS"
       :loaded-images="loadedImages"
+      :frequencies="tagFrequencies"
       @select-card="showLightbox"
       @img-load="onImgLoad"
     />

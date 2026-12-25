@@ -17,17 +17,15 @@
  * comparator is one named function both call sites sort with.
  *
  * THAT IS WHY THE SIGNATURE TAKES COUNTS RATHER THAN ROWS. It also happens to be
- * the faster shape: the scan is expensive (2832 rows × 6 CSV segments) and runs
- * once per `items` identity inside a `computed`, while the filter-and-rank below
- * is cheap enough to re-run on every keystroke.
+ * the faster shape: the scan is cheap over one page (`store.paged`, 30–90 rows)
+ * and runs once per page slice identity inside a `computed`, while the
+ * filter-and-rank below re-runs on every keystroke.
  *
  * ── WHY THE OTHER MEMOISED CACHE IS DELIBERATELY NOT USED ────────────────────
- * `use-gallery-priority-tags.ts` already memoises `countTags`, but
- * `GalleryGrid.vue:66` seeds it from `store.paged` — 30 to 90 rows — and re-seeds
- * it on every page turn. A suggestion list drawn from that would be a DIFFERENT
- * vocabulary on page 2 than on page 1, which is precisely the defect the sidebar
- * module header calls out by name. The suggestions are counted over the whole
- * library, like every other number in this panel.
+ * `use-gallery-priority-tags.ts` memoises `countTags` over the WHOLE library
+ * (`GalleryGrid.vue:96` seeds it from `store.items`). The sidebar search and the
+ * sidebar groups count the CURRENT PAGE (`store.paged`), so a suggestion list
+ * drawn from the library cache would disagree with the chip counts beside it.
  *
  * ── WHAT happy-dom CANNOT PROVE ──────────────────────────────────────────────
  * Nothing here touches layout, paint or the keyboard. §4 mounts the component for
@@ -91,7 +89,7 @@ const CORPUS: readonly GalleryFile[] = [
   ...Array.from({ length: 10 }, (_, i) => repeat(`sample_${String(i).padStart(2, '0')}`, 1)).flat(),
 ]
 
-/** The whole-library counts — the store's `items` are the whole library, not the page. */
+/** Counts over one page corpus — `GallerySidebarSearch` passes `store.paged` counts. */
 const COUNTS = countTags(CORPUS)
 
 function tagsOf(prefix: string, limit?: number): string[] {
@@ -107,7 +105,7 @@ describe('tag suggestions · an empty field has nothing to suggest', () => {
     expect(tagSuggestions(COUNTS, '   ')).toEqual([])
     // An underscore-only needle is still a needle — `trim()` leaves `'_'` alone —
     // but no vocabulary word STARTS with one, so it matches nothing and the panel
-    // stays shut rather than offering the whole library.
+    // stays shut rather than offering the whole page vocabulary.
     expect(tagSuggestions(COUNTS, '_')).toEqual([])
   })
 
@@ -240,11 +238,10 @@ describe('tag suggestions · the list is capped', () => {
     expect(tagSuggestions(COUNTS, 'sample', 0)).toEqual([])
   })
 
-  it('caps at a number a 260px panel can show without scrolling past the fold', () => {
-    // `.gv-panel`'s content box is 260 − 20 − 20 = 218px, and a row is 12px of type
-    // plus 6px of padding plus the 4px row gap, so 8 rows is 192px. A ninth would
-    // run under the card's `max-height` and open an inner scrollbar on the most
-    // ordinary interaction in the panel.
+  it('caps at a shortlist size, with the menu scrolling beyond it', () => {
+    // 8 keeps the dropdown a compact shortlist; the in-flow menu in
+    // `GallerySidebarSearch.vue` owns its own `max-height` + scrolling, so a
+    // longer page vocabulary never clips at the card's edge.
     expect(MAX_TAG_SUGGESTIONS).toBe(8)
   })
 })

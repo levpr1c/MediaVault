@@ -82,6 +82,15 @@ function t(key: string, named?: Record<string, unknown>): string {
   return named === undefined ? i18n.global.t(key) : i18n.global.t(key, named)
 }
 
+/**
+ * New keys can land in the locale JSON slightly after the component (the
+ * orchestrator owns those files). `te` picks the translated string as soon as
+ * it exists; the fallback keeps the UI readable until then.
+ */
+function tOr(key: string, fallback: string): string {
+  return i18n.global.te(key) ? i18n.global.t(key) : fallback
+}
+
 /* ───────── Data shapes — read off the live endpoints, not guessed ───────── */
 
 type SampleState = 'ready' | 'unindexed' | 'unresolvable'
@@ -159,6 +168,35 @@ const noMatchLoading = ref(false)
 const noMatchError = ref<string | null>(null)
 
 const panelEl = ref<HTMLElement | null>(null)
+const stripEl = ref<HTMLElement | null>(null)
+
+/**
+ * Mouse wheel over the horizontal strip scrolls it SIDEWAYS.
+ *
+ * A vertical wheel (the common desktop mouse) is translated into `scrollLeft`;
+ * a horizontal trackpad delta (`deltaX`) is honoured as-is. `preventDefault()`
+ * runs ONLY when the strip actually moved in that direction — at either end
+ * the gesture falls through to the page so vertical scrolling still works.
+ * Vue registers element listeners non-passively, so preventDefault is legal
+ * here; the handler itself is passive-safe because it never assumes support.
+ */
+function onStripWheel(e: WheelEvent): void {
+  const el = stripEl.value
+  if (!el || isLoadingStrip.value) return
+  const absX = Math.abs(e.deltaX)
+  const absY = Math.abs(e.deltaY)
+  const raw = absY >= absX ? e.deltaY : e.deltaX
+  if (!raw) return
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? (el.clientWidth || 320) : 1
+  const delta = raw * unit
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0) return
+  const before = el.scrollLeft
+  const next = Math.max(0, Math.min(max, before + delta))
+  if (next === before) return
+  e.preventDefault()
+  el.scrollLeft = next
+}
 
 /* ───────── Fetching ───────── */
 
@@ -257,6 +295,7 @@ const failure = computed<string | null>(() =>
 )
 
 const isEmpty = computed<boolean>(() => !loading.value && failure.value === null && shown.value.length === 0)
+const isLoadingStrip = computed<boolean>(() => loading.value)
 
 /** The counts line: which pile you are looking at, and how big it really is. */
 const meta = computed<string>(() => {
@@ -388,7 +427,7 @@ onUnmounted(() => {
           data-testid="samples-seg-no-match"
           @click="segment = 'no_match'"
         >
-          <span>{{ t('mv.samples.segNoMatch') }}</span>
+          <span>{{ tOr('mv.samples.segSimple', 'Simple') }}</span>
           <span v-if="noMatch !== null" class="ss-seg-count">{{ noMatchCount }}</span>
         </button>
       </div>
@@ -405,7 +444,7 @@ onUnmounted(() => {
     </header>
 
     <p v-if="segment === 'samples'" class="ss-hint">{{ t('mv.samples.hintSamples') }}</p>
-    <p v-else class="ss-hint">{{ t('mv.samples.hintNoMatch') }}</p>
+    <p v-else class="ss-hint">{{ tOr('mv.samples.hintSimple', 'Файлы, которые просканировали, а тегов не нашлось.') }}</p>
 
     <!-- Loading: static bones, not a shimmer. Nothing moves, so nothing to gate. -->
     <div v-if="loading" class="ss-strip ss-strip--loading" aria-busy="true">
@@ -442,10 +481,12 @@ onUnmounted(() => {
     <!-- The row. One strip, scrolls sideways, never a second grid. -->
     <ul
       v-else
+      ref="stripEl"
       class="ss-strip"
       role="list"
-      :aria-label="segment === 'samples' ? t('mv.samples.segSamples') : t('mv.samples.segNoMatch')"
+      :aria-label="segment === 'samples' ? t('mv.samples.segSamples') : tOr('mv.samples.segSimple', 'Simple')"
       data-testid="samples-strip"
+      @wheel="onStripWheel"
     >
       <li
         v-for="item in shown"
@@ -604,7 +645,7 @@ onUnmounted(() => {
 }
 
 .ss-seg--on .ss-seg-count {
-  background: rgba(5, 5, 6, 0.12);
+  background: color-mix(in srgb, var(--ob-accent-ink, #fff) 12%, transparent);
   color: var(--ob-accent-ink, #fff);
 }
 
@@ -655,6 +696,7 @@ onUnmounted(() => {
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
+  scrollbar-width: thin;
 }
 
 .ss-strip--loading {
@@ -723,13 +765,21 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 }
 
 .ss-name {
+  /* Owner: file names must be clear/crisp, in the app's own body face (Medeo
+     Sans) — not a dim 11px ellipsis. Two wrapped lines, high-contrast ink. */
   margin: 8px 0 0;
-  font-size: 11px;
-  line-height: 1.3;
-  color: var(--ob-ink, var(--text, #e0e0e0));
-  white-space: nowrap;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  color: var(--ob-ink-bright, var(--text, #f2f4f6));
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  min-height: calc(12px * 1.35 * 2);
 }
 
 .ss-state-chip {
@@ -738,8 +788,9 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   padding: 1px 6px;
   border-radius: var(--radius-chip, 4px);
   background: var(--ob-raise, var(--surface2, #2a2a2a));
-  color: var(--ob-muted, var(--text2, #999));
-  font-size: 10px;
+  color: var(--ob-ink, var(--text2, #b8bdc6));
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 11px;
   line-height: 1.5;
   white-space: nowrap;
 }

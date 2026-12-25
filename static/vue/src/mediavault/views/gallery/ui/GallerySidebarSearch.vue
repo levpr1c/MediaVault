@@ -4,7 +4,7 @@
 // below 600px (`MobileChrome.vue`); the two surfaces are mutually exclusive, so
 // there is exactly one `<input>` and one listbox id in the DOM at any width.
 // Since 2026-12-08 the phone has no drawer at all: this block IS the phone's tag
-// search, with the popular-tag menu dropping out of the field itself.
+// search, with the tag menu opening under the field itself.
 //
 // A child of `GallerySidebar.vue` rather than part of it, for the same reason the
 // reference has its own `GallerySearchField.vue`: this block owns the debounce, so
@@ -146,36 +146,31 @@ const draft = ref<string>(store.query)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 // ── the suggestion vocabulary ───────────────────────────────────────────────
-// `countTags` is memoised on `store.items` because that computed depends on
-// nothing else; the per-keystroke `tagSuggestions` call is a map walk plus a sort
-// over the vocabulary. Passing the whole library is deliberate — `store.items` is
-// the library, not the page — so the menu cannot change its answers on page 2.
-const libraryCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.items))
-const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(libraryCounts.value, draft.value))
+// `countTags` is memoised on `store.paged` because that computed depends on the
+// current page/filter slice; the per-keystroke `tagSuggestions` call is a map
+// walk plus a sort over the vocabulary. Passing the CURRENT PAGE is the owner's
+// rule (2026-12-26): suggestions, like the sidebar groups, count the rows on
+// screen, not the whole library — counts are page file counts.
+const pageCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.paged))
+const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(pageCounts.value, draft.value))
 
 /**
- * How many rows each META word would keep — over `store.items`, the WHOLE
- * library, exactly like the tag counts beside it in the same menu.
+ * How many rows each META word would keep — over `store.paged`, the CURRENT
+ * PAGE, exactly like the tag counts beside it in the same menu.
  *
- * ONE BASIS FOR THE WHOLE MENU. An earlier pass took these over `store.filtered`
- * so the number matched the rows a pick actually leaves; that was the wrong
- * trade, because it made two counters in one list answer two questions — a tag's
- * count never re-ranks itself as the reader filters, and neither may a META
- * word's. The cost is named rather than hidden: with the default folder axis
- * («everything that is not a comic») `photo` advertises 2192 and the wall will
- * keep 504, because 1688 of those rows are comic pages. The reader is told what
- * the LIBRARY holds, which is the same claim the `photo (2192)` chip in a tag
- * group would make.
+ * ONE BASIS FOR THE WHOLE MENU. Every counter in this panel answers "what is on
+ * this page?", so a META word's number can never disagree with the tag chips
+ * beside it about which rows are being described.
  *
- * Both keys are counted once per collection change rather than once per
+ * Both keys are counted once per page slice change rather than once per
  * keystroke, so the menu costs a lookup on the typing path.
  */
 const metaCounts = computed<Readonly<Record<MetaTagKey, number>>>(() => ({
-  video: countMetaTag(store.items, 'video'),
-  photo: countMetaTag(store.items, 'photo'),
-  gif: countMetaTag(store.items, 'gif'),
-  animated: countMetaTag(store.items, 'animated'),
-  sound: countMetaTag(store.items, 'sound'),
+  video: countMetaTag(store.paged, 'video'),
+  photo: countMetaTag(store.paged, 'photo'),
+  gif: countMetaTag(store.paged, 'gif'),
+  animated: countMetaTag(store.paged, 'animated'),
+  sound: countMetaTag(store.paged, 'sound'),
 }))
 
 /**
@@ -531,10 +526,16 @@ onBeforeUnmount(cancelPending)
       </div>
 
       <!--
-        The menu. Absolutely positioned out of the row so the field keeps its own
-        geometry, and NOT `display: none` when shut: there is no element to render
-        at all, so a closed menu is absent from the accessibility tree rather than
-        an empty `listbox` a screen reader announces as one.
+        The menu. IN FLOW under the field rather than absolutely positioned: the
+        card (`.gv-panel`) is `overflow: hidden auto`, so an abspos menu over it
+        was clipped at the card's edge on short pages and the bottom rows were
+        unreachable without scrolling the whole panel. In flow it is full width
+        under the input, pushes the groups down, grows the panel's scrollable
+        content, and its own `max-height` + `overflow-y: auto` bounds it while
+        keeping every suggestion reachable. NOT `display: none` when shut: there
+        is no element to render at all, so a closed menu is absent from the
+        accessibility tree rather than an empty `listbox` a screen reader
+        announces as one.
 
         `li`/`ul` with explicit roles rather than a `div` pair: the semantics are
         right already and the roles say so to a reader that never sees the tags.
@@ -731,10 +732,10 @@ onBeforeUnmount(cancelPending)
    reference's "load-bearing" `margin: 0` on the note is dead code in this build. */
 
 /* ---------- the field ----------
-   The positioning context for the menu, and nothing else. It is a plain block so
-   the row below it is unaffected by the panel's flex context. */
+   A plain block holding the row and the in-flow menu. No positioning context is
+   needed any more: the menu below is in flow (see `.gsb-listbox`). */
 .gsb-field {
-  position: relative;
+  min-width: 0;
 }
 
 /* ---------- the row ---------- */
@@ -834,32 +835,31 @@ onBeforeUnmount(cancelPending)
 }
 
 /* ---------- the menu ----------
-   `top: 100%` puts it directly under the field, and `z-index` lifts it above the
-   tag groups below it — which are unpositioned, so any positioned box here wins
-   without one.
+   IN FLOW under the field, full width of the panel's content box, and NOT
+   `position: absolute`. The card (`.gv-panel`) is `overflow: hidden auto` with a
+   `max-height`, so an absolutely positioned menu was clipped at the card's edge
+   whenever the page's tag groups were short, and its bottom rows were reachable
+   only by scrolling the whole panel. In flow the menu pushes the groups down and
+   becomes part of the panel's own scrollable content, so every suggestion is
+   reachable; `max-height` + `overflow-y: auto` bounds the menu itself while long
+   wrapped labels stay inside it.
 
    NO `backdrop-filter`: banned across the gallery surfaces, and unnecessary — the
    menu is opaque `--v2c-surface-container-high`, so nothing behind it needs to
    bleed through.
 
-   `max-height` is the panel's own arithmetic restated as a backstop. Eight rows
-   are 192px inside a 218px content box, so it is not reached today; it exists so
-   a vocabulary that grows past `MAX_TAG_SUGGESTIONS` scrolls the MENU rather than
-   running out through the card's own `max-height` and opening a second scroller. */
+   The 8-row cap (`MAX_TAG_SUGGESTIONS`) keeps the shortlist compact; 360px holds
+   all eight rows with wrapped labels and scrolls only for a taller vocabulary. */
 .gsb-listbox {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   padding: 4px;
   list-style: none;
-  max-height: 192px;
+  max-height: 360px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--v2c-surface-container-high);
   border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: 4px;
+  border-radius: var(--radius-sm, 8px);
   box-shadow:
     0 1px 2px var(--v2c-shadow),
     0 4px 8px var(--v2c-shadow);
@@ -867,35 +867,40 @@ onBeforeUnmount(cancelPending)
 
 .gsb-option {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 3px 6px;
+  padding: 6px 8px;
   font-size: 12px;
+  line-height: 1.35;
   border-radius: 4px;
   color: var(--v2c-on-surface);
   cursor: pointer;
 }
 
-/* The active option is a WASH, not an ink change: the same reasoning
-   `GallerySidebar.css:516-520` records for a selected chip — the tag's own colour
-   is data, and overriding it would hide which tag is being pointed at. */
+/* Hover FIRST, selected AFTER: the active option is a WASH in the primary
+   container pair, and a row can be both hovered and pointed at — the active
+   declaration must win the equal-specificity cascade rather than being replaced
+   by the neutral hover tint. */
+.gsb-option:hover {
+  background: color-mix(in srgb, var(--v2c-on-surface-variant) 12%, transparent);
+}
+
 .gsb-option[aria-selected='true'] {
   background: var(--v2c-primary-container);
   color: var(--v2c-on-primary-container);
 }
 
-.gsb-option:hover {
-  background: color-mix(in srgb, var(--v2c-on-surface-variant) 12%, transparent);
-}
-
 /* The label wraps rather than truncating, for the same reason the panel's chip
    does: `corners.css:69` declares a global `white-space: nowrap` on `.gv-chip`,
-   and the owner's rule is that content is never dropped to fit. */
+   and the owner's rule is that content is never dropped to fit. `flex: 1` lets
+   the label take the row's slack while the count stays right-aligned. */
 .gsb-option-label {
+  flex: 1 1 auto;
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 /* ---------- the META group ----------
@@ -909,7 +914,7 @@ onBeforeUnmount(cancelPending)
    the eye and NOT a list item to the keyboard: the options stay the listbox's
    own children and `active` stays one flat index. */
 .gsb-group-head {
-  padding: 3px 6px 2px;
+  padding: 4px 8px 2px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -933,12 +938,16 @@ onBeforeUnmount(cancelPending)
    for the sidebar's own chip counter — a `<span>` inside a control inherits that
    control's computed family, which is correct today only because
    `GalleryView.vue:371-376` reaches form controls through a `:deep()` type
-   selector. */
+   selector. Right-aligned by the row's `space-between`, never wrapping. */
 .gsb-option-count {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  align-self: baseline;
   font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 11px;
-  opacity: 0.5;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  white-space: nowrap;
+  opacity: 0.6;
 }
 
 /* ---------- the already-filtering mark ----------
@@ -948,8 +957,8 @@ onBeforeUnmount(cancelPending)
    defect `GalleryUiSidebarChipTextAlignment.test.ts` exists to keep out of the
    SIDEBAR. Reserving the slot keeps every label on one left edge.
 
-   `align-self` because the row is `baseline`-aligned and a replaced element's
-   baseline is its bottom edge, which would drop the tick below the text.
+   `align-self` keeps the glyph on the first line of a wrapped label rather than
+   stretching to the row's full height.
 
    No wash of its own — the wash is the ACTIVE option's, and a row can be both. */
 .gsb-option-mark {
@@ -1091,11 +1100,11 @@ onBeforeUnmount(cancelPending)
     padding: 6px 8px;
   }
 
-  /* Six 44px rows instead of eight 24px ones: the desktop cap is arithmetic for
-     a 218px card, and the bar's menu opens over a wall it must leave readable —
-     a 280px menu is six rows and a scroll. */
+  /* The bar's menu opens over a wall it must leave readable: 400px holds all
+     eight 44px rows plus headings and scrolls inside the menu if wrapped labels
+     make it taller, instead of growing the sticky bar to the whole viewport. */
   .gsb-listbox {
-    max-height: 280px;
+    max-height: min(65dvh, 400px);
   }
 
   .gsb-group-head {

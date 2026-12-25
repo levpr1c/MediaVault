@@ -6,6 +6,12 @@ import i18n from '../i18n'
 import ComicsCatalogView from '../mediavault/views/ComicsCatalogView.vue'
 import { createMediaVaultRouter } from '../mediavault/router'
 import { resetGalleryCardStyle } from '../mediavault/views/gallery/ui/use-gallery-card-style'
+import {
+  CATALOG_COLUMN_QUERIES,
+  CATALOG_ROWS_PER_PAGE,
+  catalogPageSize,
+  columnsForMedia,
+} from '../mediavault/views/comicsCatalogFilter'
 import type { Comic } from '../mediavault/stores/useMediaVaultStore'
 
 /* ═══════════════════════════════════════════════════════════════
@@ -144,5 +150,39 @@ describe('ComicsCatalogView — the Obsidian route scope', () => {
     expect(document.documentElement.dataset.gvTheme).toBe('obsidian')
     wrapper.unmount()
     expect(document.documentElement.dataset.gvTheme).toBeUndefined()
+  })
+})
+
+describe('ComicsCatalogView — full rows, short last page, fixed columns', () => {
+  it('page size follows the active column query: rows × columns, never a ragged intermediate page', () => {
+    const active = columnsForMedia((q) => window.matchMedia(q).matches)
+    expect(catalogPageSize(active)).toBe(active * CATALOG_ROWS_PER_PAGE)
+    expect(window.matchMedia('(min-width: 1024px)').matches).toBe(true)
+    expect(window.matchMedia('(min-width: 1100px)').matches).toBe(false)
+    expect(active).toBe(4)
+    expect(CATALOG_COLUMN_QUERIES.map((entry) => entry.cols)).toEqual([10, 8, 8, 7, 6, 5, 4, 3])
+  })
+
+  it('every page but the last is packed with full rows; the last row is short, unstretched', async () => {
+    const { wrapper } = await mountCatalog(fetchMock(makeComics(90)))
+    const cols = Number((wrapper.find('.cc-grid').element as HTMLElement).style.getPropertyValue('--cc-cols'))
+    const perPage = catalogPageSize(cols)
+    expect(cols).toBe(4)
+    expect(perPage).toBe(40)
+    expect(wrapper.findAll('.cc-card')).toHaveLength(perPage)
+
+    const next = '[data-testid="catalog-pager-below"] [data-testid="catalog-page-next"]'
+    await wrapper.find(next).trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.cc-card')).toHaveLength(perPage)
+    expect((wrapper.find('.cc-grid').element as HTMLElement).style.getPropertyValue('--cc-cols')).toBe('4')
+
+    await wrapper.find(next).trigger('click')
+    await flushPromises()
+    // 90 - 2 × 40 = 10 remaining: a short last page that keeps the same columns.
+    expect(wrapper.findAll('.cc-card')).toHaveLength(90 - 2 * perPage)
+    expect((wrapper.find('.cc-grid').element as HTMLElement).style.getPropertyValue('--cc-cols')).toBe('4')
+    expect(wrapper.find('.cc-card-title').text()).toBe('Comic 81')
+    wrapper.unmount()
   })
 })

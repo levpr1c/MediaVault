@@ -148,7 +148,8 @@
 
 .up__pick,
 .up__replace,
-.up__copy {
+.up__copy,
+.up__add {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -170,9 +171,28 @@
   background: color-mix(in srgb, var(--v2c-primary, #6366f1) 26%, transparent);
 }
 
+/* The commit button is the one primary action: solid accent, inverse ink. */
+.up__add {
+  color: var(--ob-accent-ink, #fff);
+  background: var(--ob-accent, var(--v2c-primary, #6366f1));
+  border-color: var(--ob-accent, var(--v2c-primary, #6366f1));
+}
+
+.up__add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ob-accent, var(--v2c-primary, #6366f1)) 86%, var(--v2c-on-surface));
+}
+
+.up__add:disabled,
 .up__copy:disabled {
   cursor: default;
   opacity: 0.55;
+}
+
+.up__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .up__replace {
@@ -200,20 +220,24 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 160px;
+  min-height: 220px;
   max-height: 46dvh;
   padding: 0;
-  background: rgb(0 0 0 / 45%);
-  border: 1px solid color-mix(in srgb, var(--v2c-on-surface) 10%, transparent);
+  background: #050506;
+  border: 1px solid var(--ob-rule, color-mix(in srgb, var(--v2c-on-surface) 22%, transparent));
   border-radius: 12px;
   cursor: zoom-in;
   overflow: hidden;
 }
 
-/* The preview is a blob: object URL (CSP allows blob: in img-src/media-src)
-   and must stay VISIBLE: flex centring + auto width/height preserve the
-   media's own aspect instead of collapsing a 100%-height child inside an
-   auto-height button. */
+.up__preview:disabled {
+  cursor: default;
+}
+
+/* Images arrive as FileReader `data:` URLs (CSP `img-src` allows `data:`),
+   videos as object URLs (allowed by `media-src`). Both must stay VISIBLE:
+   flex centring + auto width/height preserve the media's own aspect instead
+   of collapsing a 100%-height child inside an auto-height button. */
 .up__preview img,
 .up__preview video {
   display: block;
@@ -224,10 +248,36 @@
   object-fit: contain;
 }
 
+/* A broken/unsupported image shows a clean framed fallback, never the
+   browser's black-box alt text: icon + filename in the app body font. */
+.up__preview-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 220px;
+  padding: 16px;
+  color: var(--ob-muted, var(--v2c-on-surface-variant));
+  text-align: center;
+}
+
+.up__preview-filename {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ob-ink-bright, var(--v2c-on-surface));
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
 .up__status {
   margin: 0;
+  color: var(--ob-ink, var(--v2c-on-surface));
   font-size: 13px;
-  color: var(--v2c-on-surface-variant);
+  font-weight: 500;
 }
 
 .up__status[data-phase='done'] {
@@ -236,21 +286,24 @@
 
 .up__meta {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 12px;
   margin: 0;
-  font-size: 12px;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .up__meta dt {
-  color: var(--v2c-on-surface-variant);
+  color: var(--ob-muted, var(--v2c-on-surface-variant));
+  font-weight: 500;
 }
 
 .up__meta dd {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  color: var(--ob-ink-bright, var(--v2c-on-surface));
+  font-weight: 500;
 }
 
 /* ---------- the search ---------- */
@@ -327,6 +380,9 @@
   font-size: 11px;
 }
 
+/* The «Без AI-генерации» filter, styled as the search view's switch: a real
+   hidden checkbox drives a track + thumb so keyboard/screen-reader semantics
+   stay native while the face matches the app. */
 .up__ai {
   display: inline-flex;
   align-items: center;
@@ -334,17 +390,71 @@
   gap: 8px;
   min-height: 36px;
   padding: 0 4px;
-  color: var(--v2c-on-surface-variant);
+  color: var(--ob-ink, var(--v2c-on-surface));
   font-size: 13px;
   cursor: pointer;
+  user-select: none;
 }
 
-.up__ai input {
+.up__ai-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.up__ai-track {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border: 1px solid var(--ob-rule, color-mix(in srgb, var(--v2c-on-surface) 26%, transparent));
+  border-radius: 999px;
+  background: var(--ob-rule, color-mix(in srgb, var(--v2c-on-surface) 18%, transparent));
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.up__ai-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
   width: 16px;
   height: 16px;
-  margin: 0;
-  accent-color: var(--v2c-primary, #6366f1);
-  cursor: pointer;
+  border-radius: 50%;
+  background: var(--ob-ink, #fff);
+  transition: transform 160ms ease, background 160ms ease;
+}
+
+.up__ai-input:checked + .up__ai-track {
+  border-color: var(--ob-accent, var(--v2c-primary, #6366f1));
+  background: var(--ob-accent, var(--v2c-primary, #6366f1));
+}
+
+.up__ai-input:checked + .up__ai-track .up__ai-thumb {
+  background: var(--ob-accent-ink, #fff);
+  transform: translateX(18px);
+}
+
+.up__ai-input:focus-visible + .up__ai-track {
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
+  outline-offset: 2px;
+}
+
+.up__ai-label {
+  color: var(--ob-ink, var(--v2c-on-surface));
+  line-height: 1.4;
+}
+
+/* Reduced motion: the switch snaps instantly instead of sliding. The gauge is
+   the same `data-motion="reduce"` attribute the phone chrome uses, so no new
+   prefers-reduced-motion block is added to ui/. */
+.up[data-motion='reduce'] .up__ai-track,
+.up[data-motion='reduce'] .up__ai-thumb {
+  transition: none;
 }
 
 .up__go {
@@ -383,7 +493,7 @@
   display: block;
   width: 100%;
   padding: 0;
-  background: color-mix(in srgb, var(--v2c-on-surface) 6%, transparent);
+  background: var(--ob-well, color-mix(in srgb, var(--v2c-on-surface) 6%, transparent));
   border: 2px solid transparent;
   border-radius: 8px;
   cursor: pointer;
@@ -394,10 +504,15 @@
   display: block;
   width: 100%;
   height: auto;
+  object-fit: cover;
+}
+
+.up__result:hover {
+  border-color: var(--ob-muted, color-mix(in srgb, var(--v2c-on-surface) 40%, transparent));
 }
 
 .up__result[aria-pressed='true'] {
-  border-color: var(--v2c-primary, #6366f1);
+  border-color: var(--ob-accent, var(--v2c-primary, #6366f1));
 }
 
 /* ---------- pagination ---------- */
@@ -541,14 +656,14 @@
 .up__pick:focus-visible,
 .up__replace:focus-visible,
 .up__copy:focus-visible,
+.up__add:focus-visible,
 .up__go:focus-visible,
 .up__preview:focus-visible,
 .up__result:focus-visible,
 .up__input:focus-visible,
-.up__ai input:focus-visible,
 .up__pager-btn:focus-visible,
 .up__viewer-close:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
 
@@ -603,6 +718,12 @@
   }
 
   .up__ai {
+    min-height: 44px;
+  }
+
+  .up__add,
+  .up__replace,
+  .up__copy {
     min-height: 44px;
   }
 

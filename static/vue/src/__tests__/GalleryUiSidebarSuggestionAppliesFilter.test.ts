@@ -37,6 +37,14 @@
  * `aria-selected` is already spoken for (it is the ACTIVE option, not the
  * filtered one — see `GalleryUiSidebarSearchCombobox.test.ts:204-208`).
  *
+ * ── PAGE-SCOPED SUGGESTIONS (owner, 2026-12-26) ─────────────────────────────
+ * `GallerySidebarSearch.vue` now counts `store.paged`, so after a tag filter is
+ * applied the menu offers only tags that exist on that filtered page. Tests that
+ * need a second tag to remain offered after the first pick therefore use a
+ * corpus where the two tags coexist on a row (the intersection is non-empty);
+ * with the default fixture each tag lives on its own rows, so only the active
+ * tag remains suggested — asserted explicitly in §2.
+ *
  * ── WHAT happy-dom CANNOT PROVE ──────────────────────────────────────────────
  * Store state, the chip row's identity, the combobox ARIA and the stylesheet's
  * declarations. It proves nothing about paint, geometry or a real menu's
@@ -84,17 +92,33 @@ const CORPUS = [
 ]
 
 /** Every row carrying `tag`, in corpus order — what the wall must show for it. */
-function rowsFor(tag: string): string[] {
-  return CORPUS.filter((r) => r.tags.split(',').includes(tag)).map((r) => r.name)
+function rowsFor(tag: string, corpus: readonly (typeof CORPUS)[number][] = CORPUS): string[] {
+  return corpus.filter((r) => r.tags.split(',').includes(tag)).map((r) => r.name)
 }
+
+/**
+ * A corpus where `reiko_kaneko` and `keiko_tanaka` coexist on `both.jpg`:
+ * enough `reiko_kaneko` rows that it still ranks first, and a `keiko_tanaka`
+ * row inside the reiko-filtered page so the page-scoped menu keeps it.
+ */
+const TWO_TAGS: readonly (typeof CORPUS)[number][] = [
+  row('both.jpg', 'reiko_kaneko,keiko_tanaka'),
+  row('reiko2.jpg', 'reiko_kaneko'),
+  row('reiko3.jpg', 'reiko_kaneko'),
+  row('keiko-only.jpg', 'keiko_tanaka'),
+  row('studio.jpg', 'studio'),
+]
 
 let wrapper: VueWrapper | null = null
 
-function mountSearch(selected: string[] = []): VueWrapper {
+function mountSearch(
+  selected: string[] = [],
+  items: readonly (typeof CORPUS)[number][] = CORPUS,
+): VueWrapper {
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useGalleryStore()
-  store.$patch({ items: CORPUS, selectedTags: selected, query: '' })
+  store.$patch({ items, selectedTags: selected, query: '' })
   wrapper = mount(GallerySidebarSearch, {
     attachTo: document.body,
     global: { plugins: [pinia] },
@@ -230,16 +254,19 @@ describe('a chosen suggestion applies as a tag filter', () => {
   })
 
   it('the wall shows exactly the rows the basket names', async () => {
-    mountSearch()
+    mountSearch([], TWO_TAGS)
     await type('k')
     await pick(0)
-    expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('reiko_kaneko'))
+    expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('reiko_kaneko', TWO_TAGS))
 
+    // The filtered page still carries `keiko_tanaka` on `both.jpg`, so the
+    // page-scoped menu offers it (ranked below `reiko_kaneko`).
     await type('k')
+    expect(optionTags()).toEqual(['reiko_kaneko', 'keiko_tanaka'])
     await pick(1)
     // Both tags now: the predicate is AND, so the set is the intersection.
     expect(gallery().selectedTags).toEqual(['reiko_kaneko', 'keiko_tanaka'])
-    expect(gallery().filtered).toEqual([])
+    expect(gallery().filtered.map((file) => file.name)).toEqual(['both.jpg'])
   })
 })
 
@@ -269,10 +296,10 @@ describe('choosing the same suggestion twice', () => {
     mountSearch(['reiko_kaneko'])
     expect(chipTags()).toEqual(['reiko_kaneko'])
 
-    // `k` catches both tags and ranks `reiko_kaneko` first (3 rows against
-    // `keiko_tanaka`'s 2), so the already-filtered tag is the one re-chosen.
+    // Filtering to `reiko_kaneko` leaves a page whose rows carry only that tag,
+    // so the page-scoped menu offers just it — and it is already filtering.
     await type('k')
-    expect(optionTags()).toEqual(['reiko_kaneko', 'keiko_tanaka'])
+    expect(optionTags()).toEqual(['reiko_kaneko'])
     await pick(0)
 
     expect(gallery().selectedTags).toEqual([])
@@ -280,21 +307,27 @@ describe('choosing the same suggestion twice', () => {
   })
 
   it('says so before the click: an already-filtering option is marked for eye and reader', async () => {
-    mountSearch(['keiko_tanaka'])
+    // Both tags tie at 2 on this filtered page, so alphabetical order puts the
+    // already-selected `keiko_tanaka` first and `reiko_kaneko` second.
+    const tied = [
+      row('shared-1.jpg', 'keiko_tanaka,reiko_kaneko'),
+      row('shared-2.jpg', 'keiko_tanaka,reiko_kaneko'),
+    ]
+    mountSearch(['keiko_tanaka'], tied)
     await type('k')
-    expect(optionTags()).toEqual(['reiko_kaneko', 'keiko_tanaka'])
+    expect(optionTags()).toEqual(['keiko_tanaka', 'reiko_kaneko'])
 
-    const untouched = optionAt(0)
-    expect(untouched?.attributes('data-filtered')).toBeUndefined()
-    expect(untouched?.attributes('aria-label')).toBeUndefined()
-
-    const marked = optionAt(1)
+    const marked = optionAt(0)
     expect(marked?.attributes('data-filtered')).toBe('true')
     // `aria-label` names the row and then its STATE, because `aria-selected` on
     // this listbox already means "pointed at" and cannot be overloaded.
     expect(marked?.attributes('aria-label')).toContain('already filtering')
     // Decorative glyph, so the name above stays the control's description.
     expect(marked?.find('svg').attributes('aria-hidden')).toBe('true')
+
+    const untouched = optionAt(1)
+    expect(untouched?.attributes('data-filtered')).toBeUndefined()
+    expect(untouched?.attributes('aria-label')).toBeUndefined()
   })
 })
 
@@ -303,7 +336,7 @@ describe('choosing the same suggestion twice', () => {
  * ═══════════════════════════════════════════════════════════════════ */
 describe('the visible state and the applied state cannot diverge', () => {
   it('the chip row IS `selectedTags` — same order, same keys, after add and after remove', async () => {
-    const view = mountSearch()
+    const view = mountSearch([], TWO_TAGS)
     await type('k')
     await pick(0)
     await type('k')
@@ -320,14 +353,15 @@ describe('the visible state and the applied state cannot diverge', () => {
 
     expect(gallery().selectedTags).toEqual(['keiko_tanaka'])
     expect(chipTags()).toEqual([...gallery().selectedTags])
-    expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('keiko_tanaka'))
+    expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('keiko_tanaka', TWO_TAGS))
   })
 
   it('a pick, a committed needle and the wall settle on ONE answer', async () => {
     // The sequence that used to leave the panel lying: type, pick, type again so
     // the needle is genuinely COMMITTED, then pick — and let every pending timer
-    // run out afterwards.
-    mountSearch()
+    // run out afterwards. Suggestions are page-scoped, so the second tag is one
+    // that coexists with the first on the filtered page (`both.jpg`).
+    mountSearch([], TWO_TAGS)
     await type('rei')
     await pick()
     await type('k')
@@ -341,9 +375,8 @@ describe('the visible state and the applied state cannot diverge', () => {
     expect(input().value).toBe('')
     expect(gallery().selectedTags).toEqual(['reiko_kaneko', 'keiko_tanaka'])
     expect(chipTags()).toEqual([...gallery().selectedTags])
-    // Two tags, ANDed: no corpus row carries both, and the wall says so rather
-    // than quietly answering the needle.
-    expect(gallery().filtered).toEqual([])
+    // Two tags, ANDed: only the row carrying both remains, not the `k` needle.
+    expect(gallery().filtered.map((file) => file.name)).toEqual(['both.jpg'])
   })
 
   it('holds no local holder of chosen tags — the projection is the only list', () => {

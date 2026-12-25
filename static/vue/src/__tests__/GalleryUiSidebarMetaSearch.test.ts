@@ -254,7 +254,7 @@ describe('the META vocabulary', () => {
  * 2 · THE MENU — one row, its own group, visibly not a tag
  * ═══════════════════════════════════════════════════════════════════ */
 describe('the menu offers the META words', () => {
-  it('typing `video` opens a one-row group with the library count', async () => {
+  it('typing `video` opens a one-row group with the page count', async () => {
     mountSearch()
     await type('video')
 
@@ -264,7 +264,7 @@ describe('the menu offers the META words', () => {
     expect(option.attributes('data-tag')).toBe('video')
     expect(option.attributes('data-meta')).toBe('true')
     expect(option.text()).toContain('video')
-    // The count is the number of rows the pick will keep, over the library.
+    // The count is the number of rows on the CURRENT PAGE the pick describes.
     expect(option.find('.gsb-option-count').text()).toBe('3')
     // …and no TAG row is offered for a META word.
     expect(tagOptions()).toEqual([])
@@ -301,7 +301,7 @@ describe('the menu offers the META words', () => {
     expect(metaOptions()[0]!.attributes('data-tag')).toBe('video')
   })
 
-  it('offers all five words, each with its own count over the library', async () => {
+  it('offers all five words, each with its own count over the current page', async () => {
     mountSearch()
     const expected: readonly (readonly [string, string])[] = [
       ['video', '3'],
@@ -329,28 +329,34 @@ describe('the menu offers the META words', () => {
     expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe('0')
   })
 
-  it('counts over the LIBRARY, like the tag counts beside it — not over the current filter', async () => {
-    // ONE BASIS FOR THE WHOLE MENU (owner, 2026-11-29). The earlier version took
-    // this number from `store.filtered`; that made two counters in one list answer
-    // two questions. It is a tag chip's basis now: the library's number, even when
-    // the folder axis means the wall will keep fewer. The gap is stated in the
-    // component's own comment rather than hidden by a moving count.
+  it('counts over the CURRENT PAGE, like the tag counts beside it', async () => {
+    // ONE BASIS FOR THE WHOLE MENU, now the page (owner, 2026-12-26): every tag
+    // and META counter in this panel is a count of page files. Split 30/4 across
+    // two pages: page 1 has no `photo` rows, page 2 has four.
     mountSearch()
-    gallery().$patch({
-      items: [
-        ...CORPUS,
-        { ...row('comic_page.jpg', 'photo', 'image', false), source_site: 'nhentai' },
-      ],
-    })
+    const page1 = Array.from({ length: 30 }, (_, i) =>
+      row(`a-${String(i).padStart(2, '0')}.jpg`, 'diagram', 'image', true),
+    )
+    const page2 = Array.from({ length: 4 }, (_, i) =>
+      row(`b-${String(i).padStart(2, '0')}.jpg`, 'photo', 'image', false),
+    )
+    gallery().$patch({ items: [...page1, ...page2] })
     await wrapper?.vm.$nextTick()
 
     await type('photo')
-    expect(metaOptions()[0]!.find('.gsb-option-count').text()).toBe('4')
+    expect(metaOptions()[0]!.find('.gsb-option-count').text(), 'page 1 has zero photo rows').toBe('0')
 
-    // The wall's default folder axis («not a comic») keeps three of those four,
-    // which is the honest gap this test records instead of papering over.
-    await pickMeta()
-    expect(gallery().filtered).toHaveLength(3)
+    gallery().setPage(2)
+    await wrapper?.vm.$nextTick()
+    expect(metaOptions()[0]!.find('.gsb-option-count').text(), 'page 2 carries all four photo rows').toBe('4')
+
+    // The tag rows follow the same slice: `diagram` exists only on page 1.
+    await type('diagram')
+    expect(tagOptions()).toEqual([])
+    gallery().setPage(1)
+    await wrapper?.vm.$nextTick()
+    expect(tagOptions()).toEqual(['diagram'])
+    expect(wrapper?.findAll('[data-testid="sidebar-suggestion"]')[0]?.find('.gsb-option-count').text()).toBe('30')
   })
 
   it('a normal tag query is untouched: no META group, no heading, chips as before', async () => {

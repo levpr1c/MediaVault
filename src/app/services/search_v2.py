@@ -531,6 +531,18 @@ async def _load_tag_counts() -> dict[str, int]:
     return counts
 
 
+async def tag_frequencies() -> dict:
+    """Document frequencies for every non-meta local tag + total file count.
+
+    Used by the search UI to rank a post's tags by TF-IDF-like rarity so the
+    three most distinctive tags lead instead of the most common ones.
+    """
+    counts = await _load_tag_counts()
+    async with get_async_session() as session:
+        total = (await session.execute(text('SELECT COUNT(*) FROM files'))).scalar_one()
+    return {'counts': counts, 'total': int(total or 0)}
+
+
 async def _load_categories() -> dict[str, str]:
     async with get_async_session() as session:
         rows = (await session.execute(

@@ -297,8 +297,8 @@ describe('search block · keyboard is complete', () => {
   })
 
   it('shows nothing when the field is empty, whatever the arrow keys do', async () => {
-    // The asymmetry is deliberate: an empty field may not throw the whole library
-    // at a reader who has not asked a question yet.
+    // The asymmetry is deliberate: an empty field may not throw the whole page's
+    // tag vocabulary at a reader who has not asked a question yet.
     mountSearch()
     await type('')
     await press('ArrowDown')

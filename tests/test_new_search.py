@@ -522,3 +522,17 @@ def test_new_posts_validates_its_parameters(auth_client):
     # A page size above the cap is CLAMPED, not rejected — the counter it feeds
     # must still describe the page it actually returned.
     assert sv2.MAX_PAGE_SIZE == 50
+
+
+def test_tag_frequencies_endpoint_requires_auth(client):
+    response = client.get('/api/tags/frequencies')
+    assert response.status_code == 401, response.text
+
+
+def test_tag_frequencies_endpoint_returns_counts_and_total(auth_client):
+    response = auth_client.get('/api/tags/frequencies')
+    assert response.status_code == 200
+    payload = response.json()
+    assert isinstance(payload.get('counts'), dict)
+    assert isinstance(payload.get('total'), int)
+    assert payload['total'] >= 0

@@ -92,7 +92,22 @@ import {
 
 const store = useGalleryStore()
 const open = computed<boolean>(() => store.sidebarOpen)
-const groups = computed(() => sidebarGroups(store.items, store.categories))
+
+/*
+ * ── THE TAGS ARE THE CURRENT PAGE'S TAGS (owner, 2026-12-26) ────────────────
+ * On a page of 90 photos the panel lists the tags carried by THOSE 90 rows and
+ * each `(N)` is a count of page files, not a database total. `store.paged` is
+ * the store's reactive current-page slice (the loaded prefix in feed mode); a
+ * page that is empty after a filter yields no groups and the existing
+ * `tagsEmpty` line above — there is deliberately no fallback to `store.items`,
+ * because that would answer a question about the library under a page label.
+ *
+ * Selected tags remain reachable through the filter chip row under the search
+ * field, which projects `store.selectedTags` and not the page. A selected tag
+ * that no longer appears on the filtered page (a META key such as `photo`, or a
+ * real tag an empty page cannot show) therefore still has its remove button.
+ */
+const groups = computed(() => sidebarGroups(store.paged, store.categories))
 
 /*
  * ── WHY THE `phone` QUERY IS STILL READ HERE ────────────────────────────────
@@ -271,7 +286,10 @@ function onChipClick(tag: string): void {
           >{{ chip.label }} <span class="gv-chip-count">({{ chip.count }})</span></button>
         </div>
 
-        <!-- `tags.js:173` verbatim — a NOTE, not a button, even though the chips around it are. -->
+        <!--
+          `tags.js:173` verbatim — a NOTE, not a button, even though the chips
+          around it are. `hidden` is everything past the 15-chip cap.
+        -->
         <div v-if="group.hidden > 0" class="gv-more" data-testid="sidebar-more">{{ t('mv.gallery.tagsMore', { n: group.hidden }) }}</div>
       </section>
     </aside>

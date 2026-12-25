@@ -116,8 +116,8 @@ html[data-gv-theme='obsidian'] .cs-search-btn:focus-visible {
 html[data-gv-theme='obsidian'] .cs-autocomplete {
   background: var(--ob-well);
   border-color: var(--ob-rule);
-  border-radius: 0 0 8px 8px;
-  box-shadow: 0 4px 12px var(--ob-shadow);
+  border-radius: var(--radius-md, 12px);
+  box-shadow: 0 10px 28px var(--ob-shadow);
 }
 
 html[data-gv-theme='obsidian'] .cs-autocomplete-item {
@@ -127,6 +127,11 @@ html[data-gv-theme='obsidian'] .cs-autocomplete-item {
 html[data-gv-theme='obsidian'] .cs-autocomplete-item:hover,
 html[data-gv-theme='obsidian'] .cs-autocomplete-highlight {
   background: var(--ob-raise);
+  color: var(--ob-ink-bright, var(--ob-ink));
+}
+
+html[data-gv-theme='obsidian'] .cs-autocomplete-highlight {
+  box-shadow: inset 2px 0 0 var(--ob-accent);
 }
 
 /* ── Source pills, sizes, AI toggle, samples trigger ── */
@@ -180,6 +185,11 @@ html[data-gv-theme='obsidian'] .cs-sources-sep {
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-track {
   background: var(--ob-rule);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-ink) 8%, transparent);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle:hover .cs-ai-toggle-track {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-ink) 22%, transparent);
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track {
@@ -188,6 +198,7 @@ html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-thumb {
   background: var(--ob-ink);
+  box-shadow: 0 1px 2px var(--ob-shadow);
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track .cs-ai-toggle-thumb {
@@ -196,14 +207,18 @@ html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-input:focus-visible + .cs-ai-toggle-track {
   outline: 2px solid var(--ob-focus);
+  outline-offset: 2px;
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-toggle-lbl {
   color: var(--ob-muted);
 }
 
-html[data-gv-theme='obsidian'] .cs-filters-summary-value,
-html[data-gv-theme='obsidian'] .cs-tag-more {
+html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked ~ .cs-ai-toggle-lbl {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-filters-summary-value {
   color: var(--ob-muted);
 }
 
@@ -258,10 +273,6 @@ html[data-gv-theme='obsidian'] .cs-tag-chip {
 
 html[data-gv-theme='obsidian'] .cs-tag-chip:focus-visible {
   outline: 2px solid var(--ob-focus);
-}
-
-html[data-gv-theme='obsidian'] .cs-tag-group-label {
-  color: var(--ob-muted);
 }
 
 /* Color chips keep their category paint (inline `tagChipWash`), which already
@@ -361,6 +372,10 @@ html[data-gv-theme='obsidian'] .cs-jr-dialog-cancel:hover {
   html[data-gv-theme='obsidian'] .cs-samples-btn,
   html[data-gv-theme='obsidian'] .cs-search-btn,
   html[data-gv-theme='obsidian'] .cs-input,
+  html[data-gv-theme='obsidian'] .cs-autocomplete-item,
+  html[data-gv-theme='obsidian'] .cs-ai-toggle-track,
+  html[data-gv-theme='obsidian'] .cs-ai-toggle-thumb,
+  html[data-gv-theme='obsidian'] .cs-ai-toggle-lbl,
   html[data-gv-theme='obsidian'] .cs-page-prev-next,
   html[data-gv-theme='obsidian'] .cs-page-num,
   html[data-gv-theme='obsidian'] .cs-page-jump-go,

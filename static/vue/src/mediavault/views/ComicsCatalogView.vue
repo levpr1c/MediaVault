@@ -27,16 +27,19 @@
  * Filtering and ordering are client-side over the whole array the endpoint
  * already returns; the pager counts the FILTERED set (`comicsCatalogFilter.ts`).
  *
- * ── ROWS × COLUMNS + FIXED RESPONSIVE COLUMNS ───────────────────────────────
+ * ── ROWS × COLUMNS + ASPECT-AWARE FIXED COLUMNS ─────────────────────────────
  * The owner reported that 24 covers per page was wrong on a wide monitor and
  * fixed the page rule: every page before the last must be completely packed
  * with full rows; only the last page may end with a short row (never stretched).
  * A page is therefore 10 rows × the viewport's FIXED columns
- * (`catalogPageSize`). Columns:
- *   2 (phone) → 3 (small tablet) → 4 (tablet/4:3 1024) → 5 (4:3 ≥1100 /
- *   16:10) → 6 (16:10) → 7 (16:9) → 8 (18:9) → 10 (21:9), using width +
- *   min-aspect-ratio media queries mirrored in `CATALOG_COLUMN_QUERIES`. No JS
- *   viewport-width (`innerWidth`) read anywhere.
+ * (`catalogPageSize`). Columns grow monotonically with BOTH width and aspect:
+ *   2 (phone) → 3 (600) → 4 (768, portrait tablet) → 5 (1100, 4:3) →
+ *   6 (1100 & 16:10) → 7 (1280 & 16:9) → 8 (1400 & 18:9, or 1600 wide) →
+ *   10 (1800 & 21:9, including 32:9), mirrored in `CATALOG_COLUMN_QUERIES`.
+ * Each aspect step is width-gated so a short ultrawide window never squeezes
+ * microscopic covers, and `.cc-root` is capped + centred (1760px) so past that
+ * width the gutters grow while the card measure does not. No JS viewport-width
+ * (`innerWidth`) read anywhere.
  *
  * ── THE WALL'S LANGUAGE, NOT A SECOND PRODUCT ──────────────────────────────
  * Chrome, cards, pager and empty states follow the gallery's Obsidian branch:
@@ -711,13 +714,23 @@ onBeforeUnmount(() => {
   isolation: isolate;
   width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 /* ─── The column ───
-   Full-bleed, `.gv-main`'s 16px gutter, no max-width. */
+   One capped, centred measure for chrome, wall and pagers: 1760px is
+   10 × 162px of cover + 9 × 12px gaps + 2 × 16px gutters, so 10 columns never
+   stretch into 380px covers on a 32:9 display. Above 1760px the gutters grow
+   symmetrically while every card keeps its width — chrome and pagers stay
+   aligned with the grid. `.gv-main`'s 16px gutter is kept. */
 .cc-root {
+  --cc-max: 1760px;
   position: relative;
   z-index: 1;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--cc-max);
+  margin-inline: auto;
   padding: 16px;
   color: var(--ob-ink, #d8dbe0);
   font-family: var(--font, 'Medeo Sans', sans-serif);
@@ -781,6 +794,8 @@ onBeforeUnmount(() => {
 
 .cc-h1 {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
   font-size: 20px;
   font-weight: 700;
@@ -817,10 +832,12 @@ onBeforeUnmount(() => {
   transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
-.cc-icon-btn:hover:not(:disabled) {
-  border-color: var(--ob-muted, #8a8f98);
-  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
-  color: var(--ob-ink-bright, #f2f4f6);
+@media (hover: hover) {
+  .cc-icon-btn:hover:not(:disabled) {
+    border-color: var(--ob-muted, #8a8f98);
+    background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+    color: var(--ob-ink-bright, #f2f4f6);
+  }
 }
 
 .cc-icon-btn:disabled {
@@ -828,12 +845,14 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
+/* Focus rings appear instantly — no interpolation on the outline itself. */
 .cc-icon-btn:focus-visible,
 .cc-card:focus-visible,
 .cc-search-clear:focus-visible,
 .cc-empty__action:focus-visible {
   outline: 2px solid var(--ob-focus, #d8dbe0);
   outline-offset: 2px;
+  transition: none;
 }
 
 /* ─── Scan: статус ─── */
@@ -928,6 +947,7 @@ onBeforeUnmount(() => {
 .cc-search-input:focus-visible {
   border-color: var(--ob-focus, #d8dbe0);
   box-shadow: 0 0 0 2px var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  transition: none;
 }
 
 .cc-search-clear {
@@ -947,9 +967,11 @@ onBeforeUnmount(() => {
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.cc-search-clear:hover {
-  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
-  color: var(--ob-ink-bright, #f2f4f6);
+@media (hover: hover) {
+  .cc-search-clear:hover {
+    background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+    color: var(--ob-ink-bright, #f2f4f6);
+  }
 }
 
 /* The dropdowns are CatalogDropdown's own; the view only gives them their
@@ -960,13 +982,18 @@ onBeforeUnmount(() => {
 
 /* ─── The wall ───
    Deterministic FIXED columns from the viewport's WIDTH + ASPECT RATIO, never
-   auto-fill and never a JS viewport-width read. Base is the phone; the media
-   queries below widen: 16:9 → 7, 18:9 → 8, 21:9 → 10, 4:3 → 4–5.
+   auto-fill and never a JS viewport-width read. Base is the phone (2); the
+   queries widen monotonically with both width and aspect: portrait tablets
+   get 4, 4:3 gets 5, 16:10 gets 6, 16:9 gets 7–8, 18:9 gets 8, and 21:9 /
+   32:9 gets 10 once there is width for it. Above `.cc-root`'s 1760px cap the
+   card width stops growing, so ultrawides gain symmetrical gutters instead of
+   giant covers or microscopic columns.
 
-   The same queries live in `comicsCatalogFilter.ts` (`CATALOG_COLUMN_QUERIES`)
-   only to size a page as rows × columns, so every page before the last is
-   completely packed with full rows; the last page keeps these same fixed
-   columns and cards (its final row is intentionally short, not stretched). */
+   The same queries, in the same order, live in `comicsCatalogFilter.ts`
+   (`CATALOG_COLUMN_QUERIES`) only to size a page as rows × columns, so every
+   page before the last is completely packed with full rows; the last page
+   keeps these same fixed columns and cards (its final row is intentionally
+   short, not stretched). */
 .cc-grid {
   display: grid;
   --cc-cols: 2;
@@ -974,15 +1001,38 @@ onBeforeUnmount(() => {
   gap: 12px;
 }
 
-@media (min-width: 600px) {
+/* 21:9 and wider (32:9 included): 10 columns, capped at ~162px of cover. */
+@media (min-width: 1800px) and (min-aspect-ratio: 21/9) {
   .cc-grid {
-    --cc-cols: 3;
+    --cc-cols: 10;
   }
 }
 
-@media (min-width: 768px) {
+/* Wide 4:3 / 16:10 / 16:9 / 18:9 desktops: 8 columns. */
+@media (min-width: 1600px) {
   .cc-grid {
-    --cc-cols: 4;
+    --cc-cols: 8;
+  }
+}
+
+/* 18:9 / 2:1 from 1400px: 8 columns, ~160px of cover. */
+@media (min-width: 1400px) and (min-aspect-ratio: 18/9) {
+  .cc-grid {
+    --cc-cols: 8;
+  }
+}
+
+/* 16:9 from 1280px: 7 columns, ~168px of cover. */
+@media (min-width: 1280px) and (min-aspect-ratio: 16/9) {
+  .cc-grid {
+    --cc-cols: 7;
+  }
+}
+
+/* 16:10 from 1100px: 6 columns (short 21:9 windows stay here too, not 10). */
+@media (min-width: 1100px) and (min-aspect-ratio: 16/10) {
+  .cc-grid {
+    --cc-cols: 6;
   }
 }
 
@@ -993,39 +1043,28 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 16:10 desktops (1440×900, 1920×1200) get the intermediate 6. */
-@media (min-width: 1100px) and (min-aspect-ratio: 16/10) {
+/* Portrait tablet (768×1024) and small landscape: 4 columns. */
+@media (min-width: 768px) {
   .cc-grid {
-    --cc-cols: 6;
+    --cc-cols: 4;
   }
 }
 
-/* 16:9 monitors: 7 columns. */
-@media (min-width: 1100px) and (min-aspect-ratio: 16/9) {
+/* Large phone / small tablet: 3 columns. */
+@media (min-width: 600px) {
   .cc-grid {
-    --cc-cols: 7;
-  }
-}
-
-/* 18:9 / 2:1 monitors: 8 columns. */
-@media (min-width: 1100px) and (min-aspect-ratio: 18/9) {
-  .cc-grid {
-    --cc-cols: 8;
-  }
-}
-
-/* 21:9 ultrawides: 10 columns. */
-@media (min-width: 1100px) and (min-aspect-ratio: 21/9) {
-  .cc-grid {
-    --cc-cols: 10;
+    --cc-cols: 3;
   }
 }
 
 /* ─── The card ───
    Obsidian: radius 8, 1px `--ob-rule` hairline as outline (no layout shift),
    `.cc-well` at 88%, no resting shadow, hover = scale 1.02 + silver hairline +
-   one shadow. No backdrop blur (banned on repeating surfaces). */
+   one shadow. Each card is its own inline-size container, so the caption strip
+   adapts to the card's ACTUAL width (not the viewport's) on a 320px phone or a
+   short ultrawide window. No backdrop blur (banned on repeating surfaces). */
 .cc-card {
+  container: comic-card / inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1042,10 +1081,12 @@ onBeforeUnmount(() => {
   transition: scale 120ms ease-out, outline-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.cc-card:hover {
-  scale: 1.02;
-  outline-color: var(--ob-accent, #d8dbe0);
-  box-shadow: 0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
+@media (hover: hover) {
+  .cc-card:hover {
+    scale: 1.02;
+    outline-color: var(--ob-accent, #d8dbe0);
+    box-shadow: 0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
+  }
 }
 
 .cc-card:focus-visible {
@@ -1053,6 +1094,7 @@ onBeforeUnmount(() => {
   box-shadow:
     0 0 0 3px var(--ob-accent-wash, rgba(216, 219, 224, 0.12)),
     0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
+  transition: none;
 }
 
 .cc-cover {
@@ -1074,8 +1116,10 @@ onBeforeUnmount(() => {
   transition: scale 0.2s ease;
 }
 
-.cc-card:hover .cc-cover-img {
-  scale: 1.03;
+@media (hover: hover) {
+  .cc-card:hover .cc-cover-img {
+    scale: 1.03;
+  }
 }
 
 .cc-cover-placeholder {
@@ -1114,8 +1158,8 @@ onBeforeUnmount(() => {
   top: 6px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(5, 5, 6, 0.78);
-  color: #fff;
+  background: var(--ob-scrim, rgba(5, 5, 6, 0.72));
+  color: var(--ob-ink-bright, #f2f4f6);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1133,20 +1177,22 @@ onBeforeUnmount(() => {
   padding: 20px 8px 6px;
   background: linear-gradient(
     to top,
-    rgba(5, 5, 6, 0.88) 0%,
-    rgba(5, 5, 6, 0.82) 78%,
-    rgba(5, 5, 6, 0.46) 92%,
-    rgba(5, 5, 6, 0) 100%
+    var(--ob-scrim-strong, rgba(5, 5, 6, 0.92)) 0%,
+    var(--ob-scrim, rgba(5, 5, 6, 0.72)) 78%,
+    var(--ob-preview, rgba(5, 5, 6, 0.55)) 92%,
+    transparent 100%
   );
 }
 
 .cc-card-title {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-family: var(--font, 'Medeo Sans', sans-serif);
   font-weight: 600;
   font-size: 13px;
   line-height: 1.3;
-  color: #fff;
+  color: var(--ob-ink-bright, #f2f4f6);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -1199,10 +1245,33 @@ onBeforeUnmount(() => {
     transform 360ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-.cc-card[data-card-style='simple']:hover .cc-card-body,
+@media (hover: hover) {
+  .cc-card[data-card-style='simple']:hover .cc-card-body {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .cc-card[data-card-style='simple']:focus-within .cc-card-body {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* Narrow cell (320px phone, short 21:9 window): tighten the strip and drop
+   the date so the title and source chip stay legible, driven by the card's own
+   inline size rather than the viewport's. */
+@container comic-card (max-width: 165px) {
+  .cc-card-body {
+    padding: 16px 6px 6px;
+  }
+
+  .cc-card-title {
+    font-size: 12px;
+  }
+
+  .cc-meta-date {
+    display: none;
+  }
 }
 
 .cc-card[data-card-style='below'] .cc-card-body {
@@ -1241,6 +1310,8 @@ onBeforeUnmount(() => {
 
 .cc-empty__title {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
   font-size: 20px;
   font-weight: 700;
@@ -1265,14 +1336,17 @@ onBeforeUnmount(() => {
   color: var(--ob-ink, #d8dbe0);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
-.cc-empty__action:hover {
-  border-color: var(--ob-focus, #d8dbe0);
-  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
-  color: var(--ob-ink-bright, #f2f4f6);
+@media (hover: hover) {
+  .cc-empty__action:hover {
+    border-color: var(--ob-focus, #d8dbe0);
+    background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+    color: var(--ob-ink-bright, #f2f4f6);
+  }
 }
 
 /* ─── Skeletons ─── */

@@ -4,16 +4,18 @@
  * ── WHAT THIS SUITE CAN AND CANNOT SEE ───────────────────────────────────────
  * happy-dom has no layout engine and resolves no CSS, so NOTHING here asserts what
  * a browser paints. What it asserts is the SOURCE and the WIRING: that the dialog
- * exists with the two panes the owner asked for, that picking a file uploads it
- * exactly once, that the tag hand-off posts to the endpoint the backend exposes,
- * and that the stylesheet still obeys the gallery's own house rules (the 44px
- * phone floor, the spacing ladder, the one focus ring, no width sniffing).
+ * exists with the two panes the owner asked for, that picking a file only STAGES
+ * it locally (no upload until the explicit «Добавить» button), that the add posts
+ * exactly once and is disabled afterwards, that the tag hand-off posts to the
+ * endpoint the backend exposes, and that the stylesheet still obeys the gallery's
+ * own house rules (the 44px phone floor, the spacing ladder, the one focus ring,
+ * no width sniffing).
  *
  * ── WHY THE FETCH DOUBLE, AND WHAT IT PROVES ─────────────────────────────────
- * The upload is automatic (picking a file is the act), so the only way to prove
- * "the file became a library row" without a server is to answer `POST
- * /api/admin/upload` with the shape the backend returns. The double answers by
- * URL, so the copy step can be asserted separately — it must hit
+ * The upload is EXPLICIT now: the owner saw seven untagged files land just from
+ * choosing them, so staging must never hit the network and closing without
+ * pressing Add must leave the library untouched. The double answers by URL, so
+ * the add and copy steps can be asserted separately — copy must hit
  * `/api/admin/upload/tags`, not `/api/save_file`, because the latter is `admin`
  * only while tag editing is the `tag` permission.
  */
@@ -67,6 +69,18 @@ let fetchSpy: ReturnType<typeof vi.fn>
 const originalFetch = globalThis.fetch
 const originalCreate = URL.createObjectURL
 const originalRevoke = URL.revokeObjectURL
+const originalFileReader = globalThis.FileReader
+
+/** Deterministic `FileReader` double: images become a `data:` URL synchronously. */
+class MockFileReader {
+  result: string | null = null
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  readAsDataURL(): void {
+    this.result = 'data:image/png;base64,eA=='
+    this.onload?.()
+  }
+}
 
 function jsonResponse(body: unknown, ok = true): Response {
   return {
@@ -130,6 +144,7 @@ beforeEach(() => {
   globalThis.fetch = fetchSpy as unknown as typeof fetch
   URL.createObjectURL = vi.fn(() => 'blob:preview')
   URL.revokeObjectURL = vi.fn()
+  globalThis.FileReader = MockFileReader as unknown as typeof FileReader
 })
 
 afterEach(() => {
@@ -138,6 +153,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch
   URL.createObjectURL = originalCreate
   URL.revokeObjectURL = originalRevoke
+  globalThis.FileReader = originalFileReader
   document.body.innerHTML = ''
 })
 
@@ -187,18 +203,96 @@ describe('upload dialog · wiring', () => {
       .filter((u) => u.includes('/api/admin/upload'))
   }
 
-  it('uploads the chosen file once, automatically', async () => {
+  it('stages the chosen file locally without uploading it', async () => {
     const view = mountModal()
     await pickFile(view)
+
+    expect(uploadCalls()).toEqual([])
+    expect(view.find('.up__status').attributes('data-phase')).toBe('staged')
+    expect(view.find('.up__status').text()).not.toBe('')
+    expect(view.text()).toContain('pic.png')
+    // The preview uses the FileReader data URL, not a blob URL, and alt is empty
+    // so a broken image never paints the filename as black-box alt text.
+    const img = view.find('[data-testid="upload-preview"] img')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe('data:image/png;base64,eA==')
+    expect(img.attributes('alt')).toBe('')
+    // The explicit Add button is what commits the upload.
+    const add = view.find('[data-testid="upload-add"]')
+    expect(add.exists()).toBe(true)
+    expect(add.attributes('disabled')).toBeUndefined()
+  })
+
+  it('uploads once only when «Добавить» is pressed, then disables the button', async () => {
+    const view = mountModal()
+    await pickFile(view)
+    expect(uploadCalls()).toEqual([])
+
+    await view.find('[data-testid="upload-add"]').trigger('click')
+    await flushPromises()
 
     expect(uploadCalls()).toEqual(['/api/admin/upload'])
     expect(view.find('.up__status').attributes('data-phase')).toBe('done')
     expect(view.text()).toContain('pic.png')
+    expect(view.find('[data-testid="upload-add"]').attributes('disabled')).toBeDefined()
+
+    // A second press cannot upload again.
+    await view.find('[data-testid="upload-add"]').trigger('click')
+    await flushPromises()
+    expect(uploadCalls()).toEqual(['/api/admin/upload'])
+  })
+
+  it('closing/resetting without pressing Add never uploads', async () => {
+    const view = mountModal()
+    await pickFile(view)
+    expect(uploadCalls()).toEqual([])
+
+    await view.setProps({ open: false })
+    await flushPromises()
+    await view.setProps({ open: true })
+    await flushPromises()
+
+    expect(uploadCalls()).toEqual([])
+    expect(view.find('[data-testid="upload-add"]').exists()).toBe(false)
+    expect(view.find('.up__status').exists()).toBe(false)
+  })
+
+  it('revokes the video object URL on replace and keeps an image data URL', async () => {
+    const view = mountModal()
+    const input = view.find('input[type="file"]')
+    const video = new File(['v'], 'clip.mp4', { type: 'video/mp4' })
+    Object.defineProperty(input.element, 'files', { value: [video], configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(URL.createObjectURL).toHaveBeenCalledWith(video)
+    expect(view.find('[data-testid="upload-preview"] video').attributes('src')).toBe('blob:preview')
+    expect(uploadCalls()).toEqual([])
+
+    await view.setProps({ open: false })
+    await flushPromises()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
+  })
+
+  it('shows a framed icon + filename fallback when the preview image fails', async () => {
+    const view = mountModal()
+    await pickFile(view)
+    const img = view.find('[data-testid="upload-preview"] img')
+    await img.trigger('error')
+    await flushPromises()
+
+    expect(view.find('[data-testid="upload-preview"] img').exists()).toBe(false)
+    const fallback = view.find('.up__preview-fallback')
+    expect(fallback.exists()).toBe(true)
+    expect(fallback.text()).toContain('pic.png')
+    expect(view.find('[data-testid="upload-preview"]').attributes('disabled')).toBeDefined()
   })
 
   it('posts the copied tags to /api/admin/upload/tags, never /api/save_file', async () => {
     const view = mountModal()
     await pickFile(view)
+    await view.find('[data-testid="upload-add"]').trigger('click')
+    await flushPromises()
 
     // The modal renders whatever the search hook holds; a picked row is what
     // unlocks the hand-off. Seed the singleton the component reads.
@@ -238,18 +332,27 @@ describe('upload dialog · wiring', () => {
     expect(viewer.exists()).toBe(true)
     expect(viewer.element.tagName).toBe('DIALOG')
     expect(viewer.attributes('open')).toBeDefined()
-    expect(viewer.find('img').attributes('src')).toBe('blob:preview')
+    expect(viewer.find('img').attributes('src')).toBe('data:image/png;base64,eA==')
+    expect(viewer.find('img').attributes('alt')).toBe('')
 
     await view.find('[data-testid="upload-viewer-close"]').trigger('click')
     await flushPromises()
     expect(viewer.attributes('open')).toBeUndefined()
   })
 
-  it('passes the AI toggle through as filter_ai to useSearch', async () => {
+  it('renders the AI filter as a real checkbox toggle switch and passes it to useSearch', async () => {
     const view = mountModal()
+    const toggle = view.find('[data-testid="upload-ai-filter"]')
+    expect(toggle.exists()).toBe(true)
+    expect((toggle.element as HTMLInputElement).type).toBe('checkbox')
+    expect(view.find('.up__ai-track').exists()).toBe(true)
+    expect(view.find('.up__ai-thumb').exists()).toBe(true)
+    // Existing key `cm.tagfetch.portal.search.aiFilter` (EN fallback in tests).
+    expect(view.find('.up__ai').text()).toContain('No AI-generated')
+
     const input = view.find('[data-testid="upload-search-input"]')
     await input.setValue('alpha')
-    await view.find('[data-testid="upload-ai-filter"]').setValue(true)
+    await toggle.setValue(true)
     await flushPromises()
 
     expect(searchApi().search).toHaveBeenLastCalledWith('alpha', true)

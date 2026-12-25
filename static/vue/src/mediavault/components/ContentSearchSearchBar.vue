@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import i18n from '@/i18n'
 
@@ -28,6 +28,7 @@ const placeholder = computed<string>(() => t('mv.search.placeholder'))
 // ── Local Autocomplete State ────────────────────────────────────
 
 const inputWrap = ref<HTMLElement | null>(null)
+const autocompleteList = ref<HTMLElement | null>(null)
 const autocompleteItems = ref<string[]>([])
 const showAutocomplete = ref(false)
 const acIndex = ref(-1)
@@ -119,6 +120,12 @@ function onSearchKeydown(e: KeyboardEvent): void {
     } else {
       acIndex.value = acIndex.value <= 0 ? len - 1 : acIndex.value - 1
     }
+    // Keep the highlighted option inside the 320px scroll window.
+    void nextTick(() => {
+      autocompleteList.value
+        ?.querySelector<HTMLElement>('.cs-autocomplete-highlight')
+        ?.scrollIntoView?.({ block: 'nearest' })
+    })
   }
 }
 
@@ -183,21 +190,36 @@ onUnmounted(() => {
         autocapitalize="none"
         spellcheck="false"
         enterkeyhint="search"
+        role="combobox"
+        aria-autocomplete="list"
+        :aria-expanded="showAutocomplete && autocompleteItems.length > 0"
+        :aria-controls="showAutocomplete && autocompleteItems.length > 0 ? 'cs-autocomplete-list' : undefined"
+        :aria-activedescendant="acIndex >= 0 ? `cs-autocomplete-opt-${acIndex}` : undefined"
         @input="onSearchInput"
         @keydown="onSearchKeydown"
         @focus="onSearchFocus"
         @blur="onSearchBlur"
       />
-      <!-- Autocomplete Dropdown -->
-      <div v-if="showAutocomplete && autocompleteItems.length" class="cs-autocomplete">
+      <!-- Autocomplete Dropdown: full-width under the field, scrollable to 320px -->
+      <div
+        v-if="showAutocomplete && autocompleteItems.length"
+        id="cs-autocomplete-list"
+        ref="autocompleteList"
+        class="cs-autocomplete"
+        role="listbox"
+      >
         <div
           v-for="(item, i) in autocompleteItems"
+          :id="`cs-autocomplete-opt-${i}`"
           :key="item"
           class="cs-autocomplete-item"
           :class="{ 'cs-autocomplete-highlight': i === acIndex }"
+          role="option"
+          :aria-selected="i === acIndex"
+          :title="item"
           @mousedown.prevent="selectAutocomplete(item)"
         >
-          {{ item }}
+          <span class="cs-autocomplete-text">{{ item }}</span>
         </div>
       </div>
     </div>
@@ -282,7 +304,7 @@ onUnmounted(() => {
   border: none;
   border-radius: 8px;
   background: var(--v2c-primary, #6366f1);
-  color: #fff;
+  color: var(--ob-accent-ink, #fff);
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -292,7 +314,7 @@ onUnmounted(() => {
 }
 
 .cs-search-btn:hover {
-  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 84%, black);
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 84%, var(--ob-ground, #000));
 }
 
 .cs-search-btn:focus-visible {
@@ -300,32 +322,69 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
-/* ── Autocomplete ── */
+/* ── Autocomplete ──
+   Anchored directly under the field, full width, no layout shift (absolute).
+   Rows are comfortable (40px) with the full tag text on one line: ellipsis only
+   kicks in for a tag wider than the field, and `title` keeps the rest readable.
+   The list scrolls inside a 320px cap so every returned item is reachable. */
 .cs-autocomplete {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 4px);
   left: 0;
   right: 0;
   z-index: 100;
-  background: var(--surface, #1a1a1a);
-  border: 1px solid var(--border, #333);
-  border-radius: 0 0 8px 8px;
-  max-height: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  max-height: 320px;
   overflow-y: auto;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  overscroll-behavior: contain;
+  background: var(--ob-well, var(--surface, #1a1a1a));
+  border: 1px solid var(--ob-rule, var(--border, #333));
+  border-radius: var(--radius-md, 12px);
+  box-shadow: 0 10px 28px var(--ob-shadow, rgba(0, 0, 0, 0.32));
 }
 
 .cs-autocomplete-item {
-  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 8px);
   font-size: 14px;
+  line-height: 1.35;
   cursor: pointer;
-  color: var(--text, #e0e0e0);
-  transition: background 0.1s;
+  color: var(--ob-ink, var(--text, #e0e0e0));
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
-.cs-autocomplete-item:hover,
-.cs-autocomplete-highlight {
-  background: var(--surface2, #2a2a2a);
+.cs-autocomplete-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-autocomplete-item:hover {
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
+}
+
+.cs-autocomplete-highlight,
+.cs-autocomplete-highlight:hover {
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
+  color: var(--ob-ink-bright, var(--ob-ink, var(--text, #e0e0e0)));
+  box-shadow: inset 2px 0 0 var(--ob-accent, var(--v2c-primary, #6366f1));
+}
+
+.cs-autocomplete-item:focus-visible {
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
+  outline-offset: -2px;
 }
 
 /* ── Phone ──

@@ -25,6 +25,19 @@ export type JrDownloadMode = 'files' | 'set'
 
 export const CARD_WIDTHS: Record<CardSize, number> = { s: 140, m: 180, l: 280 }
 
+/**
+ * Exact desktop column counts per density preset — the owner's numbers:
+ * S = 9, M = 7, L = 6. On a desktop viewport the wall is pinned to these
+ * columns (`minColumns === maxColumns`) so the count never floats with the
+ * container width; below the breakpoint the presets keep the existing
+ * width-driven auto layout (`CARD_WIDTHS`).
+ */
+export const DESKTOP_COLUMNS: Record<CardSize, number> = { s: 9, m: 7, l: 6 }
+
+/** Desktop breakpoint for the pinned column counts (same literal in the
+ *  `useMediaQuery` call in `ContentSearch.vue`). */
+export const DESKTOP_QUERY = '(min-width: 1100px)'
+
 export interface CsSourceDef {
   id: string
   label: string

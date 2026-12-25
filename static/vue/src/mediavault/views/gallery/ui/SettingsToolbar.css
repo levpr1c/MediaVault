@@ -125,9 +125,22 @@
      compute back to `auto`, which is why this is a declared value and not an
      omission. */
   overflow-y: hidden;
+  /* 2026-12-26: the native horizontal scrollbar was visible under the row and the
+     owner asked for it to go («скрол снизу … убрать и добавить скрол по курсору»).
+     The strip is still a scroller (`overflow-x: auto` above); only its bar is painted
+     out. Scrolling moves to the wheel (see `onStripWheel` in the SFC): a vertical
+     wheel turns into horizontal travel while the pointer is over the strip. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   background: transparent;
   border: 1px solid transparent;
   pointer-events: auto;
+}
+
+/* WebKit/Blink have no `scrollbar-width` support in older engines; this is the
+   companion that hides the strip's bar there too. */
+.gv-toolbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* `GalleryToolbar.vue:161-166`, verbatim including `min-width: 0` and `gap: 4px`. */

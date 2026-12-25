@@ -11,11 +11,14 @@
  * Sequencing them as two screens would hide the thing being tagged while the
  * reader looks for the tags.
  *
- * ── THE UPLOAD IS AUTOMATIC, THE TAG COPY IS NOT ────────────────────────────
- * Picking a file uploads it immediately: there is nothing to confirm (the server
- * picks a non-colliding name and never overwrites), and a second "upload" press
- * would be a step that cannot say no. Copying tags IS a decision, so it is a
- * button — and it MERGES server-side, so pressing it twice is not destructive.
+ * ── STAGING FIRST, THE ADD IS EXPLICIT, THE TAG COPY IS TOO ─────────────────
+ * Picking or dropping a file stages it LOCALLY with a preview and metadata only
+ * — nothing is sent to the server yet. The owner saw seven un-tagged files land
+ * in the library simply because a file was chosen; closing or resetting without
+ * pressing «Добавить» must leave the library untouched. The Add button commits
+ * `POST /api/admin/upload` once and is disabled while uploading and after the
+ * file is added. Copying tags IS a separate decision, so it is its own button —
+ * and it MERGES server-side, so pressing it twice is not destructive.
  *
  * ── THE ONE SEARCH ──────────────────────────────────────────────────────────
  * The right pane drives `hooks/useSearch.ts` — the SAME hook the content-search
@@ -24,8 +27,11 @@
  * `_source` tokens, CDN proxying), and the first one is already written.
  *
  * ── THE PREVIEW IS AN IN-MODAL TOP-LAYER VIEWER ────────────────────────────
- * The left pane shows the local object URL while the file is in flight, then the
- * library path. Pressing it opens a nested `<dialog>` (`showModal()`), which the
+ * The left pane shows the local preview: images are read through `FileReader`
+ * as a `data:` URL (the CSP's `img-src` allows `data:`), videos keep an object
+ * URL (allowed by `media-src`, revoked on replace/reset/unmount). A broken image
+ * falls back to a bordered frame with an icon + filename instead of the browser's
+ * black-box alt text. Pressing it opens a nested `<dialog>` (`showModal()`), which the
  * browser places in the top layer above this dialog. The global lightbox is a
  * body overlay and therefore paints BEHIND an open `<dialog>`; reusing it here
  * showed nothing at all, so the preview keeps its own top-layer surface and the
@@ -37,15 +43,18 @@ import {
   PhArrowRight,
   PhCaretLeft,
   PhCaretRight,
+  PhImageBroken,
   PhMagnifyingGlass,
   PhUploadSimple,
   PhX,
 } from '@phosphor-icons/vue'
 
+import i18n from '@/i18n'
 import { postJson, postMultipart } from '@/shared/api'
 import { proxiedCdnUrl } from '@/shared/cdnProxy'
 import { useModalSurface } from '@/shared/modal/useModalSurface'
 import { can, readShellPerms } from '@/shared/perms'
+import { useMediaQuery } from '@/composables/useMediaQuery'
 import { SITE_LABELS } from '../../../hooks/sourceLabels'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useSearch, type CsResultWithSource } from '../../../hooks/useSearch'
@@ -56,6 +65,12 @@ const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const store = useGalleryStore()
+const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)', false)
+
+/** `t()` fallback for keys the locale files do not carry yet. */
+function tOr(key: string, fallback: string): string {
+  return i18n.global.te(key) ? t(key) : fallback
+}
 
 /** The server's answer for one upload. Mirrors `LibraryUploadResult`. */
 interface UploadedFile {
@@ -67,7 +82,7 @@ interface UploadedFile {
   height: number
 }
 
-type Phase = 'idle' | 'uploading' | 'done' | 'error'
+type Phase = 'idle' | 'staged' | 'uploading' | 'done' | 'error'
 
 const rootEl = useTemplateRef<HTMLDialogElement>('root')
 const panelEl = useTemplateRef<HTMLElement>('panel')
@@ -76,6 +91,7 @@ const viewerCloseEl = useTemplateRef<HTMLButtonElement>('viewerClose')
 
 const file = ref<File | null>(null)
 const previewUrl = ref<string>('')
+const previewFailed = ref(false)
 const uploaded = ref<UploadedFile | null>(null)
 const phase = ref<Phase>('idle')
 const failure = ref<string>('')
@@ -218,8 +234,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
 
 function reset(): void {
   closePreview()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  previewUrl.value = ''
+  releasePreview()
   file.value = null
   uploaded.value = null
   phase.value = 'idle'
@@ -282,29 +297,95 @@ function isPicked(row: CsResultWithSource): boolean {
   return picked.value !== null && picked.value._source === row._source && picked.value.id === row.id
 }
 
-// ── The upload ─────────────────────────────────────────────────────────────
+// ── The staged file, its preview, and the explicit add ─────────────────────
+
+let previewIsObjectUrl = false
+let previewToken = 0
+
+function releasePreview(): void {
+  previewToken += 1
+  if (previewIsObjectUrl && previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewIsObjectUrl = false
+  previewUrl.value = ''
+  previewFailed.value = false
+}
+
+const previewKind = computed<'image' | 'video' | 'other'>(() => {
+  const type = file.value?.type ?? ''
+  if (type.startsWith('image/')) return 'image'
+  if (type.startsWith('video/')) return 'video'
+  if (type === '' && uploaded.value?.type === 'image') return 'image'
+  if (type === '' && uploaded.value?.type === 'video') return 'video'
+  if (uploaded.value?.type === 'video') return 'video'
+  if (uploaded.value?.type === 'image') return 'image'
+  return 'other'
+})
+
+function stageFile(chosen: File): void {
+  closePreview()
+  releasePreview()
+  file.value = chosen
+  uploaded.value = null
+  copied.value = false
+  failure.value = ''
+  phase.value = 'staged'
+  const token = previewToken
+  if (chosen.type.startsWith('video/')) {
+    previewIsObjectUrl = true
+    previewUrl.value = URL.createObjectURL(chosen)
+    return
+  }
+  if (!chosen.type.startsWith('image/')) return
+  if (typeof FileReader === 'undefined') {
+    // Very old engines: fall back to the blob URL CSP also allows in img-src.
+    previewIsObjectUrl = true
+    previewUrl.value = URL.createObjectURL(chosen)
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    if (token !== previewToken) return
+    if (typeof reader.result === 'string') {
+      previewUrl.value = reader.result
+    } else {
+      previewFailed.value = true
+    }
+  }
+  reader.onerror = () => {
+    if (token !== previewToken) return
+    previewFailed.value = true
+  }
+  reader.readAsDataURL(chosen)
+}
 
 function onInputChange(event: Event): void {
   const input = event.target as HTMLInputElement
   const chosen = input.files?.[0] ?? null
   input.value = ''
-  if (chosen) void startUpload(chosen)
+  if (chosen && phase.value !== 'uploading') stageFile(chosen)
 }
 
 function onDrop(event: DragEvent): void {
   const chosen = event.dataTransfer?.files?.[0] ?? null
-  if (chosen) void startUpload(chosen)
+  if (chosen && phase.value !== 'uploading') stageFile(chosen)
 }
 
-async function startUpload(chosen: File): Promise<void> {
+function onPreviewError(): void {
+  previewFailed.value = true
   closePreview()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-  file.value = chosen
-  previewUrl.value = URL.createObjectURL(chosen)
-  uploaded.value = null
-  copied.value = false
-  failure.value = ''
+  releasePreview()
+  previewFailed.value = true
+}
+
+const canAdd = computed<boolean>(
+  () => file.value !== null && uploaded.value === null && (phase.value === 'staged' || phase.value === 'error'),
+)
+
+async function commitUpload(): Promise<void> {
+  const chosen = file.value
+  if (chosen === null || !canAdd.value) return
   phase.value = 'uploading'
+  failure.value = ''
   try {
     const info = await postMultipart<UploadedFile>('/api/admin/upload', chosen)
     uploaded.value = info
@@ -319,9 +400,31 @@ async function startUpload(chosen: File): Promise<void> {
   }
 }
 
-const previewIsVideo = computed<boolean>(() => {
-  if (file.value?.type.startsWith('video/') === true) return true
-  return uploaded.value?.type === 'video'
+const previewIsVideo = computed<boolean>(() => previewKind.value === 'video')
+const previewIsImage = computed<boolean>(() => previewKind.value === 'image')
+
+const displayName = computed<string>(() => uploaded.value?.name ?? file.value?.name ?? '')
+const displaySize = computed<number>(() => uploaded.value?.size ?? file.value?.size ?? 0)
+const displaySizeLabel = computed<string>(() => {
+  const kb = Math.max(1, Math.round(displaySize.value / 1024))
+  return `${kb} KB`
+})
+
+const statusText = computed<string>(() => {
+  if (phase.value === 'staged') return tOr('mv.gallery.uploadStaged', 'Файл готов к добавлению')
+  if (phase.value === 'uploading') return t('mv.gallery.uploadUploading')
+  if (phase.value === 'done') return t('mv.gallery.uploadAdded')
+  return ''
+})
+
+const addLabel = computed<string>(() => {
+  if (phase.value === 'done') return t('mv.gallery.uploadAdded')
+  return tOr('mv.gallery.uploadAdd', 'Добавить')
+})
+
+const failureText = computed<string>(() => {
+  if (!failure.value) return t('mv.gallery.uploadFailed')
+  return `${t('mv.gallery.uploadFailed')} · ${failure.value}`
 })
 
 function restoreViewerFocus(): void {
@@ -331,7 +434,7 @@ function restoreViewerFocus(): void {
 }
 
 function openPreview(): void {
-  if (!previewUrl.value) return
+  if (!previewUrl.value || previewFailed.value) return
   viewerTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
   viewerOpen.value = true
   const el = viewerEl.value
@@ -479,13 +582,16 @@ watch(
   () => props.open,
   (open) => {
     if (open) reset()
-    else closePreview()
+    else {
+      closePreview()
+      releasePreview()
+    }
   },
 )
 
 onBeforeUnmount(() => {
   closePreview()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  releasePreview()
 })
 </script>
 
@@ -494,6 +600,7 @@ onBeforeUnmount(() => {
     ref="root"
     class="up"
     aria-labelledby="up-title"
+    :data-motion="reduceMotion ? 'reduce' : undefined"
     @close="onDialogClose"
     @click="onBackdrop"
   >
@@ -524,7 +631,7 @@ onBeforeUnmount(() => {
           />
 
           <div
-            v-if="phase === 'idle' || phase === 'error'"
+            v-if="!file || phase === 'idle'"
             class="up__drop"
             data-testid="upload-drop"
             @dragover.prevent
@@ -533,9 +640,6 @@ onBeforeUnmount(() => {
             <PhUploadSimple :size="28" aria-hidden="true" focusable="false" />
             <label class="up__pick" for="up-file">{{ t('mv.gallery.uploadPick') }}</label>
             <span class="up__hint">{{ t('mv.gallery.uploadHint') }}</span>
-            <p v-if="phase === 'error'" class="up__error" role="alert">
-              {{ failure ? t('mv.gallery.uploadFailed') + ' · ' + failure : t('mv.gallery.uploadFailed') }}
-            </p>
           </div>
 
           <template v-else>
@@ -543,32 +647,50 @@ onBeforeUnmount(() => {
               class="up__preview"
               type="button"
               data-testid="upload-preview"
-              :disabled="!previewUrl"
+              :disabled="!previewUrl || previewFailed"
               :aria-label="t('mv.gallery.uploadPreview')"
               @click="openPreview"
             >
               <video v-if="previewIsVideo && previewUrl" :src="previewUrl" muted playsinline />
-              <img v-else-if="previewUrl" :src="previewUrl" :alt="file?.name ?? ''" />
+              <img
+                v-else-if="previewIsImage && previewUrl && !previewFailed"
+                :src="previewUrl"
+                alt=""
+                @error="onPreviewError"
+              />
+              <span v-else class="up__preview-fallback">
+                <PhImageBroken :size="28" aria-hidden="true" focusable="false" />
+                <span class="up__preview-filename">{{ displayName }}</span>
+              </span>
             </button>
 
-            <p class="up__status" :data-phase="phase" role="status">
-              <template v-if="phase === 'uploading'">{{ t('mv.gallery.uploadUploading') }}</template>
-              <template v-else-if="phase === 'done'">{{ t('mv.gallery.uploadAdded') }}</template>
-            </p>
+            <p class="up__status" :data-phase="phase" role="status">{{ statusText }}</p>
 
-            <dl v-if="uploaded" class="up__meta">
+            <dl class="up__meta">
               <dt>{{ t('mv.gallery.uploadName') }}</dt>
-              <dd>{{ uploaded.name }}</dd>
+              <dd>{{ displayName }}</dd>
               <dt>{{ t('mv.gallery.uploadSize') }}</dt>
-              <dd>{{ Math.max(1, Math.round(uploaded.size / 1024)) }} KB</dd>
-              <template v-if="uploaded.width && uploaded.height">
+              <dd>{{ displaySizeLabel }}</dd>
+              <template v-if="uploaded?.width && uploaded?.height">
                 <dt>{{ t('mv.gallery.uploadDims') }}</dt>
                 <dd>{{ uploaded.width }}×{{ uploaded.height }}</dd>
               </template>
             </dl>
 
-            <label class="up__replace" for="up-file">{{ t('mv.gallery.uploadReplace') }}</label>
-            <p v-if="failure" class="up__error" role="alert">{{ failure }}</p>
+            <div class="up__actions">
+              <button
+                class="up__add"
+                type="button"
+                data-testid="upload-add"
+                :disabled="!canAdd"
+                @click="commitUpload"
+              >
+                <PhUploadSimple :size="18" aria-hidden="true" focusable="false" />
+                <span>{{ addLabel }}</span>
+              </button>
+              <label class="up__replace" for="up-file">{{ t('mv.gallery.uploadReplace') }}</label>
+            </div>
+            <p v-if="failure" class="up__error" role="alert">{{ failureText }}</p>
           </template>
         </section>
 
@@ -627,11 +749,15 @@ onBeforeUnmount(() => {
           <label class="up__ai">
             <input
               v-model="aiOnly"
+              class="up__ai-input"
               type="checkbox"
               data-testid="upload-ai-filter"
               @change="onAiChange"
             />
-            <span>{{ t('cm.tagfetch.portal.search.aiFilter') }}</span>
+            <span class="up__ai-track" aria-hidden="true">
+              <span class="up__ai-thumb"></span>
+            </span>
+            <span class="up__ai-label">{{ t('cm.tagfetch.portal.search.aiFilter') }}</span>
           </label>
 
           <p v-if="csError" class="up__error" role="alert">{{ csError }}</p>
@@ -746,7 +872,7 @@ onBeforeUnmount(() => {
               v-else-if="previewUrl"
               class="up__viewer-media"
               :src="previewUrl"
-              :alt="file?.name ?? uploaded?.name ?? ''"
+              alt=""
             />
           </div>
         </template>

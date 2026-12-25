@@ -9,10 +9,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from ..auth import require_admin
+from ..auth import require_admin, require_auth
 from ..database import get_async_session
-from ..services.cache import invalidate_tag_read_caches
 from ..schemas import TagsMutateResult
+from ..services.cache import invalidate_tag_read_caches
+from ..services.search_v2 import tag_frequencies
 from ..state import settings
 
 tags_router = APIRouter()
@@ -44,6 +45,12 @@ async def api_tags_autocomplete(request: Request, admin_user: dict = Depends(req
 
 
 # Добавление/удаление тегов у файла.
+@tags_router.get('/api/tags/frequencies', response_model=dict)
+async def api_tags_frequencies(request: Request, user: dict = Depends(require_auth)):
+    """Local tag document frequencies for TF-IDF accent-tag ranking."""
+    return await tag_frequencies()
+
+
 @tags_router.post('/api/tags', response_model=TagsMutateResult)
 async def api_tags(request: Request, admin_user: dict = Depends(require_admin)):
     data = await request.json()

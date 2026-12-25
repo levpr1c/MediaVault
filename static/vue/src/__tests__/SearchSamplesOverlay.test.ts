@@ -648,3 +648,88 @@ describe('Samples — inline disclosure inside Search', () => {
     wrapper.unmount()
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 8. Wheel over the sample strip scrolls it horizontally; second pile label
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+describe('SearchSamplesOverlay — horizontal wheel + Simple pile naming', () => {
+  async function mountWithStrip(): Promise<VueWrapper> {
+    stubApi({
+      [SAMPLES_URL]: () => json(SAMPLES_PAYLOAD),
+      [UNTAGGED_URL]: () => json(UNTAGGED_PAYLOAD),
+    })
+    const wrapper = mountOverlay()
+    await flushPromises()
+    return wrapper
+  }
+
+  function stubStripScroll(strip: HTMLElement, opts: { scrollWidth: number; clientWidth: number }): void {
+    Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: opts.scrollWidth })
+    Object.defineProperty(strip, 'clientWidth', { configurable: true, value: opts.clientWidth })
+    strip.scrollLeft = 0
+  }
+
+  it('converts a vertical wheel into scrollLeft and prevents default only when it moves', async () => {
+    const wrapper = await mountWithStrip()
+    const strip = wrapper.find('[data-testid="samples-strip"]').element as HTMLElement
+    stubStripScroll(strip, { scrollWidth: 1000, clientWidth: 300 })
+
+    const down = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+    strip.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    expect(strip.scrollLeft).toBe(120)
+
+    // horizontal trackpad delta is honoured too
+    const sideways = new WheelEvent('wheel', { deltaX: 80, bubbles: true, cancelable: true })
+    strip.dispatchEvent(sideways)
+    expect(sideways.defaultPrevented).toBe(true)
+    expect(strip.scrollLeft).toBe(200)
+
+    // at the right edge a further downward wheel lets the page scroll instead
+    strip.scrollLeft = 700
+    const atEdge = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+    strip.dispatchEvent(atEdge)
+    expect(atEdge.defaultPrevented).toBe(false)
+    expect(strip.scrollLeft).toBe(700)
+
+    // scrolling back left still works
+    const back = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })
+    strip.dispatchEvent(back)
+    expect(back.defaultPrevented).toBe(true)
+    expect(strip.scrollLeft).toBe(600)
+
+    wrapper.unmount()
+  })
+
+  it('does not hijack the wheel when the strip has nothing to scroll', async () => {
+    const wrapper = await mountWithStrip()
+    const strip = wrapper.find('[data-testid="samples-strip"]').element as HTMLElement
+    stubStripScroll(strip, { scrollWidth: 300, clientWidth: 300 })
+
+    const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+    strip.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(strip.scrollLeft).toBe(0)
+
+    wrapper.unmount()
+  })
+
+  it('names the no-match pile "Simple" while keeping its test id and behaviour', async () => {
+    const wrapper = await mountWithStrip()
+    const segment = wrapper.find('[data-testid="samples-seg-no-match"]')
+    expect(segment.exists()).toBe(true)
+    expect(segment.text()).toContain('Simple')
+    expect(segment.text()).not.toContain('No tags found')
+
+    await segment.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="samples-strip"]').attributes('aria-label')).toBe('Simple')
+    // hint is present (key mv.samples.hintSimple with a fallback until JSON lands)
+    const hint = wrapper.find('.ss-hint')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text().length).toBeGreaterThan(0)
+
+    wrapper.unmount()
+  })
+})

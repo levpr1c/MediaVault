@@ -329,6 +329,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   border-color: var(--ob-focus, #d8dbe0);
   outline: 2px solid var(--ob-focus, #d8dbe0);
   outline-offset: 2px;
+  transition: none;
 }
 
 .cc-dd__icon {
@@ -392,9 +393,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.cc-dd__option--active,
-.cc-dd__option:hover {
+.cc-dd__option--active {
   background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+}
+
+@media (hover: hover) {
+  .cc-dd__option:hover {
+    background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  }
 }
 
 .cc-dd__option--selected {

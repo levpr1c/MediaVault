@@ -7,6 +7,7 @@ import i18n from '../i18n'
 import ComicsCatalogView from '../mediavault/views/ComicsCatalogView.vue'
 import { createMediaVaultRouter } from '../mediavault/router'
 import {
+  CATALOG_BASE_COLUMNS,
   CATALOG_COLUMN_QUERIES,
   CATALOG_ROWS_PER_PAGE,
   catalogPageSize,
@@ -588,8 +589,9 @@ describe('ComicsCatalogView — one rule for both pagers', () => {
 
 /* ─── Responsive columns (CSS contract) ───────────────────────────────────────
  * happy-dom has no layout engine, so the breakpoint rules are asserted from the
- * shipped source. Width + aspect-ratio are both part of each rule: a 4:3 monitor
- * must not inherit the 21:9 10-column grid. */
+ * shipped source. Width + aspect-ratio are both part of each rule, and the
+ * container's cap is asserted alongside them: a 4:3 monitor must not inherit
+ * the 21:9 10-column grid, and a 32:9 display must not produce giant covers. */
 describe('ComicsCatalogView — responsive columns contract', () => {
   const source = (() => {
     try {
@@ -606,41 +608,127 @@ describe('ComicsCatalogView — responsive columns contract', () => {
     return match ? Number(match[1]) : null
   }
 
+  /** Evaluate a query the way the browser does, for a `(width, height)` viewport. */
+  function matchesViewport(query: string, width: number, height: number): boolean {
+    const minWidth = /min-width:\s*(\d+)px/.exec(query)
+    if (minWidth && width < Number(minWidth[1])) return false
+    const minAspect = /min-aspect-ratio:\s*(\d+)\/(\d+)/.exec(query)
+    if (minAspect && width / height < Number(minAspect[1]) / Number(minAspect[2])) return false
+    return true
+  }
+
+  function colsAt(width: number, height: number): number {
+    return columnsForMedia((q) => matchesViewport(q, width, height))
+  }
+
+  /** Card width in CSS px at a given viewport, with the cap centered. */
+  const CONTAINER_MAX = 1760
+  function cardWidthAt(width: number, height: number): number {
+    const cols = colsAt(width, height)
+    const gutter = width < 600 ? 8 : 16
+    const gap = width < 600 ? 8 : 12
+    const gridWidth = Math.min(width, CONTAINER_MAX) - 2 * gutter
+    return (gridWidth - (cols - 1) * gap) / cols
+  }
+
   it('wall uses grid columns sized from --cc-cols, never auto-fill or a JS viewport read', () => {
     expect(css).toContain('grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr))')
     expect(css).not.toContain('auto-fill')
-    expect(css).not.toMatch(/innerWidth|innerHeight/)
-    // The JS page-size helper mirrors every CSS column query verbatim.
+    expect(css).not.toMatch(/innerWidth|innerHeight|100vw/)
+    expect(css).not.toContain('transition: all')
+    // The JS page-size helper mirrors every CSS column query verbatim and in order:
+    // CSS takes the last cascade winner, JS takes the first match.
     const filterSource = readFileSync('src/mediavault/views/comicsCatalogFilter.ts', 'utf8')
-    for (const entry of CATALOG_COLUMN_QUERIES) {
-      expect(filterSource).toContain(`'${entry.query}'`)
-      expect(css).toContain(entry.query)
-    }
+    const jsQueries = [...filterSource.matchAll(/\{ cols: (\d+), query: '([^']+)' \}/g)]
+      .map((m) => [Number(m[1]), m[2]] as const)
+    const cssQueries = [...css.matchAll(/@media\s*([^{]+)\{\s*\.cc-grid\s*\{\s*--cc-cols:\s*(\d+);/g)]
+      .map((m) => [Number(m[2]), m[1].trim()] as const)
+    expect(cssQueries).toEqual(jsQueries)
+    expect(jsQueries).toEqual(CATALOG_COLUMN_QUERIES.map((e) => [e.cols, e.query]))
   })
 
   it('sizes pages as rows × columns so pages before the last are fully packed', () => {
     expect(catalogPageSize(7)).toBe(7 * CATALOG_ROWS_PER_PAGE)
     expect(columnsForMedia(() => false)).toBe(2)
-    expect(columnsForMedia((q) => q.includes('21/9'))).toBe(10)
-    expect(columnsForMedia((q) => q.includes('16/9'))).toBe(7)
+    expect(CATALOG_BASE_COLUMNS).toBe(2)
     // Every non-final page size is an exact multiple of the fixed columns.
     for (const cols of [2, 3, 4, 5, 6, 7, 8, 10]) {
+      expect(catalogPageSize(cols)).toBe(cols * CATALOG_ROWS_PER_PAGE)
       expect(catalogPageSize(cols) % cols).toBe(0)
     }
   })
 
-  it('gives 7 columns on 16:9, 8 on 18:9, 10 on 21:9 and 4–5 on 4:3', () => {
-    expect(colsFor('min-width: 768px')).toBe(4)
-    expect(colsFor('min-width: 1100px')).toBe(5)
-    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 16/10')).toBe(6)
-    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 16/9')).toBe(7)
-    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 18/9')).toBe(8)
-    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 21/9')).toBe(10)
-  })
-
-  it('keeps sane defaults for phones/tablets via the base --cc-cols: 2 and width steps', () => {
+  it('mirrors every aspect-aware breakpoint in CSS and JS', () => {
+    for (const entry of CATALOG_COLUMN_QUERIES) {
+      expect(css).toContain(entry.query)
+      expect(colsFor(entry.query.replace(/^\(|\)$/g, ''))).toBe(entry.cols)
+    }
     expect(css).toMatch(/\.cc-grid\s*\{[^}]*--cc-cols:\s*2;/)
     expect(colsFor('min-width: 600px')).toBe(3)
+  })
+
+  it('gives a logical column count for portrait phones/tablets, 4:3, 16:10, 16:9, 18:9, 21:9 and 32:9', () => {
+    expect(colsAt(320, 568)).toBe(2)
+    expect(colsAt(414, 896)).toBe(2)
+    expect(colsAt(600, 900)).toBe(3)
+    expect(colsAt(768, 1024)).toBe(4) // portrait tablet
+    expect(colsAt(1024, 768)).toBe(4) // 4:3 laptop
+    expect(colsAt(1100, 825)).toBe(5) // 4:3 desktop
+    expect(colsAt(1440, 900)).toBe(6) // 16:10
+    expect(colsAt(1280, 720)).toBe(7) // 16:9
+    expect(colsAt(1920, 1080)).toBe(8) // wide 16:9
+    expect(colsAt(1400, 700)).toBe(8) // 18:9 / 2:1
+    expect(colsAt(1800, 771)).toBe(10) // 21:9
+    expect(colsAt(3840, 1080)).toBe(10) // 32:9
+  })
+
+  it('gates every aspect boost by width so no viewport gets microscopic or giant covers', () => {
+    const viewports: readonly [number, number][] = [
+      [320, 568], [375, 812], [414, 896], [600, 900], [768, 1024],
+      [1024, 768], [1100, 471], [1100, 825], [1280, 548], [1280, 720],
+      [1400, 600], [1440, 900], [1600, 685], [1800, 771], [1920, 1080],
+      [2560, 1080], [3440, 1440], [3840, 1080],
+    ]
+    for (const [width, height] of viewports) {
+      const card = cardWidthAt(width, height)
+      expect(card, `card width at ${width}×${height}`).toBeGreaterThanOrEqual(140)
+      expect(card, `card width at ${width}×${height}`).toBeLessThanOrEqual(255)
+      expect(catalogPageSize(colsAt(width, height)) % colsAt(width, height)).toBe(0)
+    }
+    // At a fixed aspect ratio, widening the viewport never reduces the column count.
+    for (const aspect of [3 / 4, 4 / 3, 16 / 10, 16 / 9, 18 / 9, 21 / 9, 32 / 9]) {
+      let previous = 0
+      for (const width of [320, 600, 768, 1024, 1100, 1280, 1400, 1600, 1800, 2560, 3840]) {
+        const cols = colsAt(width, Math.floor(width / aspect))
+        expect(cols, `${aspect.toFixed(2)} at ${width}px`).toBeGreaterThanOrEqual(previous)
+        previous = cols
+      }
+    }
+  })
+
+  it('caps and centres the measure so ultrawide gutters grow while the grid does not', () => {
+    expect(css).toMatch(/\.cc-root\s*\{[^}]*--cc-max:\s*1760px;/)
+    expect(css).toMatch(/\.cc-root\s*\{[^}]*max-width:\s*var\(--cc-max\);/)
+    expect(css).toMatch(/\.cc-root\s*\{[^}]*margin-inline:\s*auto;/)
+    expect(css).toMatch(/\.cc-root\s*\{[^}]*box-sizing:\s*border-box;/)
+    // Beyond the cap the grid stops growing: gutters take the rest, cards do not.
+    expect(cardWidthAt(1920, 1080)).toBe(cardWidthAt(2560, 1440))
+    expect(cardWidthAt(3440, 1440)).toBe(cardWidthAt(3840, 1080))
+  })
+
+  it('keeps covers 3/4, adapts captions by card container, and gates motion and focus', () => {
+    expect(css).toMatch(/\.cc-cover\s*\{[^}]*aspect-ratio:\s*3\s*\/\s*4;/)
+    expect(css).toMatch(/\.cc-card\s*\{[^}]*container:\s*comic-card\s*\/\s*inline-size;/)
+    expect(css).toContain('@container comic-card (max-width: 165px)')
+    expect(css).toMatch(/\.cc-h1\s*\{[^}]*overflow-wrap:\s*break-word;/)
+    expect(css).toMatch(/\.cc-card-title\s*\{[^}]*min-width:\s*0;/)
+    expect(css).toContain(':focus-visible')
+    expect(css).toContain('@media (hover: hover)')
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*transition:\s*none;/)
+    // Every colour goes through an Obsidian / --v2c token; no bare literals bypass them.
+    const withoutTokenFallbacks = css.replace(/var\((?:[^()]|\([^()]*\))*\)/g, 'var()')
+    expect(withoutTokenFallbacks).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/)
   })
 })
 

@@ -14,6 +14,35 @@ export interface LightboxZoomDeps {
   scheduleToolbarPos: () => void
 }
 
+export interface ZoomEntryOptions {
+  /** Box of the photo we are zooming away from (FLIP source). */
+  sourceRect?: DOMRect | null
+  /** Initial overlay zoom (`1` = fit, same unit as `zoomPercent`). */
+  scale?: number
+  /** Initial overlay pan, in the overlay canvas' centred coordinate space. */
+  x?: number
+  y?: number
+}
+
+const MIN_OVERLAY_SCALE = 0.3
+const MAX_OVERLAY_SCALE = 10
+const TOOLBAR_POS = { bottom: '8px', left: '50%', translate: '-50% 0' }
+
+function clampScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1
+  return Math.max(MIN_OVERLAY_SCALE, Math.min(MAX_OVERLAY_SCALE, scale))
+}
+
+function hasBox(rect: DOMRect | null | undefined): rect is DOMRect {
+  return !!rect
+    && Number.isFinite(rect.left)
+    && Number.isFinite(rect.top)
+    && Number.isFinite(rect.width)
+    && Number.isFinite(rect.height)
+    && rect.width > 0
+    && rect.height > 0
+}
+
 export function useLightboxZoom(deps: LightboxZoomDeps) {
   const { mediaRef, isVideo, sizeLb, scheduleToolbarPos } = deps
 
@@ -22,8 +51,11 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
   const overlayX = ref(0)
   const overlayY = ref(0)
   const isDragging = ref(false)
+  /** True while a touch pinch is actively reshaping the overlay; disables the
+   *  CSS transform transition so the picture follows the fingers immediately. */
+  const isPinching = ref(false)
   const pulseActive = ref(false)
-  const toolbarPos = ref<Record<string, string>>({ bottom: '8px', left: '50%', transform: 'translateX(-50%)' })
+  const toolbarPos = ref<Record<string, string>>({ ...TOOLBAR_POS })
 
   /* ─── FLIP zoom state ─── */
   const flipActive = ref(false)
@@ -37,16 +69,30 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
     return '100%'
   })
 
+  function clearGestureFlags(): void {
+    isDragging.value = false
+    isPinching.value = false
+  }
+
   function resetZoom() {
     isZoomed.value = false
     overlayScale.value = 1
+    overlayX.value = 0
+    overlayY.value = 0
+    clearGestureFlags()
+    flipActive.value = false
+    flipNoTransition.value = false
+    flipSourceRect.value = null
+    flipTargetRect.value = null
+    overlayExiting.value = false
+    document.body.style.overflow = ''
   }
 
   const overlayTransform = computed(() => {
     let tx = overlayX.value
     let ty = overlayY.value
     let sc = overlayScale.value
-    if (flipActive.value && flipSourceRect.value && flipTargetRect.value) {
+    if (flipActive.value && hasBox(flipSourceRect.value) && hasBox(flipTargetRect.value)) {
       const s = flipSourceRect.value
       const t = flipTargetRect.value
       const scaleX = s.width / t.width
@@ -63,11 +109,51 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
     return `translate(calc(-50% + ${tx}px), calc(-50% + ${ty}px)) scale(${sc})`
   })
 
+  /**
+   * Enter the zoom overlay at an explicit scale/pan (used by toggle, zoom-out
+   * and the desktop touch pinch). The FLIP from the current photo rect runs on
+   * the next tick, exactly like the toolbar zoom button.
+   */
+  function enterZoomAt(options: ZoomEntryOptions = {}): void {
+    if (isVideo.value) return
+    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
+    const source = options.sourceRect !== undefined
+      ? options.sourceRect
+      : (img ? img.getBoundingClientRect() : null)
+    flipSourceRect.value = source
+    flipTargetRect.value = null
+    flipActive.value = false
+    flipNoTransition.value = false
+    overlayExiting.value = false
+    overlayScale.value = clampScale(options.scale ?? 1)
+    overlayX.value = Number.isFinite(options.x) ? (options.x as number) : 0
+    overlayY.value = Number.isFinite(options.y) ? (options.y as number) : 0
+    isZoomed.value = true
+    clearGestureFlags()
+    document.body.style.overflow = 'hidden'
+    toolbarPos.value = { ...TOOLBAR_POS }
+    nextTick(() => {
+      const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
+      if (!canvasEl || !hasBox(flipSourceRect.value)) return
+      const target = canvasEl.getBoundingClientRect()
+      if (!hasBox(target)) return
+      flipTargetRect.value = target
+      flipActive.value = true
+      flipNoTransition.value = true
+      requestAnimationFrame(() => {
+        flipNoTransition.value = false
+        void document.body.offsetHeight
+        flipActive.value = false
+      })
+    })
+  }
+
   function exitZoom() {
     if (overlayExiting.value) return
     overlayExiting.value = true
     flipActive.value = false
     flipNoTransition.value = false
+    clearGestureFlags()
     setTimeout(() => {
       overlayExiting.value = false
       isZoomed.value = false
@@ -76,7 +162,7 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
       overlayScale.value = 1
       overlayX.value = 0
       overlayY.value = 0
-      isDragging.value = false
+      clearGestureFlags()
       document.body.style.overflow = ''
     }, 200)
   }
@@ -84,34 +170,12 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
   function toggleZoom() {
     if (isVideo.value) return
     if (isZoomed.value) { exitZoom(); return }
-    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-    if (img) flipSourceRect.value = img.getBoundingClientRect()
-    else flipSourceRect.value = null
-    isZoomed.value = true
-    overlayScale.value = 1
-    overlayX.value = 0
-    overlayY.value = 0
-    document.body.style.overflow = 'hidden'
-    toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
-    nextTick(() => {
-      if (!flipSourceRect.value) return
-      const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
-      if (canvasEl) {
-        flipTargetRect.value = canvasEl.getBoundingClientRect()
-        flipActive.value = true
-        flipNoTransition.value = true
-        requestAnimationFrame(() => {
-          flipNoTransition.value = false
-          void document.body.offsetHeight
-          flipActive.value = false
-        })
-      }
-    })
+    enterZoomAt()
   }
 
   function zoomIn() {
     if (isZoomed.value) {
-      overlayScale.value = Math.min(10, overlayScale.value * 1.4)
+      overlayScale.value = Math.min(MAX_OVERLAY_SCALE, overlayScale.value * 1.4)
       triggerPulse()
     } else {
       toggleZoom()
@@ -119,54 +183,60 @@ export function useLightboxZoom(deps: LightboxZoomDeps) {
   }
   function zoomOut() {
     if (isZoomed.value) {
-      overlayScale.value = Math.max(0.3, overlayScale.value / 1.4)
-      if (overlayScale.value <= 0.3) exitZoom()
+      overlayScale.value = Math.max(MIN_OVERLAY_SCALE, overlayScale.value / 1.4)
+      if (overlayScale.value <= MIN_OVERLAY_SCALE) exitZoom()
     } else {
-      const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-      if (img) flipSourceRect.value = img.getBoundingClientRect()
-      else flipSourceRect.value = null
-      isZoomed.value = true
-      overlayScale.value = 0.7
-      overlayX.value = 0
-      overlayY.value = 0
-      document.body.style.overflow = 'hidden'
-      toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
-      nextTick(() => {
-        if (!flipSourceRect.value) return
-        const canvasEl = document.querySelector('.zoom-overlay-canvas') as HTMLElement | null
-        if (canvasEl) {
-          flipTargetRect.value = canvasEl.getBoundingClientRect()
-          flipActive.value = true
-          flipNoTransition.value = true
-          requestAnimationFrame(() => {
-            flipNoTransition.value = false
-            void document.body.offsetHeight
-            flipActive.value = false
-          })
-        }
-      })
+      enterZoomAt({ scale: 0.7 })
     }
   }
+
+  /** Reset to centred fit: pan 0,0 + scale 1. The canvas' own CSS transition
+   *  (0.3s cubic-bezier) animates the move; gesture flags are cleared first so
+   *  a `transition:none` drag/pinch class cannot make it teleport. */
   function resetZoomToOriginal() {
     if (isZoomed.value) {
+      clearGestureFlags()
+      flipActive.value = false
+      flipNoTransition.value = false
+      flipSourceRect.value = null
+      flipTargetRect.value = null
       overlayScale.value = 1
       overlayX.value = 0
       overlayY.value = 0
+      toolbarPos.value = { ...TOOLBAR_POS }
     } else {
       const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
       if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
       nextTick(scheduleToolbarPos)
     }
   }
+
+  /** Apply an absolute overlay transform (pinch math lives in the host). */
+  function setOverlayTransform(scale: number, x: number, y: number): void {
+    overlayScale.value = clampScale(scale)
+    overlayX.value = Number.isFinite(x) ? x : 0
+    overlayY.value = Number.isFinite(y) ? y : 0
+  }
+
+  function setOverlayDragging(value: boolean): void {
+    isDragging.value = value
+  }
+
+  function setOverlayPinching(value: boolean): void {
+    isPinching.value = value
+  }
+
   function triggerPulse() {
     pulseActive.value = true
     setTimeout(() => { pulseActive.value = false }, 250)
   }
 
   return {
-    isZoomed, overlayScale, overlayX, overlayY, isDragging,
+    isZoomed, overlayScale, overlayX, overlayY, isDragging, isPinching,
     flipActive, flipNoTransition, flipSourceRect, flipTargetRect, overlayExiting,
     toolbarPos, pulseActive, zoomPercent, overlayTransform,
-    resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal, triggerPulse,
+    resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal,
+    enterZoomAt, setOverlayTransform, setOverlayDragging, setOverlayPinching,
+    triggerPulse,
   }
 }

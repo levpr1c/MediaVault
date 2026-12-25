@@ -148,7 +148,10 @@ function jumpToPage(): void {
   color: var(--text2, #aaa);
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .cs-page-prev-next:hover:not(:disabled) {
@@ -176,7 +179,10 @@ function jumpToPage(): void {
   color: var(--text2, #aaa);
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .cs-page-num:hover {
@@ -230,7 +236,10 @@ function jumpToPage(): void {
   color: var(--text2, #aaa);
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .cs-page-jump-go:hover {

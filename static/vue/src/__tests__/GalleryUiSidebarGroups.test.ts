@@ -14,7 +14,7 @@
  * corpus is rebuilt here from the LIVE corpus's measured shape instead — 2728 of
  * 2832 rows carry no real tag at all and are the `photo` meta tag, the rest carry
  * a vocabulary — and it is built to keep every property the seed gave the rows for
- * free: all five families present, one family WELL OVER the 20-chip cap so
+ * free: all five families present, one family WELL OVER the 15-chip cap so
  * `hidden` is non-zero, and one tag with no colour.
  *
  * ── WHY `familyOf` IS INJECTED ────────────────────────────────────────────────
@@ -44,7 +44,7 @@ import {
 } from '../mediavault/views/gallery/ui/use-gallery-sidebar-groups'
 import { contrastRatio, readHex, tagInk } from '../shared/tagChipStyle'
 
-/** 25 artists: one family deliberately PAST `MAX_CHIPS_PER_GROUP` (20). */
+/** 25 artists: one family deliberately PAST `MAX_CHIPS_PER_GROUP` (15). */
 const ARTISTS = Array.from({ length: 25 }, (_, i) => `artist_${String(i).padStart(2, '0')}`)
 const COPYRIGHTS = ['brawl_stars', 'league_of_legends']
 const CHARACTERS = ['shelly_(brawl_stars)', 'spike_(brawl_stars)']
@@ -172,21 +172,23 @@ describe('sidebarGroups', () => {
     }
   })
 
-  it('caps each group at the legacy max and reports the remainder', () => {
+  it('caps each group at 15 chips and reports the remainder', () => {
+    // Owner cap (2026-12-26): 15 visible, a 16th tag folds into «+N ещё».
+    expect(MAX_CHIPS_PER_GROUP).toBe(15)
     for (const group of groups()) {
       expect(group.chips.length).toBeLessThanOrEqual(MAX_CHIPS_PER_GROUP)
       expect(group.hidden).toBe(group.total - group.chips.length)
       expect(group.hidden).toBeGreaterThanOrEqual(0)
     }
-    // And the cap is ACTUALLY exercised — 25 artists against a 20 cap. Without
+    // And the cap is ACTUALLY exercised — 25 artists against a 15 cap. Without
     // this the rows above would pass on a corpus of four chips each.
     expect(groupOf('artist').length).toBe(MAX_CHIPS_PER_GROUP)
     expect(groups().find((group) => group.key === 'artist')!.hidden).toBe(ARTISTS.length - MAX_CHIPS_PER_GROUP)
   })
 
   it('counts the heading from the whole group, not the shown slice', () => {
-    // The one place a reader would be misled by a page-scoped count: `artist`
-    // sits past the cap, so a slice-sized counter would read 20 instead of 25.
+    // The one place a reader would be misled by a slice-sized count: `artist`
+    // sits past the cap, so a slice-sized counter would read 15 instead of 25.
     for (const group of groups()) expect(group.total).toBeGreaterThanOrEqual(group.chips.length)
     expect(groups().find((group) => group.key === 'artist')!.total).toBe(ARTISTS.length)
   })

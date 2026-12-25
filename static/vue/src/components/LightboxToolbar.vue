@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AnimatePresence, motion, useReducedMotion } from 'motion-v'
 import {
   PhMagnifyingGlassPlus, PhMinus, PhPlus,
@@ -7,6 +7,7 @@ import {
   PhSpeakerSimpleHigh, PhSpeakerSimpleSlash, PhCornersIn, PhCornersOut,
   PhPause, PhPlay,
 } from '@phosphor-icons/vue'
+import { consumeToolbarFlip, rememberToolbarRect } from '../shared/viewer/toolbarFlip'
 
 /* ───────── Props ───────── */
 
@@ -171,7 +172,35 @@ watch(
   { immediate: true },
 )
 
+/* ───────── Toolbar swap FLIP (normal ↔ zoom overlay) ─────────
+ * The host swaps between two toolbar instances when zoom opens/closes. The
+ * outgoing instance leaves its measured rect; the incoming one animates from
+ * that rect to its own with transform only (motion-v). Reduced motion skips the
+ * hand-off entirely and renders the toolbar in its final place. */
+const toolbarRoot = (): HTMLElement | null =>
+  document.getElementById(p() + 'Toolbar')
+
+const flipState = ref({ x: 0, y: 0, scaleX: 1, scaleY: 1 })
+const flipTransition = ref<Record<string, unknown>>({ duration: 0 })
+
+onMounted(() => {
+  const el = toolbarRoot()
+  const flip = el ? consumeToolbarFlip(p(), el.getBoundingClientRect()) : null
+  if (reduceMotion.value || !flip) return
+  flipState.value = { x: flip.x, y: flip.y, scaleX: flip.scaleX, scaleY: flip.scaleY }
+  flipTransition.value = { duration: 0 }
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      flipTransition.value = { duration: 0.26, ease: [0.22, 1, 0.36, 1] }
+      flipState.value = { x: 0, y: 0, scaleX: 1, scaleY: 1 }
+    })
+  })
+})
+
 onBeforeUnmount(() => {
+  if (!reduceMotion.value) {
+    rememberToolbarRect(p(), toolbarRoot()?.getBoundingClientRect() ?? null)
+  }
   if (volTimer) {
     clearTimeout(volTimer)
     volTimer = null
@@ -184,9 +213,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
+  <motion.div
     :id="p() + 'Toolbar'"
-    class="lightbox-toolbar"
+    class="lightbox-toolbar lb-toolbar-motion"
     :class="{
       'lb-toolbar-hidden': toolbarHidden || !mediaLoaded,
       'lb-video-toolbar': isVideo,
@@ -196,8 +225,11 @@ onBeforeUnmount(() => {
       top: toolbarPos.top,
       left: toolbarPos.left,
       bottom: toolbarPos.bottom,
-      transform: toolbarPos.transform,
+      translate: toolbarPos.translate,
     }"
+    :initial="false"
+    :animate="flipState"
+    :transition="flipTransition"
   >
     <!-- Non-video toolbar: zoom, position, slideshow, open source -->
     <template v-if="!isVideo">
@@ -322,7 +354,7 @@ onBeforeUnmount(() => {
       </button>
     </template>
 
-  </div>
+  </motion.div>
 </template>
 
 <style scoped>

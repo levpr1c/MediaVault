@@ -7,6 +7,7 @@ import { isSfwMasked, revealFile } from '../../shared/sfw'
 import { isSelected, toggleTag } from '../../shared/tagSelect'
 import { tagChipWash } from '../../shared/tagChipStyle'
 import { uiTheme } from '../../shared/themeSource'
+import { selectAccentTags, type TagFrequencies } from '../views/search/accentTags'
 import SfwVeil from '../../shared/sfw/SfwVeil.vue'
 
 /* ───────── Props / Emits ─────────
@@ -30,6 +31,8 @@ const props = defineProps<{
   catColors: Record<string, string>
   sourceLabels: Record<string, string>
   loaded: boolean
+  /** Local library tag frequencies; null/undefined → category-priority fallback. */
+  frequencies?: TagFrequencies | null
 }>()
 
 const emit = defineEmits<{
@@ -84,6 +87,14 @@ function getTruncatedTags(r: CsResultWithSource): string {
 }
 
 /* ── Colored tag chips ────────────────────────────────────────── */
+
+/**
+ * The card leads with at most THREE accent tags chosen across every category
+ * by rarity against the local library (`accentTags.ts`): identity buckets win
+ * over `general`, meta and universal filler (`1girl`, `solo`, …) are skipped.
+ * No category headers, no `+N` counter — a chip click still selects the tag.
+ */
+const accentTags = computed(() => selectAccentTags(props.item.tags_by_category, props.frequencies))
 
 /** hex (#rrggbb / #rgb) → rgba string, рецепт LightboxPanel.vue:50-55 + поддержка 3-значного hex */
 
@@ -190,24 +201,19 @@ function getFileCount(r: CsResultWithSource): number {
           ·
           {{ getSourceLabel(item) }}
         </div>
-        <div v-if="item.tags_by_category && Object.keys(item.tags_by_category).length" class="cs-card-tags">
-          <div v-for="(tags, cat) in item.tags_by_category" :key="cat" class="cs-tag-group">
-            <span class="cs-tag-group-label" :style="{ color: catColors[cat] || FALLBACK_CAT_COLORS[cat] || '#888' }">
-              {{ cat }}
-            </span>
-            <button
-              v-for="tag in tags.slice(0, 3)"
-              :key="tag"
-              type="button"
-              class="cs-tag-chip"
-              :data-tag="tag"
-              :title="tag"
-              :aria-pressed="isSelected(tag)"
-              :style="chipPaint(cat, tag)"
-              @click.stop="onChipClick(tag)"
-            >{{ tag }}</button>
-            <span v-if="tags.length > 3" class="cs-tag-more">+{{ tags.length - 3 }}</span>
-          </div>
+        <div v-if="accentTags.length" class="cs-card-tags">
+          <button
+            v-for="t in accentTags"
+            :key="t.category + ':' + t.tag"
+            type="button"
+            class="cs-tag-chip"
+            :data-tag="t.tag"
+            :data-category="t.category"
+            :title="t.tag"
+            :aria-pressed="isSelected(t.tag)"
+            :style="chipPaint(t.category, t.tag)"
+            @click.stop="onChipClick(t.tag)"
+          >{{ t.tag }}</button>
         </div>
         <div v-else class="cs-card-tags">
           <span class="cs-tag-chip">{{ getTruncatedTags(item) }}</span>
@@ -378,29 +384,6 @@ function getFileCount(r: CsResultWithSource): number {
 .cs-tag-chip:focus-visible {
   outline: 2px solid var(--primary, #6366f1);
   outline-offset: 1px;
-}
-
-.cs-tag-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 4px;
-  width: 100%;
-}
-
-.cs-tag-group-label {
-  font-size: 9px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
-  margin-right: 2px;
-  flex-shrink: 0;
-}
-
-.cs-tag-more {
-  font-size: 9px;
-  color: var(--text2, #888);
-  padding: 0 2px;
 }
 
 .cs-card-thumb img {

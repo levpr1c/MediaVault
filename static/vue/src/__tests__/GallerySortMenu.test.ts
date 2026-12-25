@@ -740,3 +740,82 @@ describe("the strip says so when its content overflows", () => {
     expect(el.getAttribute('data-overflow')).toBe('end')
   })
 })
+
+describe('the strip scrolls on the wheel, without a native scrollbar', () => {
+  /** max scrollLeft for `OVERFLOW` below: 1164 − 1088 = 76. */
+  const OVERFLOW = { scrollWidth: 1164, clientWidth: 1088 }
+  const MAX = OVERFLOW.scrollWidth - OVERFLOW.clientWidth
+
+  function wheelable(scrollLeft: number): HTMLElement {
+    const el = strip()
+    stubScrollMetrics(el, OVERFLOW)
+    let value = scrollLeft
+    Object.defineProperty(el, 'scrollLeft', {
+      get: () => value,
+      set: (next: number) => {
+        value = next
+      },
+      configurable: true,
+    })
+    return el
+  }
+
+  function wheel(el: HTMLElement, init: WheelEventInit): WheelEvent {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init })
+    el.dispatchEvent(event)
+    return event
+  }
+
+  it('hides the native bar while keeping the strip a scroller', () => {
+    const sheet = readToolbarCss()
+    const rule = cssBlock(sheet, '.gv-toolbar')
+    expect(declaration(rule, 'overflow-x')).toBe('auto')
+    expect(declaration(rule, 'scrollbar-width')).toBe('none')
+    expect(declaration(rule, '-ms-overflow-style')).toBe('none')
+    expect(sheet).toMatch(/\.gv-toolbar::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+  })
+
+  it('turns a vertical wheel into horizontal travel, and prevents the page scroll', async () => {
+    const view = mountToolbar()
+    const el = wheelable(0)
+    const event = wheel(el, { deltaY: 50 })
+    await settle(view)
+
+    expect(el.scrollLeft).toBe(50)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('also accepts horizontal (deltaX) input', async () => {
+    const view = mountToolbar()
+    const el = wheelable(0)
+    const event = wheel(el, { deltaX: 40, deltaY: 0 })
+    await settle(view)
+
+    expect(el.scrollLeft).toBe(40)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('lets the page scroll at the edges instead of trapping the wheel', async () => {
+    const view = mountToolbar()
+    const atStart = wheelable(0)
+    const backward = wheel(atStart, { deltaY: -50 })
+    expect(backward.defaultPrevented).toBe(false)
+    expect(atStart.scrollLeft).toBe(0)
+
+    const atEnd = wheelable(MAX)
+    const forward = wheel(atEnd, { deltaY: 50 })
+    expect(forward.defaultPrevented).toBe(false)
+    expect(atEnd.scrollLeft).toBe(MAX)
+    await settle(view)
+  })
+
+  it('does nothing on a strip that fits', async () => {
+    const view = mountToolbar()
+    const el = strip()
+    stubScrollMetrics(el, { scrollWidth: 1088, clientWidth: 1088 })
+    const event = wheel(el, { deltaY: 50 })
+    await settle(view)
+
+    expect(event.defaultPrevented).toBe(false)
+  })
+})

@@ -53,15 +53,25 @@ export const CATALOG_LANGUAGES: readonly CatalogLanguage[] = ['all', 'russian', 
  * (cards keep their fixed column width and are NOT stretched).
  *
  * The old 24 was chosen for a 180px auto-fill grid and left wide monitors with a
- * half-empty screen. 10 rows keeps 60 on a 6-column wall and 70 on 16:9's 7.
+ * half-empty screen. 10 rows keeps 80 on a wide 8-column wall and 100 on a 21:9
+ * ultrawide's 10, while a phone still gets an honest 20.
  */
 export const CATALOG_ROWS_PER_PAGE = 10
 
-/** Column queries mirrored from the CSS media queries in `ComicsCatalogView.vue`. */
+/**
+ * Column queries mirrored from the CSS media queries in `ComicsCatalogView.vue`
+ * in the SAME order: `columnsForMedia` takes the first match, CSS takes the last
+ * cascade winner, so both must agree on every viewport.
+ *
+ * Every aspect-ratio step is also gated by a minimum WIDTH. A short 1100px window
+ * at 21:9 must not get 10 columns of ~100px covers; the extra columns only appear
+ * once there is room for a readable 3/4 cover (~155px) plus its caption strip.
+ */
 export const CATALOG_COLUMN_QUERIES: readonly { readonly cols: number; readonly query: string }[] = [
-  { cols: 10, query: '(min-width: 1100px) and (min-aspect-ratio: 21/9)' },
-  { cols: 8, query: '(min-width: 1100px) and (min-aspect-ratio: 18/9)' },
-  { cols: 7, query: '(min-width: 1100px) and (min-aspect-ratio: 16/9)' },
+  { cols: 10, query: '(min-width: 1800px) and (min-aspect-ratio: 21/9)' },
+  { cols: 8, query: '(min-width: 1600px)' },
+  { cols: 8, query: '(min-width: 1400px) and (min-aspect-ratio: 18/9)' },
+  { cols: 7, query: '(min-width: 1280px) and (min-aspect-ratio: 16/9)' },
   { cols: 6, query: '(min-width: 1100px) and (min-aspect-ratio: 16/10)' },
   { cols: 5, query: '(min-width: 1100px)' },
   { cols: 4, query: '(min-width: 768px)' },

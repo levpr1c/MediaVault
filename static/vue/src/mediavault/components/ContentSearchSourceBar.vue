@@ -153,15 +153,19 @@ const summary = computed<string>(() => {
             </button>
           </div>
 
-          <!-- AI filter toggle (R34 only) -->
+          <!-- AI filter toggle: a real checkbox styled as an app switch.
+               The input stays in the accessibility tree (visually hidden, not
+               display:none), wrapped in the label so the text is its name. -->
           <label class="cs-ai-toggle" title="Exclude AI-generated content from all sites">
             <input
               type="checkbox"
+              role="switch"
               class="cs-ai-toggle-input"
               :checked="aiFilter"
+              data-testid="cs-ai-toggle"
               @change="onAiChange"
             />
-            <span class="cs-ai-toggle-track">
+            <span class="cs-ai-toggle-track" aria-hidden="true">
               <span class="cs-ai-toggle-thumb"></span>
             </span>
             <span class="cs-ai-toggle-lbl">AI Filter</span>
@@ -313,7 +317,10 @@ const summary = computed<string>(() => {
   color: var(--text2, #aaa);
   font-size: 13px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
   white-space: nowrap;
   font-family: inherit;
 }
@@ -337,60 +344,90 @@ const summary = computed<string>(() => {
   outline-offset: 2px;
 }
 
-/* ── AI Toggle ── */
+/* ── AI Toggle: an app-style switch ──
+   Track + thumb, 40×22 pill. Tokens first (`--ob-*` under Obsidian) with the
+   build's generic tokens as fallback, so the switch reads as the same control
+   in the gallery/settings vocabulary. The hidden input keeps native checkbox
+   semantics; focus lands on the track through the sibling selector. */
 .cs-ai-toggle {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 32px;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
 }
 
+/* Visually hidden, NOT display:none — the checkbox stays focusable and
+   announced (role="switch" + label text = its accessible name). */
 .cs-ai-toggle-input {
   position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
   opacity: 0;
-  width: 0;
-  height: 0;
+  pointer-events: none;
 }
 
 .cs-ai-toggle-track {
   position: relative;
-  width: 40px;
-  height: 20px;
-  border-radius: 10px;
-  background: var(--border, #333);
-  transition: background 0.2s;
   flex-shrink: 0;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--ob-rule, var(--border, #3b3f46));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-ink, #d8dbe0) 8%, transparent);
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.cs-ai-toggle:hover .cs-ai-toggle-track {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-ink, #d8dbe0) 22%, transparent);
 }
 
 .cs-ai-toggle-input:checked + .cs-ai-toggle-track {
-  background: var(--v2c-primary, #6366f1);
+  background: var(--ob-accent, var(--v2c-primary, #6366f1));
 }
 
 .cs-ai-toggle-input:focus-visible + .cs-ai-toggle-track {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
 
 .cs-ai-toggle-thumb {
   position: absolute;
-  top: 1px;
-  left: 1px;
+  top: 2px;
+  left: 2px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
-  transition: transform 0.2s;
+  background: var(--ob-ink, #ffffff);
+  box-shadow: 0 1px 2px var(--ob-shadow, rgba(0, 0, 0, 0.35));
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease;
 }
 
 .cs-ai-toggle-input:checked + .cs-ai-toggle-track .cs-ai-toggle-thumb {
-  transform: translateX(20px);
+  transform: translateX(18px);
+  background: var(--ob-accent-ink, #ffffff);
 }
 
 .cs-ai-toggle-lbl {
-  color: var(--text2, #aaa);
+  color: var(--ob-muted, var(--text2, #aaa));
   font-size: 13px;
+  transition: color 0.18s ease;
+}
+
+.cs-ai-toggle-input:checked ~ .cs-ai-toggle-lbl {
+  color: var(--ob-ink, var(--text, #e0e0e0));
 }
 
 /* ── Separator ── */
@@ -432,7 +469,10 @@ const summary = computed<string>(() => {
   font-size: 13px;
   font-family: inherit;
   cursor: pointer;
-  transition: all 0.2s;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .cs-page-size-btn:hover {
@@ -471,7 +511,11 @@ const summary = computed<string>(() => {
   font-size: 13px;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.2s;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    color 0.18s ease;
 }
 
 .cs-samples-btn:hover {
@@ -646,6 +690,11 @@ const summary = computed<string>(() => {
 
 /* ── The one transition this file adds beyond the pre-existing pill fades ── */
 @media (prefers-reduced-motion: reduce) {
+  .cs-ai-toggle-track,
+  .cs-ai-toggle-thumb,
+  .cs-ai-toggle-lbl,
+  .cs-source-pill,
+  .cs-page-size-btn,
   .cs-samples-btn,
   .cs-filters-caret {
     transition: none;

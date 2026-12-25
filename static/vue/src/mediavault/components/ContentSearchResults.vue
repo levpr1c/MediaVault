@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { CsResultWithSource } from '../hooks/useSearch'
 import { useMasonry } from '../../composables/useMasonry'
+import type { TagFrequencies } from '../views/search/accentTags'
 import ContentSearchCard from './ContentSearchCard.vue'
 
 /* ───────── Props / Emits ─────────
@@ -18,11 +19,17 @@ import ContentSearchCard from './ContentSearchCard.vue'
 const props = defineProps<{
   loading: boolean
   columnWidth: number
+  /** Desktop pins an exact column count by passing equal min/max; omitted
+   *  below the breakpoint keeps MasonryWall's width-driven auto layout. */
+  minColumns?: number
+  maxColumns?: number
   gap: number
   rowMajor: boolean
   pageItems: CsResultWithSource[]
   pageSize: number
   currentPage: number
+  /** Local library tag document frequencies; null/undefined → static fallback. */
+  frequencies?: TagFrequencies | null
   /**
    * The page-flight phase, owned by `ContentSearch.vue`. One value instead of
    * three booleans because the phases are ORDERED and the blur has to start a
@@ -40,8 +47,17 @@ const emit = defineEmits<{
   'img-load': [id: string | number]
 }>()
 
-const { MasonryWall, masonryColumnWidth, gap: masonryGap, rowMajor: masonryRowMajor } = useMasonry({
+const {
+  MasonryWall,
+  masonryColumnWidth,
+  masonryMinColumns,
+  masonryMaxColumns,
+  gap: masonryGap,
+  rowMajor: masonryRowMajor,
+} = useMasonry({
   columnWidth: computed(() => props.columnWidth),
+  minColumns: computed(() => props.minColumns),
+  maxColumns: computed(() => props.maxColumns),
   gap: props.gap,
   rowMajor: props.rowMajor,
 })
@@ -65,6 +81,8 @@ function onCardImgLoad(id: string | number): void {
     <MasonryWall
       :items="pageItems"
       :column-width="masonryColumnWidth"
+      :min-columns="masonryMinColumns"
+      :max-columns="masonryMaxColumns"
       :gap="masonryGap"
       :row-major="masonryRowMajor"
       :key="'results-' + props.pageSize"
@@ -77,6 +95,7 @@ function onCardImgLoad(id: string | number): void {
           :cat-colors="props.catColors"
           :source-labels="props.sourceLabels"
           :loaded="props.loadedImages.has(String(item.id))"
+          :frequencies="props.frequencies ?? null"
           @select="emit('select-card', index)"
           @img-load="onCardImgLoad"
         />

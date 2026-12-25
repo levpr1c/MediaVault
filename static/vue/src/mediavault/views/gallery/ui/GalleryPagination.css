@@ -289,9 +289,13 @@
 .gv-pagination__field {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
   height: 32px;
-  padding: 0 6px 0 8px;
+  /* 2026-12-26: symmetric inline padding — the old `0 6px 0 8px` was lopsided and
+     read as a badge with a word glued to the left edge. Equal air on both sides, the
+     hint + digits as one centred group, the same box in both fields. */
+  padding: 0 8px;
   border: 1px solid var(--input-border);
   border-radius: 8px;
   background: var(--input-bg);
@@ -306,6 +310,7 @@
 .gv-pagination__field-hint {
   color: var(--v2c-on-surface-variant);
   font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1;
   pointer-events: none;
@@ -353,7 +358,8 @@
 .gv-pagination__strip-page {
   appearance: none;
   -webkit-appearance: none;
-  width: 34px;
+  /* 30px holds up to three tabular digits at 16px; narrower keeps the box compact. */
+  width: 30px;
   min-width: 0;
   height: 100%;
   margin: 0;
@@ -501,9 +507,16 @@
 }
 
 .gv-pagination__num {
+  /* 2026-12-26: a fixed 30px square grid cell, zero inline padding. The old
+     `padding: 0 6px` let the box grow with the glyphs, so selecting a page (which
+     flips the weight to 600) shifted the digit. `place-items: center` + tabular
+     figures on a padding-free box keeps 1-, 2- and 3-digit pages on the same
+     optical centre in both weights. */
+  display: grid;
+  place-items: center;
   min-width: 30px;
   height: 30px;
-  padding: 0 6px;
+  padding: 0;
   /* The transparent resting border keeps every page button the same box whether or
      not it is the current one, so turning a page cannot reflow the row. */
   border: 1px solid transparent;
@@ -511,6 +524,7 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+  text-align: center;
   transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 

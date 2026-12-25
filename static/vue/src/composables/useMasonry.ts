@@ -1,4 +1,4 @@
-import { computed, type Ref } from 'vue'
+import { computed, toValue, type MaybeRefOrGetter, type Ref } from 'vue'
 import MasonryWall from '../components/masonry-wall.vue'
 
 /** Both modes of the component. `'column'` is the default and must stay it. */
@@ -17,6 +17,10 @@ export interface UseMasonryOptions {
    * — `grid-span` exists for the gallery wall only.
    */
   layout?: MasonryLayout
+  /** Column-count floor, reactive when passed as a ref/getter. */
+  minColumns?: MaybeRefOrGetter<number | undefined>
+  /** Column-count ceiling; equal to minColumns pins an exact count. */
+  maxColumns?: MaybeRefOrGetter<number | undefined>
 }
 
 /**
@@ -27,13 +31,24 @@ export interface UseMasonryOptions {
  * via `layout`; the default stays `'column'` so no existing caller can shift.
  */
 export function useMasonry(options: UseMasonryOptions) {
-  const { columnWidth, gap = 12, rowMajor = false, layout = 'column' } = options
+  const {
+    columnWidth,
+    gap = 12,
+    rowMajor = false,
+    layout = 'column',
+    minColumns,
+    maxColumns,
+  } = options
 
   const masonryColumnWidth = computed(() => columnWidth.value)
+  const masonryMinColumns = computed<number | undefined>(() => toValue(minColumns))
+  const masonryMaxColumns = computed<number | undefined>(() => toValue(maxColumns))
 
   return {
     MasonryWall,
     masonryColumnWidth,
+    masonryMinColumns,
+    masonryMaxColumns,
     gap,
     rowMajor,
     layout,

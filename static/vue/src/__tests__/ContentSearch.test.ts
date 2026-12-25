@@ -445,14 +445,55 @@ function strokeOf(el: Element): string {
   return declaredStyle(el)['WebkitTextStroke'] ?? ''
 }
 
-describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
-  it('happy: чип artist — rgba(255,68,68,0.08)+WebkitTextStroke 0.5px, чип uncategorized — нейтральный, label цветной', async () => {
+describe('ContentSearch.vue accent tag chips', () => {
+  it('renders at most 3 chips total, with no category labels and no +N marker', async () => {
     const wrapper = await mountWithPayload({
       results: {
         rule34: {
           results: [
             {
               id: 3003,
+              preview_url: 'https://example.com/p.jpg',
+              file_count: 1,
+              tags_by_category: {
+                artist: ['alpha_artist'],
+                general: ['beta_general', 'gamma_general', 'delta_general', 'epsilon_general'],
+                meta: ['highres'],
+              },
+            },
+          ],
+          total: 1,
+        },
+      },
+      cat_colors: {},
+    })
+
+    const chips = wrapper.findAll('button.cs-tag-chip')
+    expect(chips).toHaveLength(3)
+    expect(wrapper.find('.cs-tag-group-label').exists()).toBe(false)
+    expect(wrapper.find('.cs-tag-more').exists()).toBe(false)
+    // category-priority fallback (frequencies endpoint 404 here): artist leads
+    expect(chips[0]!.attributes('data-category')).toBe('artist')
+    expect(chips[0]!.attributes('data-tag')).toBe('alpha_artist')
+    // meta is excluded from accent chips
+    expect(chips.some(c => c.text() === 'highres')).toBe(false)
+
+    // chip click selects the TAG (toggles aria-pressed) and does not open the card
+    expect(chips[0]!.attributes('aria-pressed')).toBe('false')
+    await chips[0]!.trigger('click')
+    expect(chips[0]!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('.cs-card').attributes('data-sfw-mask')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('paints an artist chip with its category colour and a neutral uncategorized chip', async () => {
+    const wrapper = await mountWithPayload({
+      results: {
+        rule34: {
+          results: [
+            {
+              id: 3004,
               preview_url: 'https://example.com/p.jpg',
               file_count: 1,
               tags_by_category: { artist: ['a'], uncategorized: ['x'] },
@@ -464,39 +505,35 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
       cat_colors: {},
     })
 
-    const groups = wrapper.findAll('.cs-tag-group')
-    expect(groups.length).toBe(2)
-
-    const artistGroup = groups.find(g => g.find('.cs-tag-group-label').text() === 'artist')!
-    const uncatGroup = groups.find(g => g.find('.cs-tag-group-label').text() === 'uncategorized')!
-
-    const labelStyle = inlineStyle(artistGroup.find('.cs-tag-group-label').element)
-    expect(labelStyle).toMatch(/#ff4444|255,\s*68,\s*68/)
+    const artistChip = wrapper.find('button.cs-tag-chip[data-category="artist"]')
+    const uncatChip = wrapper.find('button.cs-tag-chip[data-category="uncategorized"]')
+    expect(artistChip.exists()).toBe(true)
+    expect(uncatChip.exists()).toBe(true)
 
     // 2026-11-09: a chip at REST is the muted pair from `shared/tagChipStyle.ts`
     // — 55% of the chroma and 55% of the wash — so the literals are read off the
     // helper rather than restated here. Both states clear 4.5:1; see
     // `TagSelect.test.ts` for the table.
     const REST_ARTIST = tagChipWash('#ff4444', false, 0.08)
-    const chipStyleText = inlineStyle(artistGroup.find('.cs-tag-chip').element)
+    const chipStyleText = inlineStyle(artistChip.element)
     expect(squash(chipStyleText)).toContain(squash(REST_ARTIST.background))
     expect(chipStyleText).toMatch(/#d56e6e|213,\s*110,\s*110/)
-    expect(strokeOf(artistGroup.find('.cs-tag-chip').element)).toBe(REST_ARTIST.WebkitTextStroke)
+    expect(strokeOf(artistChip.element)).toBe(REST_ARTIST.WebkitTextStroke)
 
-    const uncatChipStyle = inlineStyle(uncatGroup.find('.cs-tag-chip').element)
+    const uncatChipStyle = inlineStyle(uncatChip.element)
     expect(uncatChipStyle).not.toMatch(/rgba\(/)
-    expect(strokeOf(uncatGroup.find('.cs-tag-chip').element)).toBe('')
+    expect(strokeOf(uncatChip.element)).toBe('')
 
     wrapper.unmount()
   })
 
-  it('failure: категория вне catColors/FALLBACK (DB-override) → фолбэк #888 без краха', async () => {
+  it('uses a cat_colors override before the fallback palette', async () => {
     const wrapper = await mountWithPayload({
       results: {
         rule34: {
           results: [
             {
-              id: 3004,
+              id: 3005,
               preview_url: 'https://example.com/p.jpg',
               file_count: 1,
               tags_by_category: { series: ['saga'] },
@@ -508,25 +545,23 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
       cat_colors: { series: '#ffaa00' },
     })
 
-    const group = wrapper.find('.cs-tag-group')
-    const labelStyle = inlineStyle(group.find('.cs-tag-group-label').element)
-    expect(labelStyle).toMatch(/#ffaa00|255,\s*170,\s*0/)
-
+    const chip = wrapper.find('button.cs-tag-chip[data-category="series"]')
+    expect(chip.exists()).toBe(true)
     const REST_ORANGE = tagChipWash('#ffaa00', false, 0.08)
-    const chipStyleText = inlineStyle(group.find('.cs-tag-chip').element)
+    const chipStyleText = inlineStyle(chip.element)
     expect(squash(chipStyleText)).toContain(squash(REST_ORANGE.background))
-    expect(strokeOf(group.find('.cs-tag-chip').element)).toBe(REST_ORANGE.WebkitTextStroke)
+    expect(strokeOf(chip.element)).toBe(REST_ORANGE.WebkitTextStroke)
 
     wrapper.unmount()
   })
 
-  it('failure: неизвестная категория → фолбэк FALLBACK/#888, без краха', async () => {
+  it('falls back to #888 for a category with no colour entry, without crashing', async () => {
     const wrapper = await mountWithPayload({
       results: {
         rule34: {
           results: [
             {
-              id: 3005,
+              id: 3006,
               preview_url: 'https://example.com/p.jpg',
               file_count: 1,
               tags_by_category: { mystery: ['zzz'] },
@@ -541,10 +576,12 @@ describe('ContentSearch.vue цветные чипы тегов (Б7а)', () => {
     // `#888888` has no chroma to give up, so both states share the ink; only the
     // wash and the `aria-pressed` ring/weight distinguish them.
     const REST_GREY = tagChipWash('#888888', false, 0.08)
-    const chipStyleText = inlineStyle(wrapper.find('.cs-tag-chip').element)
+    const chip = wrapper.find('button.cs-tag-chip[data-category="mystery"]')
+    expect(chip.exists()).toBe(true)
+    const chipStyleText = inlineStyle(chip.element)
     expect(squash(chipStyleText)).toContain(squash(REST_GREY.background))
     expect(chipStyleText).toMatch(/#888/)
-    expect(strokeOf(wrapper.find('.cs-tag-chip').element)).toBe(REST_GREY.WebkitTextStroke)
+    expect(strokeOf(chip.element)).toBe(REST_GREY.WebkitTextStroke)
 
     wrapper.unmount()
   })

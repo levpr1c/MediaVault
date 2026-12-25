@@ -11,6 +11,8 @@ import { safeExternalUrl } from '../shared/url'
 import { holdViewerReveal, isSfwMasked, releaseViewerReveal, revealFile } from '../shared/sfw'
 import { useLightboxZoom } from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
+import { contentUnder, pinchTo } from '../shared/viewer/mobileFocal'
+import { rememberToolbarRect } from '../shared/viewer/toolbarFlip'
 
 import LightboxShell from './LightboxShell.vue'
 import LightboxManga from './LightboxManga.vue'
@@ -281,6 +283,9 @@ const isOpenReady = ref(false)
  *     `prefers-reduced-motion: reduce` makes it a hard swap.
  */
 const navFading = ref(false)
+/** Direction of the last file navigation (`-1` prev, `1` next) — drives the
+ *  direction-aware photo swap keyframes; `0` until the first navigation/open. */
+const navDir = ref<-1 | 0 | 1>(0)
 const showShortcutsHelp = ref(false)
 let contentRO: ResizeObserver | null = null
 
@@ -329,6 +334,15 @@ let lastDragTime = 0
 let overlayPinchStartDist = 0
 let overlayPinchStartScale = 1
 let overlayTouchMoved = false
+let overlayPinchAnchor = { x: 0, y: 0 }
+/** Timestamp of the last touch event on the overlay, for suppressing the
+ *  synthetic mouse events browsers emit after a touch gesture. */
+let overlayLastTouchAt = -Infinity
+
+/* ─── Normal-mode (unzoomed) pinch state ─── */
+let mediaPinchStartDist = 0
+let mediaPinchEntered = false
+let mediaPinchAnchor = { x: 0, y: 0 }
 
 /* ─── Timer state ─── */
 let hideTimer: ReturnType<typeof setTimeout> | null = null
@@ -358,10 +372,11 @@ const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value
 
 /* ───────── Zoom state + methods (useLightboxZoom) ───────── */
 const {
-  isZoomed, overlayScale, overlayX, overlayY, isDragging,
+  isZoomed, overlayScale, overlayX, overlayY, isDragging, isPinching,
   flipActive, flipNoTransition, overlayExiting,
   toolbarPos, pulseActive, zoomPercent, overlayTransform,
   resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal,
+  enterZoomAt, setOverlayTransform, setOverlayPinching,
 } = useLightboxZoom({ mediaRef, isVideo, sizeLb, scheduleToolbarPos })
 const { slideshowActive, stopSlideshow, toggleSlideshow, scheduleSlideshowNext } =
   useSlideshow({ isOpen: () => props.isOpen, navigateNext, intervalMs: props.slideshowInterval || 3000 })
@@ -611,6 +626,7 @@ function navigatePrev() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex > 0) {
     stopVideoPlayback()
+    navDir.value = -1
     navFading.value = true
     const newIndex = props.currentIndex - 1
     emit('update:currentIndex', newIndex)
@@ -621,6 +637,7 @@ function navigateNext() {
   if (slideshowActive.value) scheduleSlideshowNext()
   if (props.currentIndex < props.data.length - 1) {
     stopVideoPlayback()
+    navDir.value = 1
     navFading.value = true
     const newIndex = props.currentIndex + 1
     emit('update:currentIndex', newIndex)
@@ -673,9 +690,19 @@ function onShellPageDown() {
   navigateNext()
 }
 function goFirst() {
+  if (props.currentIndex > 0) {
+    stopVideoPlayback()
+    navDir.value = -1
+    navFading.value = true
+  }
   emit('update:currentIndex', 0)
 }
 function goLast() {
+  if (props.currentIndex < props.data.length - 1) {
+    stopVideoPlayback()
+    navDir.value = 1
+    navFading.value = true
+  }
   emit('update:currentIndex', props.data.length - 1)
 }
 
@@ -1051,6 +1078,22 @@ function updateToolbarPos() {
 }
 function scheduleToolbarPos() { updateToolbarPos() }
 
+/* ───────── Root ctrl+wheel guard (trackpad pinch outside the media) ─────────
+ * Plain wheel is untouched (panel/tall-media scroll). Ctrl/meta+wheel is the
+ * browser's page-zoom chord: over media the photo handler takes it; over the
+ * rest of the desktop overlay we still stop the page from zooming. */
+function onLightboxWheel(e: WheelEvent) {
+  if (!e.ctrlKey && !e.metaKey) return
+  if (isMobileViewer.value) return
+  const target = e.target as HTMLElement | null
+  const onPhotoMedia = !!target
+    && !!mediaRef.value
+    && mediaRef.value.contains(target)
+    && !target.closest('.lightbox-toolbar')
+  if (onPhotoMedia && !isVideo.value && !isZoomed.value) return
+  e.preventDefault()
+}
+
 /* ───────── Overlay click ───────── */
 function onOverlayClick(e: MouseEvent) {
   if (isZoomed.value) return
@@ -1060,8 +1103,121 @@ function onOverlayClick(e: MouseEvent) {
   }
 }
 
+/* ───────── Pinch geometry helpers (desktop touch + trackpad) ───────── */
+function fingerDistance(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): number {
+  return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+}
+function fingerMid(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): { x: number; y: number } {
+  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }
+}
+function clampOverlayScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1
+  return Math.max(0.3, Math.min(10, scale))
+}
+function viewportCenter(): { x: number; y: number } {
+  return { x: viewport.width.value / 2, y: viewport.height.value / 2 }
+}
+function overlayCenter(e: Event): { x: number; y: number } {
+  const el = (e.currentTarget as HTMLElement | null) ?? overlayRef.value
+  const rect = el?.getBoundingClientRect?.()
+  if (rect && rect.width > 0 && rect.height > 0) {
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  }
+  return viewportCenter()
+}
+function touchPair(e: TouchEvent): { a: { clientX: number; clientY: number }; b: { clientX: number; clientY: number } } | null {
+  if (!e.touches || e.touches.length < 2) return null
+  const a = e.touches[0]
+  const b = e.touches[1]
+  if (!a || !b) return null
+  return { a, b }
+}
+function touchRecently(): boolean {
+  return Date.now() - overlayLastTouchAt < 400
+}
+
+/* ───────── Normal-mode pinch (touchscreen laptop) ─────────
+ * Two fingers on an UNZOOMED photo open the zoom overlay and scale around the
+ * pinch focal point instead of letting the browser zoom the page. `touch-action:
+ * pan-y` on the media + `preventDefault()` on multi-touch keeps the page from
+ * zooming; the vertical axis stays available for tall images. */
+function onMediaTouchStart(e: TouchEvent) {
+  if (isZoomed.value) return
+  if (e.touches.length !== 2) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest?.('.lightbox-toolbar, button, input, a, .lightbox-close')) return
+  const pair = touchPair(e)
+  if (!pair) return
+  // Even a video gets the page pinch blocked; only photos enter the photo zoom.
+  if (isVideo.value) { e.preventDefault(); return }
+  const dist = fingerDistance(pair.a, pair.b)
+  if (!(dist > 0)) return
+  mediaPinchStartDist = dist
+  mediaPinchEntered = false
+  e.preventDefault()
+}
+function onMediaTouchMove(e: TouchEvent) {
+  if (!mediaPinchStartDist) return
+  const pair = touchPair(e)
+  if (!pair) return
+  const dist = fingerDistance(pair.a, pair.b)
+  if (!(dist > 0)) return
+  const ratio = clampOverlayScale(dist / mediaPinchStartDist)
+  if (!mediaPinchEntered && !isZoomed.value) {
+    if (Math.abs(ratio - 1) < 0.03) return
+    const mid = fingerMid(pair.a, pair.b)
+    const center = viewportCenter()
+    const focal = { x: mid.x - center.x, y: mid.y - center.y }
+    mediaPinchAnchor = focal
+    mediaPinchEntered = true
+    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
+    const sourceRect = img ? img.getBoundingClientRect() : null
+    const pan = pinchTo(mediaPinchAnchor, focal, ratio)
+    e.preventDefault()
+    enterZoomAt({ sourceRect, scale: ratio, x: pan.tx, y: pan.ty })
+    return
+  }
+  if (!mediaPinchEntered) return
+  e.preventDefault()
+  const mid = fingerMid(pair.a, pair.b)
+  const center = viewportCenter()
+  const focal = { x: mid.x - center.x, y: mid.y - center.y }
+  const pan = pinchTo(mediaPinchAnchor, focal, ratio)
+  setOverlayPinching(true)
+  setOverlayTransform(ratio, pan.tx, pan.ty)
+}
+function onMediaTouchEnd(e: TouchEvent) {
+  if (e.touches.length >= 2) return
+  if (mediaPinchEntered) setOverlayPinching(false)
+  mediaPinchStartDist = 0
+  mediaPinchEntered = false
+}
+function onMediaTouchCancel(e: TouchEvent) {
+  onMediaTouchEnd(e)
+}
+/** Trackpad/touchscreen ctrl+wheel pinch on the unzoomed photo: zoom the photo
+ *  around the cursor and stop the browser's page zoom. Plain wheel is left
+ *  alone (tall-image scroll and normal page behaviour). */
+function onMediaWheel(e: WheelEvent) {
+  if (!e.ctrlKey && !e.metaKey) return
+  if (isVideo.value || isZoomed.value) return
+  const target = e.target as HTMLElement | null
+  if (target?.closest?.('.lightbox-toolbar, .lb-metadata')) return
+  if (!Number.isFinite(e.deltaY) || e.deltaY === 0) return
+  e.preventDefault()
+  const factor = e.deltaY < 0 ? 1.1 : 0.9
+  const center = viewportCenter()
+  const px = Number.isFinite(e.clientX) ? e.clientX : center.x
+  const py = Number.isFinite(e.clientY) ? e.clientY : center.y
+  const focal = { x: px - center.x, y: py - center.y }
+  const pan = pinchTo(focal, focal, factor)
+  const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
+  enterZoomAt({ sourceRect: img ? img.getBoundingClientRect() : null, scale: factor, x: pan.tx, y: pan.ty })
+}
+
 /* ───────── Overlay drag & wheel (zoom mode) ───────── */
 function onOverlayMouseDown(e: MouseEvent) {
+  if (touchRecently()) return
   if (e.button !== 0) return
   isDragging.value = true
   dragStarted = false
@@ -1070,6 +1226,7 @@ function onOverlayMouseDown(e: MouseEvent) {
   e.preventDefault()
 }
 function onOverlayMouseMove(e: MouseEvent) {
+  if (touchRecently()) return
   resetHideTimer()
   if (!isDragging.value) return
   const dx = e.clientX - dragStartX
@@ -1083,13 +1240,14 @@ function onOverlayMouseMove(e: MouseEvent) {
   }
 }
 function onOverlayMouseUp() {
+  if (touchRecently()) return
   isDragging.value = false
   if (!dragStarted) exitZoom()
 }
 function onOverlayWheel(e: WheelEvent) {
   e.preventDefault()
   const factor = e.deltaY > 0 ? 0.9 : 1.1
-  const newScale = Math.max(0.3, Math.min(10, overlayScale.value * factor))
+  const newScale = clampOverlayScale(overlayScale.value * factor)
   const img = (e.currentTarget as HTMLElement).querySelector('.zoom-overlay-img') as HTMLElement | null
   if (img) {
     const rect = img.getBoundingClientRect()
@@ -1104,51 +1262,99 @@ function onOverlayWheel(e: WheelEvent) {
   overlayScale.value = newScale
 }
 
-/* ───────── Overlay touch (zoom mode) ───────── */
+/* ───────── Overlay touch (zoom mode) ─────────
+ * Pinch and single-finger pan are handled as one gesture: the content point
+ * under the starting midpoint is anchored (`shared/viewer/mobileFocal`), the
+ * midpoint is taken relative to the overlay centre, and a finger lifted from a
+ * pinch hands the remaining finger over to pan. Mouse handlers ignore synthetic
+ * events emitted shortly after a touch. */
 function onOverlayTouchStart(e: TouchEvent) {
-  if (e.touches.length === 2) {
-    const dx = e.touches[0].clientX - e.touches[1].clientX
-    const dy = e.touches[0].clientY - e.touches[1].clientY
-    overlayPinchStartDist = Math.sqrt(dx * dx + dy * dy)
+  overlayLastTouchAt = Date.now()
+  const pair = touchPair(e)
+  if (pair) {
+    e.preventDefault()
+    const dist = fingerDistance(pair.a, pair.b)
+    if (!(dist > 0)) return
+    overlayPinchStartDist = dist
     overlayPinchStartScale = overlayScale.value
+    const center = overlayCenter(e)
+    const mid = fingerMid(pair.a, pair.b)
+    const focal = { x: mid.x - center.x, y: mid.y - center.y }
+    overlayPinchAnchor = contentUnder(overlayX.value, overlayY.value, overlayScale.value, focal)
     overlayTouchMoved = true
+    isDragging.value = false
+    dragStarted = false
+    setOverlayPinching(true)
   } else if (e.touches.length === 1) {
     overlayTouchMoved = false
     isDragging.value = true
     dragStarted = false
-    dragStartX = e.touches[0].clientX
-    dragStartY = e.touches[0].clientY
+    dragStartX = e.touches[0]!.clientX
+    dragStartY = e.touches[0]!.clientY
   }
 }
 function onOverlayTouchMove(e: TouchEvent) {
-  if (e.touches.length === 2 && overlayPinchStartDist > 0) {
+  overlayLastTouchAt = Date.now()
+  const pair = touchPair(e)
+  if (pair && overlayPinchStartDist > 0) {
     e.preventDefault()
-    const dx = e.touches[0].clientX - e.touches[1].clientX
-    const dy = e.touches[0].clientY - e.touches[1].clientY
-    const dist = Math.sqrt(dx * dx + dy * dy)
-    const ratio = dist / overlayPinchStartDist
-    const newScale = Math.max(0.3, Math.min(10, overlayPinchStartScale * ratio))
-    const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2
-    const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2
-    overlayX.value = midX - (midX - overlayX.value) * (newScale / overlayScale.value)
-    overlayY.value = midY - (midY - overlayY.value) * (newScale / overlayScale.value)
-    overlayScale.value = newScale
+    const dist = fingerDistance(pair.a, pair.b)
+    if (!(dist > 0)) return
+    const scale = clampOverlayScale(overlayPinchStartScale * (dist / overlayPinchStartDist))
+    const center = overlayCenter(e)
+    const mid = fingerMid(pair.a, pair.b)
+    const focal = { x: mid.x - center.x, y: mid.y - center.y }
+    const pan = pinchTo(overlayPinchAnchor, focal, scale)
+    setOverlayPinching(true)
+    setOverlayTransform(scale, pan.tx, pan.ty)
+    overlayTouchMoved = true
   } else if (e.touches.length === 1 && isDragging.value) {
-    const dx = e.touches[0].clientX - dragStartX
-    const dy = e.touches[0].clientY - dragStartY
-    if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) { dragStarted = true; overlayTouchMoved = true }
+    const t = e.touches[0]!
+    const dx = t.clientX - dragStartX
+    const dy = t.clientY - dragStartY
+    if (!dragStarted && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) dragStarted = true
     if (dragStarted) {
-      overlayX.value += dx / overlayScale.value
-      overlayY.value += dy / overlayScale.value
-      dragStartX = e.touches[0].clientX
-      dragStartY = e.touches[0].clientY
+      e.preventDefault()
+      overlayX.value += dx / (overlayScale.value || 1)
+      overlayY.value += dy / (overlayScale.value || 1)
+      dragStartX = t.clientX
+      dragStartY = t.clientY
+      overlayTouchMoved = true
     }
   }
 }
-function onOverlayTouchEnd(_e: TouchEvent) {
+function onOverlayTouchEnd(e: TouchEvent) {
+  overlayLastTouchAt = Date.now()
+  if (e.touches.length === 1) {
+    // Hand a pinch over to a one-finger pan on the remaining finger.
+    overlayPinchStartDist = 0
+    setOverlayPinching(false)
+    const t = e.touches[0]!
+    isDragging.value = true
+    dragStarted = true
+    dragStartX = t.clientX
+    dragStartY = t.clientY
+    overlayTouchMoved = true
+    return
+  }
+  if (e.touches.length > 1) return
   isDragging.value = false
   overlayPinchStartDist = 0
+  setOverlayPinching(false)
   if (!overlayTouchMoved) exitZoom()
+  overlayTouchMoved = false
+}
+function onOverlayTouchCancel(e: TouchEvent) {
+  overlayLastTouchAt = Date.now()
+  isDragging.value = false
+  overlayPinchStartDist = 0
+  overlayTouchMoved = false
+  setOverlayPinching(false)
+  if (e.touches.length === 0) return
+}
+function onOverlayClickSelf() {
+  if (touchRecently()) return
+  exitZoom()
 }
 
 /* ───────── Window resize ───────── */
@@ -1172,10 +1378,12 @@ watch(() => props.isOpen, (open) => {
   typeBuffer.value = ''
   if (!open) {
     stopVideoPlayback()
+    navDir.value = 0
     // A new session gets the one-time explanation again.
     muteHintShown = false
     return
   }
+  navDir.value = 0
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
@@ -1194,6 +1402,10 @@ watch(() => props.isOpen, (open) => {
 })
 watch(() => props.currentIndex, () => {
   typeBuffer.value = ''
+  // Drop the previous photo's `loaded` mark BEFORE the new src paints: the
+  // outgoing picture fades out on its 140ms ramp and the incoming one replays
+  // its direction-aware entrance when `onImgLoad` marks it again.
+  mediaRef.value?.querySelectorAll('.lb-img-wrap img[loaded]').forEach((el) => el.removeAttribute('loaded'))
   mediaLoaded.value = false
   imgLoadedSet.clear()
   videoKey.value++
@@ -1225,7 +1437,14 @@ watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
  * overlay standing. Dropping the buffer on entry costs nothing: the reader
  * cannot continue the word there anyway.
  */
-watch(isZoomed, (zoomedNow) => { if (zoomedNow) onTypeClear() })
+watch(isZoomed, (zoomedNow) => {
+  if (zoomedNow) onTypeClear()
+  // Capture the outgoing toolbar's box BEFORE Vue patches the v-if branch:
+  // the incoming toolbar consumes it in onMounted for its FLIP (both directions
+  // — on exit the new normal toolbar mounts before the zoom one unmounts).
+  const el = document.getElementById(p.value + 'Toolbar')
+  if (el) rememberToolbarRect(p.value, el.getBoundingClientRect())
+})
 watch(() => props.zoomMode, (val) => {
   if (val && props.isOpen && !isZoomed.value) {
     nextTick(() => {
@@ -1345,6 +1564,7 @@ onUnmounted(() => {
       tabindex="-1"
       @click="onOverlayClick"
       @mousemove="resetHideTimer"
+      @wheel="onLightboxWheel"
     >
       <div class="sl-overlay-bg"></div>
 
@@ -1368,7 +1588,17 @@ onUnmounted(() => {
           ref="mediaRef"
           :id="p + 'Media'"
           class="lightbox-media"
-          :class="{ 'nav-fading': navFading, 'lb-loading': !mediaLoaded && !isZoomed && mode === 'default' }"
+          :class="{
+            'nav-fading': navFading,
+            'nav-next': navDir === 1,
+            'nav-prev': navDir === -1,
+            'lb-loading': !mediaLoaded && !isZoomed && mode === 'default',
+          }"
+          @touchstart="onMediaTouchStart"
+          @touchmove="onMediaTouchMove"
+          @touchend="onMediaTouchEnd"
+          @touchcancel="onMediaTouchCancel"
+          @wheel="onMediaWheel"
         >
           <LightboxManga
             v-if="mode === 'manga'"
@@ -1598,7 +1828,7 @@ onUnmounted(() => {
         v-if="isZoomed"
         class="zoom-overlay"
         :class="{ grabbing: isDragging, exiting: overlayExiting }"
-        @click.self="exitZoom"
+        @click.self="onOverlayClickSelf"
         @mousemove="onOverlayMouseMove"
         @mouseup="onOverlayMouseUp"
         @wheel.prevent="onOverlayWheel"
@@ -1607,11 +1837,16 @@ onUnmounted(() => {
         @touchstart="onOverlayTouchStart"
         @touchmove="onOverlayTouchMove"
         @touchend="onOverlayTouchEnd"
+        @touchcancel="onOverlayTouchCancel"
       >
         <div
           v-if="!isVideo"
           class="zoom-overlay-canvas"
-          :class="[{ 'multi-page': isMultiPage && isDesktop }, { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition }]"
+          :class="[
+            { 'multi-page': isMultiPage && isDesktop },
+            { 'flip-active': flipActive, 'flip-no-transition': flipNoTransition },
+            { 'pinch-active': isPinching, 'drag-active': isDragging },
+          ]"
           :style="{ transform: overlayTransform }"
         >
           <template v-if="mode === 'manga' || mode === 'gallery'">
@@ -1748,6 +1983,11 @@ onUnmounted(() => {
 <style>
 /* ─── Lightbox styles (non-scoped, injected globally) ─── */
 .shared-lightbox{position:fixed;top:0;left:0;width:100%;height:100%;z-index:10001;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .18s ease,transform .18s ease;transform:scale(.96)}
+/* Desktop viewer: pinch-zoom is ours (two-finger pinch enters the photo zoom).
+   `pan-y` still lets tall media and the tag panel scroll vertically; the mobile
+   viewer keeps its own per-element touch-action contract. */
+.shared-lightbox:not(.lb-mobile){touch-action:pan-y}
+.shared-lightbox .lb-metadata{touch-action:pan-y}
 .shared-lightbox.open{opacity:1;pointer-events:auto;transform:scale(1)}
 .shared-lightbox.closing{opacity:0;transform:scale(.96)}
 /* The dialog is focusable (`tabindex="-1"`) so opening it takes the keyboard
@@ -1763,7 +2003,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
 .shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
 .shared-lightbox.initial-open .lightbox-content{transition:none}
-.shared-lightbox .lightbox-media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;min-height:200px}
+.shared-lightbox .lightbox-media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;min-height:200px;touch-action:pan-y}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
 .shared-lightbox .lightbox-media img.zoom-fit{max-width:100%;max-height:100%;object-fit:contain;box-shadow:0 4px 24px rgba(0,0,0,0.4),0 1px 4px rgba(0,0,0,0.2);pointer-events:none}
@@ -1814,16 +2054,16 @@ onUnmounted(() => {
 .lb-arrow.left{left:2vw}
 .lb-arrow.right{right:2vw}
 @media(max-width:768px){.lb-arrow{width:32px;height:32px}.lb-arrow.left{left:1vw}.lb-arrow.right{right:1vw}}
-.shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:var(--ob-well,rgba(0,0,0,.65));backdrop-filter:var(--ob-lb-backdrop,blur(12px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(12px));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));padding:6px 10px;border-radius:10px;box-shadow:var(--ob-lb-shadow,0 4px 20px rgba(0,0,0,.4));transition:opacity .4s ease, width .3s ease, padding .3s ease;flex-shrink:0}
-.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed!important;bottom:8px!important;left:50%!important;transform:translateX(-50%)!important;z-index:10002}
-.shared-lightbox .zoom-overlay .lightbox-toolbar{position:fixed;bottom:8px;left:50%;transform:translateX(-50%);z-index:10002}
+.shared-lightbox .lightbox-toolbar{position:absolute;bottom:8px;left:50%;translate:-50% 0;z-index:20;display:flex;justify-content:center;align-items:center;gap:6px;background:var(--ob-well,rgba(0,0,0,.65));backdrop-filter:var(--ob-lb-backdrop,blur(12px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(12px));border:var(--ob-lb-toolbar-border,1px solid rgba(255,255,255,.15));padding:6px 10px;border-radius:10px;box-shadow:var(--ob-lb-shadow,0 4px 20px rgba(0,0,0,.4));transition:opacity .4s ease;flex-shrink:0}
+.shared-lightbox .lightbox-toolbar.lb-zoom-toolbar{position:fixed!important;bottom:8px!important;left:50%!important;translate:-50% 0!important;z-index:10002}
+.shared-lightbox .zoom-overlay .lightbox-toolbar{position:fixed;bottom:8px;left:50%;translate:-50% 0;z-index:10002}
 .shared-lightbox .lightbox-toolbar.lb-toolbar-hidden{opacity:0;pointer-events:none}
 .shared-lightbox .lightbox-toolbar.lb-video-toolbar{padding:6px 14px;gap:8px;max-width:520px}
 .shared-lightbox .lightbox-toolbar button{background:transparent;border:none;color:var(--ob-muted,rgba(255,255,255,.8));width:30px;height:30px;border-radius:6px;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:background .15s}
 .shared-lightbox .lightbox-toolbar button:hover{background:var(--ob-raise,rgba(255,255,255,.12));color:var(--ob-ink-bright,#fff)}
 .shared-lightbox .lightbox-toolbar .zoom-level{color:var(--ob-muted,rgba(255,255,255,.5));font-size:11px;min-width:36px;text-align:center;font-variant-numeric:tabular-nums}
 .shared-lightbox .lightbox-toolbar .lb-pos{color:var(--ob-muted,rgba(255,255,255,.5));font-size:11px;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
-.shared-lightbox .lb-download-btn{background:var(--ob-raise,var(--surface2,#333));border:1px solid var(--ob-rule,var(--border,#444));border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ob-ink,var(--text,#eee));font-size:16px;line-height:1;transition:all .15s}
+.shared-lightbox .lb-download-btn{background:var(--ob-raise,var(--surface2,#333));border:1px solid var(--ob-rule,var(--border,#444));border-radius:6px;padding:4px 10px;cursor:pointer;color:var(--ob-ink,var(--text,#eee));font-size:16px;line-height:1;transition:background .15s,border-color .15s,color .15s}
 .shared-lightbox .lb-download-btn:hover{background:var(--ob-accent,var(--accent,#4a9eff));color:var(--ob-accent-ink,#fff);border-color:var(--ob-accent,var(--accent,#4a9eff))}
 .shared-lightbox .lightbox-content.lb-pulse{animation:lbPulse .25s ease}
 
@@ -1834,7 +2074,7 @@ onUnmounted(() => {
 @keyframes lbPulse{0%{transform:scale(1)}50%{transform:scale(1.005)}100%{transform:scale(1)}}
 
 /* Zoom overlay */
-.zoom-overlay{position:fixed;inset:0;z-index:9998;background:var(--ob-scrim-strong,rgba(0,0,0,0.85));display:flex;align-items:center;justify-content:center;animation:fadeIn .3s ease;cursor:grab}
+.zoom-overlay{position:fixed;inset:0;z-index:9998;background:var(--ob-scrim-strong,rgba(0,0,0,0.85));display:flex;align-items:center;justify-content:center;animation:fadeIn .3s ease;cursor:grab;touch-action:none;overscroll-behavior:contain}
 .zoom-overlay.exiting{animation:zoomOut .2s ease forwards}
 .zoom-overlay.grabbing{cursor:grabbing}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
@@ -1879,7 +2119,7 @@ onUnmounted(() => {
 .lightbox-media.lb-loading{background:var(--ob-accent-wash,var(--accent-glow));box-shadow:inset 0 0 80px var(--ob-accent-wash,var(--accent-glow))}
 .zoom-overlay-canvas{position:fixed;z-index:9999;top:50%;left:50%;display:flex;gap:4px;align-items:center;justify-content:center;transform-origin:center center;transition:transform .3s cubic-bezier(0.16,1,0.3,1),opacity .3s}
 .zoom-overlay-canvas.multi-page{flex-direction:row}
-.zoom-overlay-canvas.flip-no-transition{transition:none!important}
+.zoom-overlay-canvas.flip-no-transition,.zoom-overlay-canvas.pinch-active,.zoom-overlay-canvas.drag-active{transition:none!important}
 .zoom-overlay-canvas .zoom-overlay-img{max-width:50vw;max-height:90vh;object-fit:contain;cursor:grab;user-select:none;-webkit-user-drag:none}
 
 
@@ -1943,6 +2183,26 @@ onUnmounted(() => {
 .shared-lightbox .zoom-overlay img,
 .shared-lightbox .zoom-overlay video{transition:filter 180ms ease-out}
 
+/* ─── DIRECTION-AWARE PHOTO SWAP ───
+   The pinned 140ms fade on `.lightbox-media` / `.lb-img-wrap img` stays as the
+   load contract; these keyframes add the visible part of a page turn: the
+   outgoing picture slides/fades a few px in the travel direction and the
+   incoming one enters from the opposite side with a small scale, over ~240ms.
+   Only `.zoom-canvas` (the picture layer) moves — never `.lightbox-media`, so
+   the toolbar/arrows stay put. `prefers-reduced-motion` neutralises all of it. */
+@keyframes lb-swap-out-next{from{opacity:1;transform:translateX(0) scale(1)}to{opacity:0;transform:translateX(-14px) scale(.985)}}
+@keyframes lb-swap-out-prev{from{opacity:1;transform:translateX(0) scale(1)}to{opacity:0;transform:translateX(14px) scale(.985)}}
+@keyframes lb-swap-in-next{from{opacity:0;transform:translateX(16px) scale(.982)}to{opacity:1;transform:none}}
+@keyframes lb-swap-in-prev{from{opacity:0;transform:translateX(-16px) scale(.982)}to{opacity:1;transform:none}}
+.shared-lightbox .lightbox-media.nav-fading.nav-next .zoom-canvas{animation:lb-swap-out-next 160ms cubic-bezier(0.4,0,1,1) forwards}
+.shared-lightbox .lightbox-media.nav-fading.nav-prev .zoom-canvas{animation:lb-swap-out-prev 160ms cubic-bezier(0.4,0,1,1) forwards}
+.shared-lightbox .lightbox-media.nav-next .lb-img-wrap img[loaded]{animation:lb-swap-in-next 240ms cubic-bezier(0.22,1,0.36,1)}
+.shared-lightbox .lightbox-media.nav-prev .lb-img-wrap img[loaded]{animation:lb-swap-in-prev 240ms cubic-bezier(0.22,1,0.36,1)}
+.shared-lightbox .lightbox-media.nav-next .manga-spread,
+.shared-lightbox .lightbox-media.nav-next .gal-single-img.is-loaded{animation:lb-swap-in-next 240ms cubic-bezier(0.22,1,0.36,1)}
+.shared-lightbox .lightbox-media.nav-prev .manga-spread,
+.shared-lightbox .lightbox-media.nav-prev .gal-single-img.is-loaded{animation:lb-swap-in-prev 240ms cubic-bezier(0.22,1,0.36,1)}
+
 @media (prefers-reduced-motion: reduce){
   /* A hard swap: no blur ramp, no photo fade, no scale. The mask itself still
      applies — this gate kills the motion, never the mode. */
@@ -1957,6 +2217,13 @@ onUnmounted(() => {
   .lb-typeahead{transition:none}
   .shared-lightbox .lightbox-media{transition:background .4s ease,box-shadow .4s ease}
   .shared-lightbox .lightbox-media.nav-fading{opacity:0}
+  .shared-lightbox .lightbox-media.nav-fading .zoom-canvas,
+  .shared-lightbox .lightbox-media.nav-next .lb-img-wrap img[loaded],
+  .shared-lightbox .lightbox-media.nav-prev .lb-img-wrap img[loaded],
+  .shared-lightbox .lightbox-media.nav-next .manga-spread,
+  .shared-lightbox .lightbox-media.nav-prev .manga-spread,
+  .shared-lightbox .lightbox-media.nav-next .gal-single-img.is-loaded,
+  .shared-lightbox .lightbox-media.nav-prev .gal-single-img.is-loaded{animation:none!important}
 }
 
 /* The plate layer: transparent to clicks except for its own card, above the zoom

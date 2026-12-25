@@ -16,6 +16,15 @@ export interface Comic {
   created_at: string | null
   source: string
   page_count: number
+  /** Derived by `/api/comics/list` from `comics.tags` + `comics.source`
+   *  (`russian` | `english` | `other`). Optional so older fixtures and cached
+   *  responses still type-check; the catalogue derives a bucket locally when
+   *  it is absent. */
+  language?: string | null
+  /** Optional raw tags for client-side language derivation (the list endpoint
+   *  currently returns only the derived `language`, but fixtures/tests may
+   *  supply tags directly). */
+  tags?: string | string[] | null
 }
 
 // Страница комикса: канонический тип вынесен в shared/viewer/types (F1) —

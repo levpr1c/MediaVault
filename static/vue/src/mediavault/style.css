@@ -257,7 +257,9 @@ a:hover {
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
-  transition: transform 0.5s ease;
+  /* 2026-12-25: владелец попросил спокойнее и на 0,2 с дольше (0.5s → 0.7s),
+     мягкий decel вместо резкого старта. */
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .fx-shine:hover::after {
@@ -309,7 +311,8 @@ a:hover {
    `transform` stays non-reflowing, so nothing in the strip's 41px geometry or
    `--gsb-top` can move. The reduced-motion gate below still disables it. */
 .fx-spring {
-  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  /* 2026-12-25: +0.2s по просьбе владельца (0.5s → 0.7s), тот же мягкий decel. */
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .fx-spring:hover {
@@ -573,16 +576,18 @@ html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
   }
 }
 
-/* ═══ OBSIDIAN · перекраска страницы галереи (2026-12-24) ═══
+/* ═══ OBSIDIAN · перекраска галереи и поиска (2026-12-24 / 2026-12-25) ═══
    Палитра взята из градиента Obsidian (Augustas, «feel free to steal my color
    palettes», 03/10): 0% #D8DBE0 · 25% #8A8F98 · 50% #3B3F46 · 75% #17191D ·
    100% #050506. Монохром: чистый чёрный ground, графитовые поверхности,
    серебряные чернила; акцент — тот же серебряный свет, без цветного оттенка.
 
-   Скоуп — маршрут галереи: `data-gv-theme="obsidian"` ставит на <html>
-   `views/gallery/GalleryView.vue` и снимает при уходе. Все `:root` /
-   `[data-theme="light"]` токены и все исходники компонентов остаются
-   нетронутыми; перекраска идёт аддитивным каскадом поверх. */
+   Скоуп — маршруты галереи и поиска: `data-gv-theme="obsidian"` ставят на <html>
+   `views/gallery/GalleryView.vue` и `views/search/SearchView.vue` и снимают при
+   уходе. Все `:root` / `[data-theme="light"]` токены и все исходники компонентов
+   остаются нетронутыми; перекраска идёт аддитивным каскадом поверх. Правила
+   галереи живут под `.gv-*`, правила поиска — в `views/search/search-obsidian.css`
+   под `.cs-*` / `.ss-*`, поэтому маршруты не пересекаются. */
 html[data-gv-theme='obsidian'] {
   --ob-ground: #050506;
   --ob-well: #17191d;
@@ -711,8 +716,13 @@ html[data-gv-theme='obsidian'] .mv-nav-link:hover {
 }
 
 /* Каскад токенов на `.gv-stack` (общий предок `.v2c-bg` и `.gv-view`):
-   фон-виньетка читает `--v2c-bg` с того же узла, что и вся галерея. */
-html[data-gv-theme='obsidian'] .gv-stack {
+   фон-виньетка читает `--v2c-bg` с того же узла, что и вся галерея.
+   `.cc-stack` — тот же каскад для каталога комиксов: он носит
+   `data-gv-theme="obsidian"` на <html> так же, как маршрут галереи, поэтому
+   пейджер комиксов (читающий `--v2c-*`/`--input-*`) получает Obsidian-палитру
+   без переписывания. Галерейные layout-правила (`.gv-*`) сюда не попадают. */
+html[data-gv-theme='obsidian'] .gv-stack,
+html[data-gv-theme='obsidian'] .cc-stack {
   --bg: var(--ob-ground);
   --surface: var(--ob-well);
   --surface2: var(--ob-raise);
@@ -748,12 +758,14 @@ html[data-gv-theme='obsidian'] .gv-stack {
 /* Простой фоновый градиент (не плоская заливка): мягкий свет сверху вниз
    между двумя соседними ступенями палитры Obsidian — без граней, зерна и
    дополнительных слоёв; одна краска на один композитный слой .v2c-bg. */
-html[data-gv-theme='obsidian'] .gv-stack .v2c-bg {
+html[data-gv-theme='obsidian'] .gv-stack .v2c-bg,
+html[data-gv-theme='obsidian'] .cc-stack .v2c-bg {
   background-color: var(--ob-ground);
   background-image: radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%);
 }
 
-html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg {
+html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg,
+html[data-gv-theme='obsidian'][data-theme='light'] .cc-stack .v2c-bg {
   background-color: var(--ob-ground);
   background-image: radial-gradient(130% 95% at 50% -10%, #e9ebee 0%, #d8dbe0 50%, #c9cdd3 100%);
 }

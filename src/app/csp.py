@@ -50,17 +50,21 @@ The relaxations below are deliberate and each has a reason, not a habit:
   legacy templates declare ``style="…"`` attributes and several pages carry a ``<style>``
   block for their own layout. CSS injection is a much smaller prize than script
   execution (exfiltration via ``background-image`` is already bounded by ``img-src``).
-* ``img-src 'self' https: data:`` — tile previews point at remote CDNs. The CDN proxy
-  (``static/vue/src/shared/cdnProxy.ts``) only rewrites ``cdn.donmai.us`` and
+* ``img-src 'self' https: data: blob:`` — tile previews point at remote CDNs. The CDN
+  proxy (``static/vue/src/shared/cdnProxy.ts``) only rewrites ``cdn.donmai.us`` and
   ``danbooru.donmai.us``; every other host is passed through untouched, so ``'self'``
   alone would blank those previews. ``data:`` covers the inline SVG background images
-  in ``portal/style.css`` and ``content-mgmt/style.css``.
-* ``media-src 'self' https:`` — the same argument for the hover video previews, which
-  play remote media directly.
+  in ``portal/style.css`` and ``content-mgmt/style.css``. ``blob:`` covers the upload
+  dialog's local preview: ``UploadModal.vue`` mints a ``URL.createObjectURL(file)``
+  before the bytes land in the library, and without ``blob:`` the preview is blank
+  with no visible error (the browser just refuses the object URL).
+* ``media-src 'self' https: blob:`` — the same argument for the hover video previews,
+  which play remote media directly, plus the upload dialog's local video preview.
 * ``connect-src 'self'`` — every ``fetch``, every ``EventSource`` (``/api/scan-progress``,
   ``/api/admin-vue/source-test``, the DB regen stream) and every download POST is
-  same-origin. There is no worker and no ``blob:`` URL in any of the six builds
-  (checked: no ``new Worker``, no ``createObjectURL``), so nothing else is needed.
+  same-origin. The one ``createObjectURL`` caller is the upload dialog's local media
+  preview — consumed by ``img``/``video`` (``blob:`` in the two directives above), not
+  fetched — and no build spawns a ``Worker``, so ``connect-src`` stays same-origin.
 * ``font-src 'self' data:`` — the faces themselves come from the Vite bundles
   (``@fontsource/unbounded`` + the npm font packages, emitted into ``dist/assets``),
   so no webfont CDN is involved. ``static/fonts/`` and ``static/css/base.css`` were
@@ -111,8 +115,8 @@ CSP_POLICY: str = '; '.join((
     "default-src 'self'",
     _SCRIPT_SRC,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' https: data:",
-    "media-src 'self' https:",
+    "img-src 'self' https: data: blob:",
+    "media-src 'self' https: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",
     "object-src 'none'",

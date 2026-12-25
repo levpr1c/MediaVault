@@ -547,3 +547,104 @@ describe('SearchSamplesOverlay — SFW', () => {
     expect(source).not.toContain('innerWidth')
   })
 })
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 7. Inline disclosure — Samples is in flow inside Search, not a modal overlay
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+describe('Samples — inline disclosure inside Search', () => {
+  const SEARCH_PAYLOAD = {
+    results: {
+      rule34: {
+        results: [{ id: 9001, preview_url: 'https://example.com/p.jpg', file_count: 1, tags: ['a'] }],
+        total: 1,
+      },
+    },
+    cat_colors: {},
+  }
+
+  async function mountSearchWithSamples(): Promise<VueWrapper> {
+    stubApi({
+      '/api/settings': () => json({}),
+      '/api/tags/autocomplete': () => json([]),
+      '/api/content-mgmt/search': () => json(SEARCH_PAYLOAD),
+      [SAMPLES_URL]: () => json(SAMPLES_PAYLOAD),
+      [UNTAGGED_URL]: () => json(UNTAGGED_PAYLOAD),
+    })
+    const wrapper = mount(ContentSearch, {
+      attachTo: document.body,
+      global: { stubs: { teleport: true } },
+    })
+    await flushPromises()
+    await wrapper.find('.cs-input').setValue('cats')
+    await wrapper.find('.cs-search-btn').trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('opens inside .cs-container as a region, never a teleported modal or scrim', async () => {
+    const wrapper = await mountSearchWithSamples()
+    const trigger = wrapper.find('[data-testid="samples-open"]')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(trigger.attributes('aria-controls')).toBe('cs-samples-panel')
+    expect(trigger.attributes('aria-haspopup')).toBeUndefined()
+
+    await trigger.trigger('click')
+    await flushPromises()
+
+    const panel = wrapper.find('[data-testid="samples-panel"]')
+    expect(panel.exists()).toBe(true)
+    expect(panel.attributes('role')).toBe('region')
+    expect(panel.attributes('aria-modal')).toBeUndefined()
+    expect(panel.attributes('id')).toBe('cs-samples-panel')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.ss-overlay').exists()).toBe(false)
+    expect(document.body.querySelector(':scope > [data-testid="samples-panel"]')).toBeNull()
+
+    // In-flow: the panel is a child of the search container and sits ABOVE the
+    // results, pushing them down rather than covering them.
+    const container = wrapper.find('.cs-container').element
+    const results = wrapper.find('.cs-results').element
+    expect(container.contains(panel.element)).toBe(true)
+    expect(panel.element.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.find('.cs-results .cs-card').exists()).toBe(true)
+    expect(wrapper.findAll('[data-testid="samples-strip"] > li')).toHaveLength(2)
+
+    wrapper.unmount()
+  })
+
+  it('closes by Escape and by the panel close button, restoring aria-expanded', async () => {
+    const wrapper = await mountSearchWithSamples()
+    const trigger = wrapper.find('[data-testid="samples-open"]')
+
+    await trigger.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="samples-panel"]').exists()).toBe(true)
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="samples-panel"]').exists()).toBe(false)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+
+    await trigger.trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-testid="samples-close"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="samples-panel"]').exists()).toBe(false)
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('Escape in the search field does not collapse the inline panel', async () => {
+    const wrapper = await mountSearchWithSamples()
+    await wrapper.find('[data-testid="samples-open"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.cs-input').trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="samples-panel"]').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
+})

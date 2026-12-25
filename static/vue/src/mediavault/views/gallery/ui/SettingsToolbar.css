@@ -292,7 +292,12 @@
      FADES in rather than snapping, which is the same three-property list the pager's
      own number buttons transition (`GalleryPagination.css:304` / `:337`). It needs no
      gate of its own: the gate below already sets `transition: none` on `.gv-btn`. */
-  transition: color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+  /* 2026-12-25: владелец попросил спокойнее и на 0,2 с дольше: было 0.2s ease,
+     стало 0.4s с мягкой кривой (без резкого старта) на цвет/границу/фон. */
+  transition:
+    color 0.4s cubic-bezier(0.25, 0.1, 0.25, 1),
+    border-color 0.4s cubic-bezier(0.25, 0.1, 0.25, 1),
+    background-color 0.4s cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 .gv-btn:hover {

@@ -96,6 +96,9 @@ class ComicListItem(BaseModel):
     created_at: str | int | None = None
     source: str = ''
     page_count: int = 0
+    # Derived on read from `comics.tags` + `comics.source` (no migration):
+    # `russian` | `english` | `other`. See services/comic_language.py.
+    language: str = ''
 
 
 class ComicAddResult(BaseModel):

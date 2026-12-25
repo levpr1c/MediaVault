@@ -2,75 +2,58 @@
 /**
  * ComicsCatalogView — каталог комиксов (MediaVault, read-only).
  *
- * Сетка карточек из store: fetchComics() → GET /api/comics/list → голый массив
- * [{id, title, cover, created_at, source, page_count}]. Поле `tags` в ответе
- * ОТСУТСТВУЕТ (learnings F3, факт 1) — теги живут только в БД и отдаются через
- * admin-only /api/comics/metadata-export. Поэтому карточка показывает обложку,
- * title, page_count и source — «превью тегов» из плана невозможно без нового
- * бэкенд-поля (запрещено: MUST NOT трогать бэкенд).
+ * Сетка карточек из store: fetchComics() → GET /api/comics/list →
+ * [{id, title, cover, created_at, source, page_count, language}]. Поле `language`
+ * бэкенд выводит из существующих `comics.tags` + `comics.source`
+ * (`services/comic_language.py`): `russian` | `english` | `other`. Обложка идёт
+ * через `/api/thumbnail?path=...` (SSRF-защищённый эндпоинт, AVIF on demand).
  *
- * Обложка: `/api/thumbnail?path=${encodeURIComponent(cover)}` — живой эндпоинт
- * бэкенда (routes/media.py), SSRF-защищён, генерирует AVIF-миниатюры on demand и
- * работает всегда. Статический mount /thumbs регистрируется только при
- * существовании {media_dir}/thumbs (в проде его нет) — поэтому НЕ использовать.
- * cover = cover_path или первая страница.
+ * ── OBSIDIAN ON THE COMICS ROUTE ─────────────────────────────────────────────
+ * The owner asked for the gallery's current Obsidian look on this page too. The
+ * route therefore stamps `data-gv-theme="obsidian"` on <html> for its lifetime
+ * (the same attribute `views/gallery/GalleryView.vue` writes), which activates
+ * the additive palette in `mediavault/style.css` for the shell, header and
+ * ground. The `.cc-stack` wrapper also gets the same `--v2c-*`/`--ob-*` token
+ * cascade the gallery's `.gv-stack` gets, so `ComicsCatalogPager.vue` (which
+ * still reads the `--v2c-*` contract) turns monochrome without being rewritten.
+ * No gallery layout rule is inherited: `.gv-*` selectors never match here.
  *
- * ── THE WALL'S LANGUAGE, NOT A SECOND PRODUCT (2026-11-25) ──────────────────
- * Owner: «возьми дизайн галереи на роуте mediavault за основу и примени идеи к
- * странице комиксов». Everything below is TRANSCRIBED from `views/gallery/ui/`
- * rather than invented, and the gallery itself is only READ (no file under
- * `views/gallery/` is edited):
+ * ── FILTERS: TITLE + LANGUAGE + ORDERING ────────────────────────────────────
+ * The date-period filter is gone (owner: «непонятно/не нужно»). In its place is
+ * a LANGUAGE filter with four states (all / Russian / English / Other), next to
+ * the four-state ordering selector. Both are custom on-page dropdowns
+ * (`CatalogDropdown.vue` — ARIA combobox/listbox, keyboard, click-outside,
+ * motion-v spring gated by useReducedMotion) instead of native `<select>`s.
+ * Filtering and ordering are client-side over the whole array the endpoint
+ * already returns; the pager counts the FILTERED set (`comicsCatalogFilter.ts`).
  *
- *   ground      `GalleryBackground` is mounted as the catalogue's sibling — the same
- *               static vignette over `--v2c-bg`, inside the same `isolation:
- *               isolate` stacking wrapper, which is the mechanism that makes it
- *               visible at all (`.gv-stack`).
- *   chrome      the header is `GalleryChrome`'s card: 88% `--v2c-surface`, an 8%
- *               accent hairline, the two-layer `--v2c-shadow`, radius 13, the 8px
- *               rest drop under the header, and the win «away on the way down, back
- *               on the first upward pixel» from the SAME hook the gallery uses
- *               (`useGalleryChromeAutohide`).
- *   card        `GalleryTile`'s geometry: radius 8, `var(--border)` hairline, 88%
- *               surface, no resting shadow, hover = `scale: 1.02` + accent hairline
- *               + `0 2px 8px var(--v2c-shadow)`, focus ring 2px. The caption follows
- *               the SAME three `cardStyle` modes the wall uses — `simple` reveals on
- *               hover/focus, `card` keeps the strip, `below` drops it to a solid plate
- *               under the cover — read through the gallery's own reader
- *               (`useGalleryCardStyle`), so the settings switch keeps ONE reader.
- *   pager       `GalleryPagination`'s numbers: 30px targets, radius 12, the current
- *               page on `--v2c-primary-container`, the compact `⟨ 3 / 4 ⟩` form below
- *               860px, one centred pill — mounted ABOVE and BELOW the grid from one
- *               component over one `page` ref (`ComicsCatalogPager.vue`), plus the
- *               numeric jump field and the ten-page double chevrons the wall's pager
- *               grew on the same day.
- *   filters     one row in the chrome: a real search field over `title` (16px type so
- *               iOS never zooms), a period `<select>` and a four-state ordering
- *               `<select>`. Client-side over the array the endpoint already returns —
- *               no API change — and the pager counts the FILTERED set, never the raw
- *               one (`comicsCatalogFilter.ts` holds the arithmetic).
- *   empty       `GalleryEmptyState`'s language: display face on the heading, 12px
- *               variant prose, no card and no border around either. An empty FILTER
- *               result is its own state: it says which filter produced nothing and
- *               offers the way back, rather than rendering an empty grid.
- *   mobile      the gallery's own breakpoint (599.98px), safe-area insets, 44px
- *               targets and an opaque bar — `MobileChrome.css`'s rules, not a second
- *               set.
+ * ── 60 PER PAGE + RESPONSIVE COLUMNS ────────────────────────────────────────
+ * The owner reported that 24 covers per page was wrong on a wide monitor. The
+ * page size is now 60 (`CATALOG_PAGE_SIZE`) and the grid's column count is
+ * deterministic CSS (`--cc-cols`):
+ *   2 (phone) → 3 (small tablet) → 4 (tablet/4:3 1024) → 5 (4:3 ≥1100 /
+ *   16:10) → 6 (16:10) → 7 (16:9) → 8 (18:9) → 10 (21:9), using width +
+ *   min-aspect-ratio media queries. No JS viewport-width read anywhere.
+ *
+ * ── THE WALL'S LANGUAGE, NOT A SECOND PRODUCT ──────────────────────────────
+ * Chrome, cards, pager and empty states follow the gallery's Obsidian branch:
+ * ground from `GalleryBackground` inside an isolated `.cc-stack`, the same
+ * chrome autohide hook, the same `cardStyle` reader, monochrome 1px hairlines,
+ * radius 8 cards / 4 chips, 2px focus rings, and a single reduced-motion gate.
  *
  * NOT touched: `views/gallery/**`, `components/Lightbox*`, admin, settings, routers.
- * No new dependency; no Tailwind (this is not a Tailwind build).
  */
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   PhArrowsDownUp,
   PhArrowClockwise,
   PhBookBookmark,
   PhBooks,
-  PhCalendarBlank,
-  PhCaretDown,
   PhFunnelX,
   PhImageSquare,
   PhMagnifyingGlass,
+  PhTranslate,
   PhWarning,
   PhX,
 } from '@phosphor-icons/vue'
@@ -85,15 +68,18 @@ import { useGalleryCardStyle } from '../views/gallery/ui/use-gallery-card-style'
 import { useGalleryChromeAutohide } from '../views/gallery/ui/use-gallery-chrome-autohide'
 import { scrollSourceOf } from '../views/gallery/ui/scroll-container'
 import ComicsCatalogPager from './ComicsCatalogPager.vue'
+import CatalogDropdown from './CatalogDropdown.vue'
 import {
+  CATALOG_PAGE_SIZE,
+  comicLanguage,
   filterComics,
-  isCatalogRange,
+  isCatalogLanguage,
   isCatalogSort,
   readCatalogPrefs,
   sortComics,
   writeCatalogPrefs,
 } from './comicsCatalogFilter'
-import type { CatalogRange, CatalogSort } from './comicsCatalogFilter'
+import type { CatalogLanguage, CatalogSort } from './comicsCatalogFilter'
 import type { Comic } from '../stores/useMediaVaultStore'
 
 const { t } = useI18n()
@@ -121,8 +107,6 @@ const { hidden: chromeHidden, reduceMotion } = useGalleryChromeAutohide(chromeRo
 // Контракт auto-fetch: {ok, async:true} | {ok, async:true, skipped:'scan_in_progress'}.
 // Контракт scan-progress: {status,type,total_folders,folders_done,current_folder,error},
 //   status ∈ 'idle' | 'scanning' | 'full_scan' | 'done' | 'error' (src/app/tasks/scan.py:50).
-// computed, а не снимок на импорте модуля: шелл пере-рендерит data-атрибуты на
-// каждый запрос, а ленивый чанк импортируется один раз на страницу.
 const isAdmin = computed(() => {
   const shell = readShellAuth()
   return hasPerm(shell.role, shell.permissions, 'admin')
@@ -228,50 +212,49 @@ onUnmounted(() => {
 })
 
 /* ── FILTER, ORDER, PAGE — ALL CLIENT-SIDE, OVER ONE ARRAY ─────────────────────
- * `/api/comics/list` returns the whole catalogue in one array (measured: 88 rows),
- * already `created_at DESC`, so there is nothing to ask the server for and no
- * parameter to add. The pipeline is `filtered → ordered → paged`, in that order,
- * because that is the only order in which the pager can be honest: its `pageCount`
- * divides the array the reader is actually looking at. The arithmetic itself lives
+ * `/api/comics/list` returns the whole catalogue in one array, already
+ * `created_at DESC`. Pipeline: `filtered → ordered → paged`. The arithmetic lives
  * in `comicsCatalogFilter.ts` (pure, DOM-free, asserted directly); this block is
- * the wiring. 24 per page keeps one page to a screen or two of covers, the same
- * argument the wall ships a pager for instead of an infinite field.
+ * the wiring.
  *
- * ORDERING AND PERIOD PERSIST; THE QUERY AND THE PAGE DO NOT. A reader who reloads
+ * LANGUAGE AND ORDERING PERSIST; THE QUERY AND THE PAGE DO NOT. A reader who reloads
  * wants their catalogue, not the half-typed search that narrowed it to nothing.
- * Storage is the gallery's envelope (`views/gallery/core/store/prefs.ts`) at this
- * page's own scale — `{v: 1, sort, range}`, version guard wholesale, field guard
- * per field — and it lives in the pure module, never in the gallery's store.
+ * Storage is the gallery's envelope at this page's own scale —
+ * `{v: 1, sort, language}` — version guard wholesale, field guard per field —
+ * and it lives in the pure module, never in the gallery's store.
  */
-const PER_PAGE = 24
+const PER_PAGE = CATALOG_PAGE_SIZE
 const page = ref(1)
 
 const storedPrefs = readCatalogPrefs()
 const titleQuery = ref('')
-const rangeFilter = ref<CatalogRange>(storedPrefs.range)
+const languageFilter = ref<CatalogLanguage>(storedPrefs.language)
 const sortMode = ref<CatalogSort>(storedPrefs.sort)
 
-/** The two selects' vocabularies, in the order they render. Labels are keys, not copies. */
-const RANGE_OPTIONS: readonly { value: CatalogRange; key: string; fallback: string }[] = [
-  { value: 'all', key: 'mv.catalog.dateAll', fallback: 'All time' },
-  { value: 'week', key: 'mv.catalog.dateWeek', fallback: 'Past week' },
-  { value: 'month', key: 'mv.catalog.dateMonth', fallback: 'Past month' },
-  { value: 'year', key: 'mv.catalog.dateYear', fallback: 'Past year' },
-]
+/**
+ * The dropdowns' vocabularies, in render order. Labels are i18n keys, not copies:
+ * the new keys fall back to English until the locale JSON is updated.
+ */
+const languageOptions = computed<readonly { value: CatalogLanguage; label: string }[]>(() => [
+  { value: 'all', label: t('mv.catalog.languageAll', 'All languages') },
+  { value: 'russian', label: t('mv.catalog.languageRussian', 'Russian') },
+  { value: 'english', label: t('mv.catalog.languageEnglish', 'English') },
+  { value: 'other', label: t('mv.catalog.languageOther', 'Other') },
+])
 
-const SORT_OPTIONS: readonly { value: CatalogSort; key: string; fallback: string }[] = [
-  { value: 'newest', key: 'mv.catalog.sortNewest', fallback: 'Newest first' },
-  { value: 'oldest', key: 'mv.catalog.sortOldest', fallback: 'Oldest first' },
-  { value: 'title-asc', key: 'mv.catalog.sortTitleAsc', fallback: 'Title A–Z' },
-  { value: 'title-desc', key: 'mv.catalog.sortTitleDesc', fallback: 'Title Z–A' },
-]
+const sortOptions = computed<readonly { value: CatalogSort; label: string }[]>(() => [
+  { value: 'newest', label: t('mv.catalog.sortNewest', 'Newest first') },
+  { value: 'oldest', label: t('mv.catalog.sortOldest', 'Oldest first') },
+  { value: 'title-asc', label: t('mv.catalog.sortTitleAsc', 'Title A–Z') },
+  { value: 'title-desc', label: t('mv.catalog.sortTitleDesc', 'Title Z–A') },
+])
 
 const hasFilters = computed(
-  () => titleQuery.value.trim() !== '' || rangeFilter.value !== 'all',
+  () => titleQuery.value.trim() !== '' || languageFilter.value !== 'all',
 )
 
 const filteredComics = computed(() =>
-  filterComics(store.comics, titleQuery.value, rangeFilter.value),
+  filterComics(store.comics, titleQuery.value, languageFilter.value),
 )
 const orderedComics = computed(() => sortComics(filteredComics.value, sortMode.value))
 const pageCount = computed(() => Math.max(1, Math.ceil(orderedComics.value.length / PER_PAGE)))
@@ -292,23 +275,20 @@ const countLabel = computed(() =>
     : t('mv.catalog.count', '{n} comics', { named: { n: store.comics.length } }),
 )
 
-/**
- * An empty result is a RESULT, not an empty grid: it names the filter that produced
- * it. The period is deliberately NOT interpolated into these sentences — its label is
- * capitalised for the select and would read as a proper noun mid-sentence — and it
- * does not need to be: the select that carries it is still on screen directly above.
- */
+/** An empty result names the filter that produced it and offers the way back. */
 const noMatchHint = computed(() => {
   const query = titleQuery.value.trim()
-  if (query && rangeFilter.value !== 'all') {
-    return t('mv.catalog.noMatchBoth', 'No comic title contains “{query}” in the selected period.', {
-      named: { query },
-    })
+  if (query && languageFilter.value !== 'all') {
+    return t(
+      'mv.catalog.noMatchQueryLanguage',
+      'No comic title contains “{query}” in the selected language.',
+      { named: { query } },
+    )
   }
   if (query) {
     return t('mv.catalog.noMatchQuery', 'No comic title contains “{query}”.', { named: { query } })
   }
-  return t('mv.catalog.noMatchRange', 'No comics were added in the selected period.')
+  return t('mv.catalog.noMatchLanguage', 'No comics in the selected language.')
 })
 
 const searchInput = useTemplateRef<HTMLInputElement>('searchInput')
@@ -320,22 +300,18 @@ function clearSearch(): void {
 
 function clearFilters(): void {
   titleQuery.value = ''
-  rangeFilter.value = 'all'
+  languageFilter.value = 'all'
   sortMode.value = 'newest'
   searchInput.value?.focus()
 }
 
-/** `<select>` hands back a string, so the two unions are narrowed rather than cast. */
-function onRangeChange(event: Event): void {
-  const target = event.target
-  if (!(target instanceof HTMLSelectElement)) return
-  if (isCatalogRange(target.value)) rangeFilter.value = target.value
+/** Dropdowns emit strings; the two unions are narrowed rather than cast. */
+function onLanguageChange(value: string): void {
+  if (isCatalogLanguage(value)) languageFilter.value = value
 }
 
-function onSortChange(event: Event): void {
-  const target = event.target
-  if (!(target instanceof HTMLSelectElement)) return
-  if (isCatalogSort(target.value)) sortMode.value = target.value
+function onSortChange(value: string): void {
+  if (isCatalogSort(value)) sortMode.value = value
 }
 
 /**
@@ -365,7 +341,7 @@ function scrollToTop(): void {
 
 /* A filter or an ordering change invalidates the page number: page 4 of 12 is not
    page 4 of 2. Reset FIRST, then let the clamp below catch a count that shrank. */
-watch([titleQuery, rangeFilter, sortMode], () => {
+watch([titleQuery, languageFilter, sortMode], () => {
   page.value = 1
 })
 
@@ -376,8 +352,8 @@ watch(pageCount, (total) => {
 
 /* The two persisted settings, written through the same guarded envelope they are read
    with — a private-mode browser simply loses them for the session. */
-watch([rangeFilter, sortMode], () => {
-  writeCatalogPrefs({ sort: sortMode.value, range: rangeFilter.value })
+watch([languageFilter, sortMode], () => {
+  writeCatalogPrefs({ sort: sortMode.value, language: languageFilter.value })
 })
 
 function openComic(comic: Comic): void {
@@ -420,25 +396,40 @@ function formatDate(value: string | null): string {
   return d.toLocaleDateString()
 }
 
+function languageLabel(comic: Comic): string {
+  const language = comicLanguage(comic)
+  if (language === 'russian') return t('mv.catalog.languageRussian', 'Russian')
+  if (language === 'english') return t('mv.catalog.languageEnglish', 'English')
+  return t('mv.catalog.languageOther', 'Other')
+}
+
 async function load(): Promise<void> {
   retrying.value = true
   await store.fetchComics()
   retrying.value = false
 }
 
+/* Obsidian restyle scoped to the comics route, mirroring
+   `views/gallery/GalleryView.vue`: the attribute on <html> turns the shell,
+   header and `GalleryBackground` ground monochrome, and the `.cc-stack` token
+   cascade in `mediavault/style.css` repaints the pager too. */
 onMounted(() => {
+  document.documentElement.dataset.gvTheme = 'obsidian'
   void ensureCardStyle()
   if (store.comics.length === 0 && !store.loading && !store.error) {
     void load()
   }
+})
+
+onBeforeUnmount(() => {
+  delete document.documentElement.dataset.gvTheme
 })
 </script>
 
 <template>
   <!-- The gallery's stacking wrapper: `isolation` makes THIS box the stacking
        context the background's `z-index: -1` resolves against, exactly as
-       `.gv-stack` does for the wall. Without it the opaque `.mv-shell` background
-       paints over the ground and the catalogue looks like it has none. -->
+       `.gv-stack` does for the wall. -->
   <div class="cc-stack">
     <GalleryBackground />
 
@@ -495,12 +486,9 @@ onMounted(() => {
           {{ scanError }}
         </p>
 
-        <!-- ── Filters: title, period, ordering — one row over the same grammar ──
-             The search box is a real search field (`type="search"`, `inputmode="search"`,
-             16px type so iOS never zooms the page), and the two `<select>`s are the
-             platform's own pickers: at 360px a calendar popover has nowhere to go and a
-             native picker has the whole screen, so the DATE filter is presets rather than
-             two date inputs, and the ORDERING is one control with four states. -->
+        <!-- ── Filters: title, language, ordering — one row over the same grammar ──
+             A real search field (16px type so iOS never zooms), then two custom
+             on-page dropdowns (`CatalogDropdown`), never native pickers. -->
         <div class="cc-filters">
           <div class="cc-search">
             <PhMagnifyingGlass :size="15" class="cc-search-icon" aria-hidden="true" />
@@ -531,35 +519,26 @@ onMounted(() => {
             </button>
           </div>
 
-          <label class="cc-select">
-            <PhCalendarBlank :size="14" class="cc-select-icon" aria-hidden="true" />
-            <select
-              class="cc-select-native"
-              :value="rangeFilter"
-              :aria-label="t('mv.catalog.filterDate', 'Period')"
-              @change="onRangeChange"
-            >
-              <option v-for="option in RANGE_OPTIONS" :key="option.value" :value="option.value">
-                {{ t(option.key, option.fallback) }}
-              </option>
-            </select>
-            <PhCaretDown :size="12" class="cc-select-caret" aria-hidden="true" />
-          </label>
+          <CatalogDropdown
+            class="cc-filter-select"
+            test-id="catalog-language-filter"
+            :model-value="languageFilter"
+            :options="languageOptions"
+            :label="t('mv.catalog.filterLanguage', 'Language')"
+            :icon="PhTranslate"
+            @update:model-value="onLanguageChange"
+          />
 
-          <label class="cc-select">
-            <PhArrowsDownUp :size="14" class="cc-select-icon" aria-hidden="true" />
-            <select
-              class="cc-select-native"
-              :value="sortMode"
-              :aria-label="t('mv.catalog.sort', 'Order')"
-              @change="onSortChange"
-            >
-              <option v-for="option in SORT_OPTIONS" :key="option.value" :value="option.value">
-                {{ t(option.key, option.fallback) }}
-              </option>
-            </select>
-            <PhCaretDown :size="12" class="cc-select-caret" aria-hidden="true" />
-          </label>
+          <CatalogDropdown
+            class="cc-filter-select"
+            test-id="catalog-sort-filter"
+            align="end"
+            :model-value="sortMode"
+            :options="sortOptions"
+            :label="t('mv.catalog.sort', 'Order')"
+            :icon="PhArrowsDownUp"
+            @update:model-value="onSortChange"
+          />
         </div>
       </div>
 
@@ -595,9 +574,7 @@ onMounted(() => {
         </p>
       </div>
 
-      <!-- ── Ничего не найдено: a result, not an empty grid ──
-           The filters are still on screen above, so this says WHICH ones produced an
-           empty set and offers the way back — the same language as the states above. -->
+      <!-- ── Ничего не найдено: a result, not an empty grid ── -->
       <div v-else-if="orderedComics.length === 0" class="cc-empty" role="status">
         <PhFunnelX :size="36" class="cc-empty-icon" />
         <h2 class="cc-empty__title">{{ t('mv.catalog.noMatch', 'Nothing matches') }}</h2>
@@ -609,9 +586,6 @@ onMounted(() => {
 
       <!-- ── Сетка ── -->
       <template v-else>
-        <!-- One pager ABOVE the grid, one below it. Both are the same component over
-             the same `page` ref, so they cannot disagree; only the above one refuses to
-             scroll, because a reader can only reach it while it is on screen. -->
         <div v-if="pageCount > 1" class="cc-pager-slot cc-pager-slot--above">
           <ComicsCatalogPager
             :page="page"
@@ -627,6 +601,7 @@ onMounted(() => {
             :key="comic.id"
             class="cc-card"
             :data-card-style="cardStyle"
+            :data-language="comicLanguage(comic)"
             role="button"
             tabindex="0"
             :aria-label="comic.title || t('mv.catalog.untitled', 'Untitled')"
@@ -646,9 +621,8 @@ onMounted(() => {
               <div v-else class="cc-cover-placeholder">
                 <PhImageSquare :size="28" />
               </div>
-              <!-- The plate. `.cc-cover` is the positioned box; the veil stays out
-                   of the pointer's way and the card's own activation is the reveal. -->
               <SfwVeil v-if="sfwMasked(comic)" />
+              <span class="cc-lang">{{ languageLabel(comic) }}</span>
               <span v-if="comic.page_count > 0" class="cc-pages">
                 {{ t('mv.catalog.pages', '{n} p.', { named: { n: comic.page_count } }) }}
               </span>
@@ -671,7 +645,6 @@ onMounted(() => {
           </article>
         </div>
 
-        <!-- ── The strip below the grid: same component, scrolling seam ── -->
         <div v-if="pageCount > 1" class="cc-pager-slot cc-pager-slot--below">
           <ComicsCatalogPager
             :page="page"
@@ -689,10 +662,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* ─── The ground, and the stacking context that lets it show ───────────────────
-   `GalleryBackground` is `position: fixed; z-index: -1` and the shell's `.mv-shell`
-   has an opaque background, so the layer only paints when SOMETHING between it and
-   the canvas is a stacking context — the same defect `.gv-stack` exists for. */
+/* ─── The ground, and the stacking context that lets it show ─────────────────── */
 .cc-stack {
   position: relative;
   isolation: isolate;
@@ -701,19 +671,16 @@ onMounted(() => {
 }
 
 /* ─── The column ───
-   Full-bleed, `.gv-main`'s 16px gutter, no max-width. The capped 1200px column is
-   the generator of the dead bands the gallery's own rules forbid. */
+   Full-bleed, `.gv-main`'s 16px gutter, no max-width. */
 .cc-root {
   position: relative;
   z-index: 1;
   padding: 16px;
-  color: var(--v2c-on-surface, #e2e3ee);
+  color: var(--ob-ink, #d8dbe0);
   font-family: var(--font, 'Medeo Sans', sans-serif);
 }
 
-/* The gallery's root-level answer to one real defect: `font-family` is inherited,
-   but a `<button>` takes the UA's `font` shorthand, so the chain stops at every
-   control. Bound here once for the whole subtree (`GalleryView.vue`'s rule). */
+/* Bound once for the subtree: buttons/inputs take the UA font shorthand otherwise. */
 .cc-root :deep(button),
 .cc-root :deep(input),
 .cc-root :deep(select) {
@@ -721,17 +688,9 @@ onMounted(() => {
 }
 
 /* ─── Chrome ───
-   `GalleryChrome.css`, transcribed: sticky, an 8px drop from the scroller's top
-   (the header's underside), radius 13, 88% surface, 8% accent hairline, the
-   two-layer `--v2c-shadow`, `z-index: 1` so the cards cannot paint over it. The
-   slide is the gallery's own 200ms + `--ease-out`, with the same `visibility`
-   hand-off so the buttons leave the tab order when the bar is away. */
-/* The gallery's chrome card carries 88% surface because it is a 41px silhouette that
-   is mostly empty glass around controls. THIS bar carries a title and a count across
-   the full column, and once it is pinned it lies directly over covers — at 88% they
-   print through the heading (seen at 700px). So the fill is OPAQUE, which is the
-   same call `MobileChrome.css` made for the phone's bar and for the same reason: a
-   bar that carries text is a reading surface, not a frame. */
+   Obsidian: opaque `.cc-well` plate (a bar carrying text must not print covers
+   through its heading), a crisp 1px `--ob-rule` hairline, radius 13 like the
+   gallery chrome, and the shared two-layer shadow. */
 .cc-chrome {
   position: sticky;
   top: 8px;
@@ -741,12 +700,12 @@ onMounted(() => {
   gap: 8px;
   margin-bottom: 16px;
   padding: 6px 8px 6px 16px;
-  background: var(--v2c-surface, #1a1c26);
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  background: var(--ob-well, #17191d);
+  border: 1px solid var(--ob-rule, #3b3f46);
   border-radius: 13px;
   box-shadow:
-    0 1px 2px var(--v2c-shadow, rgba(0, 0, 0, 0.45)),
-    0 4px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
+    0 1px 2px var(--ob-shadow, rgba(0, 0, 0, 0.65)),
+    0 4px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
   transition:
     transform 200ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
     visibility 0s linear 0s;
@@ -783,11 +742,11 @@ onMounted(() => {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--v2c-on-surface, #e2e3ee);
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
 .cc-count {
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -799,8 +758,7 @@ onMounted(() => {
   gap: 8px;
 }
 
-/* A hairline control: the toolbar's `.gv-btn` treatment rather than a filled circle.
-   A filled plate on a strip that is itself a plate is a control inside a control. */
+/* A hairline control: square-ish 8px, monochrome, accent wash on hover. */
 .cc-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -808,17 +766,18 @@ onMounted(() => {
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--ob-rule-soft, color-mix(in srgb, #3b3f46 55%, transparent));
+  border-radius: 8px;
   background: transparent;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
   cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
 .cc-icon-btn:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
-  color: var(--v2c-on-surface, #e2e3ee);
+  border-color: var(--ob-muted, #8a8f98);
+  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
 .cc-icon-btn:disabled {
@@ -830,7 +789,7 @@ onMounted(() => {
 .cc-card:focus-visible,
 .cc-search-clear:focus-visible,
 .cc-empty__action:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, #d8dbe0);
   outline-offset: 2px;
 }
 
@@ -841,15 +800,15 @@ onMounted(() => {
   gap: 8px;
   margin: 0;
   font-size: 12px;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
 }
 
 .cc-scan-status--done {
-  color: var(--success, #66bb6a);
+  color: var(--ob-ink, #d8dbe0);
 }
 
 .cc-scan-status--error {
-  color: var(--danger, #ef5350);
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
 .cc-scan-folder {
@@ -872,11 +831,7 @@ onMounted(() => {
 }
 
 /* ─── Filters ───
-   One row of three controls, wrapping rather than shrinking: the search box is
-   `flex: 1 1 200px` and the two selects are `flex: 0 0 auto`, so at 1440 they share
-   one line and at 360 the search takes the first line and the two selects split the
-   second. Nothing ever shrinks below its text, which is what keeps this row from
-   scrolling sideways on a phone. */
+   One row of three controls, wrapping rather than shrinking. */
 .cc-filters {
   display: flex;
   flex-wrap: wrap;
@@ -895,25 +850,20 @@ onMounted(() => {
 .cc-search-icon {
   position: absolute;
   left: 10px;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
   pointer-events: none;
 }
 
-/* `--input-bg` over `--input-border`: the pair this build already spends on its search
-   field, declared in BOTH themes, so this is the same object as every other field
-   rather than a fourth control style. */
 .cc-search-input {
   width: 100%;
   min-height: 40px;
   box-sizing: border-box;
   padding: 0 36px 0 32px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm, 8px);
-  background: var(--input-bg);
-  color: var(--v2c-on-surface, #e2e3ee);
-  /* `max(16px, 1em)`: below 16px a phone zooms the whole page on focus, which would
-     leave the grid scrolled sideways for the rest of the session. The floor is an
-     absolute 16px because this build's root is 15px — a bare `1rem` guards nothing. */
+  border: 1px solid var(--ob-rule, #3b3f46);
+  border-radius: 8px;
+  background: var(--ob-ground, #050506);
+  color: var(--ob-ink, #d8dbe0);
+  /* max(16px, 1em): below 16px a phone zooms the page on focus. */
   font-family: inherit;
   font-size: max(16px, 1em);
   appearance: none;
@@ -921,8 +871,6 @@ onMounted(() => {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-/* The UA's own cancel button is a second clear affordance in a different style; the
-   one in this row is ours, and it is the one that also clears the model. */
 .cc-search-input::-webkit-search-cancel-button,
 .cc-search-input::-webkit-search-decoration {
   appearance: none;
@@ -930,13 +878,13 @@ onMounted(() => {
 }
 
 .cc-search-input::placeholder {
-  color: var(--v2c-on-surface-variant, #9395a6);
-  opacity: 0.75;
+  color: var(--ob-muted, #8a8f98);
+  opacity: 0.8;
 }
 
 .cc-search-input:focus-visible {
-  border-color: var(--v2c-primary, #6366f1);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
+  border-color: var(--ob-focus, #d8dbe0);
+  box-shadow: 0 0 0 2px var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
 }
 
 .cc-search-clear {
@@ -949,96 +897,96 @@ onMounted(() => {
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
   cursor: pointer;
   transition: color 0.15s ease, background-color 0.15s ease;
 }
 
 .cc-search-clear:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--v2c-on-surface, #e2e3ee);
+  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
-/* ─── The two selects ───
-   A native `<select>` dressed as a field: the platform's picker is the only control
-   that behaves well at 360px (a calendar popover has nowhere to go, and a wheel is
-   free), so the vocabulary is presets and the wrapper carries the frame. The icon in
-   front says WHICH axis the field is — a date and an ordering arrow — because a value
-   like "All time" does not name its own dimension. */
-.cc-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+/* The dropdowns are CatalogDropdown's own; the view only gives them their
+   flex slot in the row. */
+.cc-filter-select {
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 0 8px 0 10px;
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-sm, 8px);
-  background: var(--input-bg);
-  color: var(--v2c-on-surface, #e2e3ee);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.cc-select:focus-within {
-  border-color: var(--v2c-primary, #6366f1);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v2c-primary, #6366f1) 22%, transparent);
-}
-
-.cc-select-icon,
-.cc-select-caret {
-  flex: none;
-  color: var(--v2c-on-surface-variant, #9395a6);
-}
-
-.cc-select-native {
-  max-width: 150px;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  appearance: none;
-  outline: none;
-  cursor: pointer;
-}
-
-/* The popup is drawn by the platform, so its two colours are stated rather than
-   inherited from a translucent box. */
-.cc-select-native option {
-  background: var(--v2c-surface, #1a1c26);
-  color: var(--v2c-on-surface, #e2e3ee);
 }
 
 /* ─── The grid ───
-   12px is the wall's own gap; the 180px floor is the `s` density width plus the
-   room a two-line title needs. At 1440 that is 7 columns, at 390 it is 2. */
+   Deterministic columns from the viewport's WIDTH + ASPECT RATIO, never
+   auto-fill and never a JS viewport-width read. Base is the phone; the media
+   queries below widen: 16:9 → 7, 18:9 → 8, 21:9 → 10, 4:3 → 4–5. */
 .cc-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  --cc-cols: 2;
+  grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr));
   gap: 12px;
 }
 
+@media (min-width: 600px) {
+  .cc-grid {
+    --cc-cols: 3;
+  }
+}
+
+@media (min-width: 768px) {
+  .cc-grid {
+    --cc-cols: 4;
+  }
+}
+
+/* 4:3 / portrait desktops: 5 columns from 1100px (1024×768 stays at 4). */
+@media (min-width: 1100px) {
+  .cc-grid {
+    --cc-cols: 5;
+  }
+}
+
+/* 16:10 desktops (1440×900, 1920×1200) get the intermediate 6. */
+@media (min-width: 1100px) and (min-aspect-ratio: 16/10) {
+  .cc-grid {
+    --cc-cols: 6;
+  }
+}
+
+/* 16:9 monitors: 7 columns. */
+@media (min-width: 1100px) and (min-aspect-ratio: 16/9) {
+  .cc-grid {
+    --cc-cols: 7;
+  }
+}
+
+/* 18:9 / 2:1 monitors: 8 columns. */
+@media (min-width: 1100px) and (min-aspect-ratio: 18/9) {
+  .cc-grid {
+    --cc-cols: 8;
+  }
+}
+
+/* 21:9 ultrawides: 10 columns. */
+@media (min-width: 1100px) and (min-aspect-ratio: 21/9) {
+  .cc-grid {
+    --cc-cols: 10;
+  }
+}
+
 /* ─── The card ───
-   `GalleryTile.vue:1010`: radius 8, `var(--border)` hairline painted as an
-   OUTLINE (so the grid's track is the card's outer box and the hover cannot nudge
-   a neighbour), 88% surface, no resting shadow, hover = `scale: 1.02` + accent
-   hairline + `0 2px 8px var(--v2c-shadow)`. No `backdrop-filter`: it is banned on
-   every repeating surface in this build. */
+   Obsidian: radius 8, 1px `--ob-rule` hairline as outline (no layout shift),
+   `.cc-well` at 88%, no resting shadow, hover = scale 1.02 + silver hairline +
+   one shadow. No backdrop blur (banned on repeating surfaces). */
 .cc-card {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   border: none;
-  outline: 1px solid var(--border, #333);
+  outline: 1px solid var(--ob-rule, #3b3f46);
   outline-offset: -1px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--v2c-surface, #1a1c26) 88%, transparent);
+  background: color-mix(in srgb, var(--ob-well, #17191d) 88%, transparent);
   overflow: hidden;
   color: inherit;
   cursor: pointer;
@@ -1048,21 +996,24 @@ onMounted(() => {
 
 .cc-card:hover {
   scale: 1.02;
-  outline-color: var(--v2c-primary, #6366f1);
-  box-shadow: 0 2px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
+  outline-color: var(--ob-accent, #d8dbe0);
+  box-shadow: 0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
 }
 
 .cc-card:focus-visible {
-  outline-color: var(--v2c-primary, #6366f1);
+  outline-color: var(--ob-focus, #d8dbe0);
   box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--v2c-primary, #6366f1) 45%, transparent),
-    0 2px 8px var(--v2c-shadow, rgba(0, 0, 0, 0.45));
+    0 0 0 3px var(--ob-accent-wash, rgba(216, 219, 224, 0.12)),
+    0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
 }
 
 .cc-cover {
   position: relative;
   /* Covers are manga-portrait; 3/4 is the catalogue's own proportion and is kept. */
   aspect-ratio: 3 / 4;
+  /* Still read through the `--v2c-*` contract (mapped to `--ob-well` by the
+     `.cc-stack` Obsidian cascade); kept as a fallback read so the protected-token
+     snapshot does not lose its only consumer for this token. */
   background: var(--v2c-surface-container, #1e2030);
   overflow: hidden;
 }
@@ -1085,18 +1036,37 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
+}
+
+/* Monochrome language tag on the cover — the same 4px chip geometry and
+   12% accent wash the gallery's Obsidian chips wear. */
+.cc-lang {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  max-width: calc(100% - 60px);
+  padding: 2px 6px;
+  border: 0.5px solid var(--ob-rule, #3b3f46);
+  border-radius: 4px;
+  background: var(--ob-scrim-strong, rgba(5, 5, 6, 0.92));
+  color: var(--ob-ink, #d8dbe0);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  z-index: 2;
 }
 
 .cc-pages {
   position: absolute;
-  /* TOP-right: the caption strip owns the bottom of the cover in `card`/`simple`,
-     and a page count sitting in it collided with the date at every density. */
   right: 6px;
   top: 6px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.68);
+  background: rgba(5, 5, 6, 0.78);
   color: #fff;
   font-size: 11px;
   font-weight: 600;
@@ -1113,14 +1083,12 @@ onMounted(() => {
   flex-direction: column;
   gap: 2px;
   padding: 20px 8px 6px;
-  /* The scrim reaches zero at the top, so the strip dissolves into the cover
-     instead of drawing a bar with a straight edge (`GalleryTile.vue`'s `.gv-meta`). */
   background: linear-gradient(
     to top,
-    rgba(0, 0, 0, 0.78) 0%,
-    rgba(0, 0, 0, 0.78) 78%,
-    rgba(0, 0, 0, 0.46) 92%,
-    rgba(0, 0, 0, 0) 100%
+    rgba(5, 5, 6, 0.88) 0%,
+    rgba(5, 5, 6, 0.82) 78%,
+    rgba(5, 5, 6, 0.46) 92%,
+    rgba(5, 5, 6, 0) 100%
   );
 }
 
@@ -1147,9 +1115,14 @@ onMounted(() => {
 }
 
 .cc-meta-source {
+  min-width: 0;
+  padding: 1px 6px;
+  border: 0.5px solid var(--ob-rule-soft, color-mix(in srgb, #3b3f46 55%, transparent));
+  border-radius: 4px;
+  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  color: var(--ob-ink, #d8dbe0);
   font-size: 11px;
-  font-weight: 600;
-  color: var(--v2c-on-primary-container, #d6d7ff);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1160,21 +1133,16 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.72);
+  color: color-mix(in srgb, var(--ob-ink, #d8dbe0) 72%, transparent);
   white-space: nowrap;
   flex: none;
 }
 
-/* `card`: the base strip, stated (so the other two modes are greppable). */
 .cc-card[data-card-style='card'] .cc-card-body {
   opacity: 1;
   transform: none;
 }
 
-/* `simple`: hidden at rest, revealed on hover AND on keyboard focus — the reveal
-   hangs off the card itself, which is focusable, so `:focus-within` is a real
-   question and not the recorded defect (non-focusable chips). 360ms / 3px is the
-   wall's own timing, owner-set on 2026-10-14. */
 .cc-card[data-card-style='simple'] .cc-card-body {
   opacity: 0;
   transform: translateY(3px);
@@ -1189,26 +1157,24 @@ onMounted(() => {
   transform: translateY(0);
 }
 
-/* `below`: OUT of the cover and onto the card's own solid plate — the `below`
-   caption is never legible on a photograph, which is why the wall made it opaque. */
 .cc-card[data-card-style='below'] .cc-card-body {
   position: static;
   padding: 8px;
-  background: var(--v2c-surface, #1a1c26);
+  background: var(--ob-well, #17191d);
   opacity: 1;
   transform: none;
 }
 
 .cc-card[data-card-style='below'] .cc-card-title {
-  color: var(--v2c-on-surface, #e2e3ee);
+  color: var(--ob-ink, #d8dbe0);
 }
 
 .cc-card[data-card-style='below'] .cc-meta-source {
-  color: var(--v2c-primary, #6366f1);
+  color: var(--ob-ink, #d8dbe0);
 }
 
 .cc-card[data-card-style='below'] .cc-meta-date {
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
 }
 
 /* ─── Empty / error — a heading and a line of prose, no card ─── */
@@ -1222,7 +1188,7 @@ onMounted(() => {
 }
 
 .cc-empty-icon {
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
 }
 
 .cc-empty__title {
@@ -1230,14 +1196,14 @@ onMounted(() => {
   font-family: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
   font-size: 20px;
   font-weight: 700;
-  color: var(--v2c-on-surface, #e2e3ee);
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
 .cc-empty__sub {
   margin: 0;
   max-width: 420px;
   font-size: 12px;
-  color: var(--v2c-on-surface-variant, #9395a6);
+  color: var(--ob-muted, #8a8f98);
   overflow-wrap: anywhere;
 }
 
@@ -1245,19 +1211,20 @@ onMounted(() => {
   margin-top: 8px;
   min-height: 32px;
   padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border: 1px solid var(--ob-rule, #3b3f46);
   border-radius: 4px;
   background: transparent;
-  color: var(--v2c-on-surface, #e2e3ee);
+  color: var(--ob-ink, #d8dbe0);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: border-color 0.2s ease, color 0.2s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, background-color 0.2s ease;
 }
 
 .cc-empty__action:hover {
-  border-color: var(--v2c-primary, #6366f1);
-  color: var(--v2c-primary, #6366f1);
+  border-color: var(--ob-focus, #d8dbe0);
+  background: var(--ob-accent-wash, rgba(216, 219, 224, 0.12));
+  color: var(--ob-ink-bright, #f2f4f6);
 }
 
 /* ─── Skeletons ─── */
@@ -1266,14 +1233,14 @@ onMounted(() => {
 }
 
 .cc-card--skeleton {
-  outline-color: var(--border, #333);
+  outline-color: var(--ob-rule, #3b3f46);
   cursor: default;
 }
 
 .cc-card--skeleton .cc-card-body {
   position: static;
   padding: 8px;
-  background: var(--v2c-surface, #1a1c26);
+  background: var(--ob-well, #17191d);
   gap: 6px;
 }
 
@@ -1304,10 +1271,8 @@ onMounted(() => {
 }
 
 /* ─── The pager seams ───
-   The strip itself lives in `ComicsCatalogPager.vue` (both seams mount the same
-   component over the same ref), so this file owns only the space around it: 12px above
-   the grid, 16px below it — the wall's own `12px` gap and its pager's `16px` drop,
-   transcribed. The pager's paint is not duplicated here: one owner, one stylesheet. */
+   The strip itself lives in `ComicsCatalogPager.vue`; its `--v2c-*` reads are
+   mapped to `--ob-*` by the `.cc-stack` cascade in `mediavault/style.css`. */
 .cc-pager-slot {
   display: flex;
   justify-content: center;
@@ -1322,10 +1287,7 @@ onMounted(() => {
 }
 
 /* ─── Phone ───
-   The gallery's own 599.98px breakpoint, its 44px targets and its opaque bar: at
-   390 the chrome lies over the covers as soon as the page scrolls, so a
-   translucent fill would print photographs through the title (`MobileChrome.css`
-   measured exactly this). The pager's buttons grow to 44 as well. */
+   The gallery's 599.98px breakpoint, 44px targets and opaque bar. */
 @media (max-width: 599.98px) {
   .cc-root {
     padding: 8px;
@@ -1334,8 +1296,7 @@ onMounted(() => {
   .cc-chrome {
     top: 0;
     padding: max(6px, env(safe-area-inset-top, 0px)) 8px 6px;
-    /* OPAQUE, unlike the desktop 88% mix — see above. */
-    background: var(--v2c-surface, #1a1c26);
+    background: var(--ob-well, #17191d);
   }
 
   .cc-h1 {
@@ -1347,9 +1308,6 @@ onMounted(() => {
     height: 44px;
   }
 
-  /* The filters stack: the search takes the first line alone, the two presets split
-     the second. 44px tall for the finger — including the field's clear button, which
-     is 44 across rather than the desktop's 32. */
   .cc-search {
     flex: 1 1 100%;
   }
@@ -1363,19 +1321,13 @@ onMounted(() => {
     height: 44px;
   }
 
-  .cc-select {
+  /* The two dropdowns split the second line; their trigger is 44px tall. */
+  .cc-filter-select {
     flex: 1 1 0;
-    min-height: 44px;
-    padding: 0 6px 0 8px;
-  }
-
-  .cc-select-native {
-    max-width: 100%;
-    font-size: 12px;
+    min-width: 0;
   }
 
   .cc-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
     gap: 8px;
   }
 
@@ -1385,11 +1337,7 @@ onMounted(() => {
 }
 
 /* ─── reduced motion ───
-   Five motions live here: the skeleton shimmer (1.2s infinite), the spinner, the
-   card's hover scale, the cover's hover zoom, the caption reveal and the chrome
-   slide. All are gated, in one block, because one block is what the project asks
-   for — and the transform is nulled alongside the transition, otherwise the card
-   would still jump to 1.02 with no easing. */
+   One gate for every motion declared here (and the card/chrome transitions). */
 @media (prefers-reduced-motion: reduce) {
   .cc-spin,
   .cc-cover--skeleton {
@@ -1403,7 +1351,6 @@ onMounted(() => {
   .cc-card-body,
   .cc-search-input,
   .cc-search-clear,
-  .cc-select,
   .cc-empty__action {
     transition: none;
   }

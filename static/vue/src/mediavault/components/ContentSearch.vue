@@ -747,10 +747,10 @@ const showPagination = computed(() => totalPages.value > 1 || pageItems.value.le
 
 // ── Sample browser ─────────────────────────────────────────────
 // The owner's replacement for the removed manual-URL field: a look at the piles
-// the vault already holds, opened OVER the results rather than as a page of its
-// own, so the search stays where it was. This component owns only the flag; the
-// permission read, both fetches and the two segments live in the overlay, which
-// is why that file can be mounted and tested on its own.
+// the vault already holds, expanded IN FLOW under the source bar rather than as
+// a modal over the results. This component owns only the flag; the permission
+// read, both fetches and the two segments live in the panel, which is why that
+// file can be mounted and tested on its own.
 const samplesOpen = ref(false)
 
 function toggleSamples(): void {
@@ -950,7 +950,7 @@ watch(pageItems, (next) => {
 
     <!-- Error -->
     <div v-if="error" class="cs-error">
-      <span class="text-red-400">Error: {{ error }}</span>
+      <span class="cs-error-text">Error: {{ error }}</span>
     </div>
 
     <!-- SearchBar -->
@@ -976,6 +976,14 @@ watch(pageItems, (next) => {
       @card-size="onCardSize"
       @page-size="onPageSizeChange"
       @toggle-samples="toggleSamples"
+    />
+
+    <!-- Sample browser: an inline disclosure under the source bar, NOT an
+         overlay. Opening it pushes the results down and keeps the search
+         controls usable; Escape or the panel's close button collapses it. -->
+    <SearchSamplesOverlay
+      v-if="samplesOpen"
+      @close="closeSamples"
     />
 
     <!-- Work in progress.
@@ -1054,14 +1062,6 @@ watch(pageItems, (next) => {
       @page="goToPage"
     />
 
-    <!-- Sample browser (replaces the admin modal's manual-URL flow).
-         Mounted BEFORE the JR dialog so that, if both are up, the smaller
-         confirm dialog wins the shared 10010 layer in DOM order. -->
-    <SearchSamplesOverlay
-      v-if="samplesOpen"
-      @close="closeSamples"
-    />
-
     <!-- JR Download Mode Dialog (Wave F): 3+ файлов → «по одному» / «set» -->
     <ContentSearchJrDialog
       v-if="jrDialog"
@@ -1105,6 +1105,10 @@ watch(pageItems, (next) => {
   margin-bottom: 12px;
   font-size: 13px;
   background: rgba(239, 68, 68, 0.1);
+}
+
+.cs-error-text {
+  color: var(--danger, #ef5350);
 }
 
 /* ── Work in progress ──

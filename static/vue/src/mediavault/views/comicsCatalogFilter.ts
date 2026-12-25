@@ -8,14 +8,21 @@
  * already makes between `views/gallery/core/` and `views/gallery/ui/`. The suite can
  * then assert the numbers directly, and the view keeps only the wiring.
  *
- * ── THE DATA (measured, not assumed) ─────────────────────────────────────────────
- * `GET /api/comics/list` (`src/app/routes/comics/crud.py:28-48`) returns EVERY comic in
+ * ── THE DATA ─────────────────────────────────────────────────────────────────────
+ * `GET /api/comics/list` (`src/app/routes/comics/crud.py`) returns EVERY comic in
  * one array, already `ORDER BY c.created_at DESC`, each row:
  *
- *   { id, title, cover, created_at, source, page_count }
+ *   { id, title, cover, created_at, source, page_count, language }
  *
- * There is no `tags` field and no paging parameters, so filtering and ordering the
- * catalogue is a client-side job over data the view already holds. No API change.
+ * `language` is derived on read by the backend from the existing `comics.tags` CSV
+ * and `comics.source` (`src/app/services/comic_language.py`): one of `russian`,
+ * `english` or `other`. No schema migration and no paging parameters, so filtering
+ * and ordering are still a client-side job over data the view already holds.
+ *
+ * This module mirrors the backend rule (`comicLanguage`) for rows that predate the
+ * field or for fixtures without it, so old rows still land in the right bucket:
+ * explicit language tags win, then HentaiChan → Russian / nhentai → English source
+ * defaults, everything else → `other`.
  *
  * ── `created_at` IS A SQLITE TIMESTAMP, NOT ISO ──────────────────────────────────
  * SQLite's `CURRENT_TIMESTAMP` writes `YYYY-MM-DD HH:MM:SS` with a SPACE. Engines
@@ -29,25 +36,163 @@ import type { Comic } from '../stores/useMediaVaultStore'
 /** The four states of ONE ordering control (owner: «фильтр по дате, по названию»). */
 export type CatalogSort = 'newest' | 'oldest' | 'title-asc' | 'title-desc'
 
-/** The date axis, as presets rather than a calendar: a phone has no room for two pickers. */
-export type CatalogRange = 'all' | 'week' | 'month' | 'year'
+/** The three language buckets every comic belongs to. */
+export type ComicLanguage = 'russian' | 'english' | 'other'
+
+/** The language filter: all three buckets, or no filtering. */
+export type CatalogLanguage = 'all' | ComicLanguage
 
 export const CATALOG_SORTS: readonly CatalogSort[] = ['newest', 'oldest', 'title-asc', 'title-desc']
-export const CATALOG_RANGES: readonly CatalogRange[] = ['all', 'week', 'month', 'year']
+export const CATALOG_LANGUAGES: readonly CatalogLanguage[] = ['all', 'russian', 'english', 'other']
 
-/** The offered window of each preset, in milliseconds. `all` is the absence of one. */
-const RANGE_MS: Record<Exclude<CatalogRange, 'all'>, number> = {
-  week: 7 * 24 * 60 * 60 * 1000,
-  month: 30 * 24 * 60 * 60 * 1000,
-  year: 365 * 24 * 60 * 60 * 1000,
-}
+/**
+ * How many covers one page holds.
+ *
+ * The old 24 was chosen for a 180px auto-fill grid and left wide monitors with a
+ * half-empty screen (owner: «показывает только 24 файла — неправильно»). 60 is
+ * six full rows on the widest 21:9 target (10 columns) and still 7–12 rows on
+ * 16:9 / 4:3, so the grid fills the viewport while the pager stays meaningful.
+ * Column counts themselves are purely CSS (`--cc-cols` media queries), so this
+ * fixed page size does not need a viewport read in JS.
+ */
+export const CATALOG_PAGE_SIZE = 60
 
 export function isCatalogSort(value: unknown): value is CatalogSort {
   return CATALOG_SORTS.includes(value as CatalogSort)
 }
 
-export function isCatalogRange(value: unknown): value is CatalogRange {
-  return CATALOG_RANGES.includes(value as CatalogRange)
+export function isCatalogLanguage(value: unknown): value is CatalogLanguage {
+  return CATALOG_LANGUAGES.includes(value as CatalogLanguage)
+}
+
+/* ─── Language buckets ─────────────────────────────────────────────────────────
+ * Kept in step with `src/app/services/comic_language.py`; the backend's `language`
+ * field is preferred when present, these sets are the fallback for old rows and
+ * fixtures. Short codes are accepted only after a namespace (`language:ru`), because
+ * bare two-letter tags collide with ordinary booru tags.
+ */
+const SOURCE_DEFAULTS: Readonly<Record<string, ComicLanguage>> = {
+  hentaichan: 'russian',
+  // Plugin-era token for hentaichan.live; older rows still carry it.
+  hentailive: 'russian',
+  nhentai: 'english',
+}
+
+const ENGLISH_TOKENS = new Set([
+  'english', 'eng', 'translated', 'translation', 'english translation', 'английский',
+])
+
+const RUSSIAN_TOKENS = new Set(['russian', 'rus', 'русский', 'рус'])
+
+const OTHER_LANGUAGE_TOKENS = new Set([
+  'japanese', 'jpn', '日本語', 'японский',
+  'chinese', '中文', 'китайский',
+  'korean', '한국어', 'корейский',
+  'spanish', 'español', 'испанский',
+  'french', 'français', 'французский',
+  'german', 'deutsch', 'немецкий',
+  'italian', 'итальянский',
+  'portuguese', 'português', 'португальский',
+  'polish', 'polski', 'польский',
+  'vietnamese', 'вьетнамский',
+  'thai', 'тайский',
+  'indonesian', 'индонезийский',
+  'ukrainian', 'украинский',
+  'arabic', 'turkish', 'dutch', 'swedish', 'czech', 'hungarian', 'romanian',
+  'other',
+])
+
+const SHORT_CODES: Readonly<Record<string, ComicLanguage>> = {
+  en: 'english', ru: 'russian',
+  ja: 'other', jp: 'other', zh: 'other', ko: 'other', es: 'other', fr: 'other',
+  de: 'other', it: 'other', pt: 'other', pl: 'other', vi: 'other', th: 'other',
+  id: 'other', uk: 'other', ar: 'other', tr: 'other', nl: 'other', sv: 'other',
+  cs: 'other', hu: 'other', ro: 'other',
+}
+
+const LANGUAGE_PREFIXES = new Set(['language', 'lang', 'язык'])
+
+function normaliseTag(raw: string): string {
+  return raw.trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function bucketForToken(raw: string): ComicLanguage | null {
+  const token = normaliseTag(raw)
+  if (!token) return null
+
+  for (const sep of [':', '/']) {
+    const at = token.indexOf(sep)
+    if (at > 0) {
+      const prefix = token.slice(0, at).trim()
+      if (LANGUAGE_PREFIXES.has(prefix)) {
+        const suffix = normaliseTag(token.slice(at + 1))
+        if (!suffix) return null
+        if (ENGLISH_TOKENS.has(suffix)) return 'english'
+        if (RUSSIAN_TOKENS.has(suffix)) return 'russian'
+        if (OTHER_LANGUAGE_TOKENS.has(suffix)) return 'other'
+        return SHORT_CODES[suffix] ?? null
+      }
+    }
+  }
+
+  if (ENGLISH_TOKENS.has(token)) return 'english'
+  if (RUSSIAN_TOKENS.has(token)) return 'russian'
+  if (OTHER_LANGUAGE_TOKENS.has(token)) return 'other'
+  return null
+}
+
+function splitTags(tags: Comic['tags']): string[] {
+  if (!tags) return []
+  if (typeof tags === 'string') {
+    return tags.split(',').map((part) => part.trim()).filter(Boolean)
+  }
+  return tags.map((part) => String(part).trim()).filter(Boolean)
+}
+
+/** Normalise a backend-supplied language value into one of the three buckets. */
+function bucketFromValue(value: unknown): ComicLanguage | null {
+  if (typeof value !== 'string') return null
+  const normalised = normaliseTag(value)
+  if (!normalised) return null
+  if (normalised === 'russian' || normalised === 'ru' || normalised === 'русский') return 'russian'
+  if (
+    normalised === 'english' || normalised === 'en'
+    || normalised === 'english translation' || normalised === 'английский'
+  ) {
+    return 'english'
+  }
+  // A non-empty value the frontend does not know (e.g. `japanese`) is still an
+  // explicit answer: it belongs to the "other" bucket rather than to the default.
+  return 'other'
+}
+
+/** The bucket of a row without a backend `language`: tags first, then the source. */
+export function languageFromTags(
+  tags: Comic['tags'],
+  source: string | null | undefined,
+): ComicLanguage {
+  const found = new Set<ComicLanguage>()
+  for (const tag of splitTags(tags)) {
+    const bucket = bucketForToken(tag)
+    if (bucket !== null) found.add(bucket)
+  }
+  if (found.has('russian')) return 'russian'
+  if (found.has('english')) return 'english'
+  if (found.has('other')) return 'other'
+  const normalisedSource = (source ?? '').trim().toLowerCase()
+  return SOURCE_DEFAULTS[normalisedSource] ?? 'other'
+}
+
+/** The one language rule the filter and the card both read. */
+export function comicLanguage(comic: Comic): ComicLanguage {
+  const explicit = bucketFromValue(comic.language)
+  if (explicit !== null) return explicit
+  return languageFromTags(comic.tags, comic.source)
+}
+
+export function matchesLanguage(comic: Comic, language: CatalogLanguage): boolean {
+  if (language === 'all') return true
+  return comicLanguage(comic) === language
 }
 
 /** A timestamp in ms, or `NaN` when the row has no usable date. */
@@ -67,14 +212,6 @@ export function parseCreatedAt(value: string | null): number {
 export function matchesTitle(comic: Comic, needle: string): boolean {
   if (needle === '') return true
   return comic.title.toLowerCase().includes(needle)
-}
-
-/** Is the row inside the preset window? An undated row is inside none of them but `all`. */
-export function withinRange(comic: Comic, range: CatalogRange, now: number): boolean {
-  if (range === 'all') return true
-  const created = parseCreatedAt(comic.created_at)
-  if (Number.isNaN(created)) return false
-  return now - created <= RANGE_MS[range]
 }
 
 /**
@@ -103,11 +240,10 @@ export function compareComics(a: Comic, b: Comic, sort: CatalogSort): number {
 export function filterComics(
   comics: readonly Comic[],
   query: string,
-  range: CatalogRange,
-  now: number = Date.now(),
+  language: CatalogLanguage = 'all',
 ): Comic[] {
   const needle = query.trim().toLowerCase()
-  return comics.filter((comic) => matchesTitle(comic, needle) && withinRange(comic, range, now))
+  return comics.filter((comic) => matchesTitle(comic, needle) && matchesLanguage(comic, language))
 }
 
 /** A sorted COPY; the store's array is never reordered in place. */
@@ -141,23 +277,24 @@ export function pageWindow(page: number, total: number): readonly (number | 'gap
   return out
 }
 
-/* ─── Persistence: the ordering and the period survive a reload ──────────────────
+/* ─── Persistence: the ordering and the language survive a reload ────────────────
  * The gallery's envelope (`views/gallery/core/store/prefs.ts`), at the catalogue's own
  * scale: `{ v: 1, ...prefs }`, the version guard drops a whole unknown shape, and each
  * field falls back on its own so one corrupted key cannot cost the other. The query
  * and the page are deliberately NOT stored — a reader who reloads wants the catalogue,
- * not the half-typed search that narrowed it to nothing.
+ * not the half-typed search that narrowed it to nothing. The pre-2026-12-25 `range`
+ * field is ignored field-wise, so an existing stored `sort` survives the change.
  */
 export const CATALOG_PREFS_KEY = 'mv-comics-catalog-prefs'
 export const CATALOG_PREFS_VERSION = 1
 
 export interface CatalogPrefs {
   sort: CatalogSort
-  range: CatalogRange
+  language: CatalogLanguage
 }
 
 export function defaultCatalogPrefs(): CatalogPrefs {
-  return { sort: 'newest', range: 'all' }
+  return { sort: 'newest', language: 'all' }
 }
 
 export function writeCatalogPrefs(prefs: CatalogPrefs): void {
@@ -182,7 +319,7 @@ export function readCatalogPrefs(): CatalogPrefs {
     if (record['v'] !== CATALOG_PREFS_VERSION) return fallback
     return {
       sort: isCatalogSort(record['sort']) ? record['sort'] : fallback.sort,
-      range: isCatalogRange(record['range']) ? record['range'] : fallback.range,
+      language: isCatalogLanguage(record['language']) ? record['language'] : fallback.language,
     }
   } catch {
     return fallback

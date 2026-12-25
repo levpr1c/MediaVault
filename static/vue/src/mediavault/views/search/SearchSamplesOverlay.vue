@@ -30,13 +30,18 @@
  * the header still says which pile is on screen. The chrome button re-renders
  * with `aria-expanded`, so the toggle is announced too.
  *
- * ── LAYERING: THE SPA'S ONE DIALOG DIALECT ──────────────────────────────────
- * `Teleport to="body"` + `position: fixed; inset: 0` + `z-index: 10010`, exactly
- * what `ContentSearchJrDialog.vue` — the only other dialog in this SPA — already
- * does. 10010 is deliberately the SAME number rather than one more step on an
- * invented ladder: it sits above the shared lightbox (10001) because this panel
- * is opened from the search chrome OVER the results, and it leaves
- * `NotifyHost`'s 10002 toasts readable underneath its scrim. No third dialect.
+ * The panel is inline so the two piles read like a quiet library drawer beside
+ * the search controls, in the same Obsidian surface vocabulary as the rest of
+ * the page — no scrim, no stacking-context ladder, no focus trap.
+ *
+ * ── LAYERING: IN FLOW, NOT A MODAL ───────────────────────────────────────────
+ * This reader is a collapsible section of the Search page, not a dialog. It is
+ * mounted INSIDE `.cs-container` right under the source bar, pushes the results
+ * down instead of covering them, and carries `role="region"` + `aria-label`
+ * rather than `aria-modal`. The Samples button keeps `aria-expanded` /
+ * `aria-controls`, so the open/close gesture stays announced. `Escape` closes
+ * the panel unless the reader is typing in a field (autocomplete has first
+ * refusal on Escape).
  *
  * ── PERMISSION ─────────────────────────────────────────────────────────────
  * `/api/samples` is `require_permission('admin')`. A non-admin never sees the
@@ -310,22 +315,28 @@ function itemState(item: SampleItem | UntaggedItem): string {
   return 'state' in item ? item.state : ''
 }
 
-/* ───────── Dialog behaviour: Esc anywhere, focus in, close out ───────── */
+/* ───────── Inline panel behaviour: Esc closes, focus stays put ───────── */
 
 function close(): void {
   emit('close')
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.stopPropagation()
-    close()
+  if (e.key !== 'Escape') return
+  // The search field owns Escape for its autocomplete dropdown; the page-jump
+  // input may use it too. Do not close the reader out from under a typing gesture.
+  const target = e.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+    return
   }
+  e.stopPropagation()
+  close()
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKey)
-  panelEl.value?.focus()
+  // Focus deliberately stays on the Samples trigger: this is an in-flow
+  // disclosure, not a modal, so stealing focus would jump the scroll position.
   loadActive()
 })
 
@@ -335,187 +346,168 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="ss-overlay" @click.self="close">
-      <section
-        ref="panelEl"
-        class="ss-panel"
-        role="dialog"
-        aria-modal="true"
-        :aria-label="t('mv.samples.title')"
-        tabindex="-1"
-        data-testid="samples-panel"
-      >
-        <header class="ss-head">
-          <div class="ss-head-text">
-            <h2 class="ss-title">{{ t('mv.samples.title') }}</h2>
-            <p class="ss-meta" data-testid="samples-meta">
-              <span v-if="meta">{{ meta }}</span>
-              <span v-else class="ss-meta-idle">{{ t('mv.samples.loading') }}</span>
-            </p>
-          </div>
+  <section
+    id="cs-samples-panel"
+    ref="panelEl"
+    class="ss-panel"
+    role="region"
+    :aria-label="t('mv.samples.title')"
+    tabindex="-1"
+    data-testid="samples-panel"
+  >
+    <header class="ss-head">
+      <div class="ss-head-text">
+        <h2 class="ss-title">{{ t('mv.samples.title') }}</h2>
+        <p class="ss-meta" data-testid="samples-meta">
+          <span v-if="meta">{{ meta }}</span>
+          <span v-else class="ss-meta-idle">{{ t('mv.samples.loading') }}</span>
+        </p>
+      </div>
 
-          <!--
-            The two piles. Absent entirely for a non-admin: there is nothing to
-            switch between when only one pile may be read.
-          -->
-          <div v-if="canSamples" class="ss-segments" role="group" :aria-label="t('mv.samples.title')">
-            <button
-              type="button"
-              class="ss-seg"
-              :class="{ 'ss-seg--on': segment === 'samples' }"
-              :aria-pressed="segment === 'samples'"
-              data-testid="samples-seg-samples"
-              @click="segment = 'samples'"
-            >
-              <span>{{ t('mv.samples.segSamples') }}</span>
-              <span v-if="samples !== null" class="ss-seg-count">{{ samplesCount }}</span>
-            </button>
-            <button
-              type="button"
-              class="ss-seg"
-              :class="{ 'ss-seg--on': segment === 'no_match' }"
-              :aria-pressed="segment === 'no_match'"
-              data-testid="samples-seg-no-match"
-              @click="segment = 'no_match'"
-            >
-              <span>{{ t('mv.samples.segNoMatch') }}</span>
-              <span v-if="noMatch !== null" class="ss-seg-count">{{ noMatchCount }}</span>
-            </button>
-          </div>
-
-          <button
-            type="button"
-            class="ss-close"
-            :aria-label="t('mv.samples.close')"
-            data-testid="samples-close"
-            @click="close"
-          >
-            <PhX :size="16" weight="bold" />
-          </button>
-        </header>
-
-        <p v-if="segment === 'samples'" class="ss-hint">{{ t('mv.samples.hintSamples') }}</p>
-        <p v-else class="ss-hint">{{ t('mv.samples.hintNoMatch') }}</p>
-
-        <!-- Loading: static bones, not a shimmer. Nothing moves, so nothing to gate. -->
-        <div v-if="loading" class="ss-strip ss-strip--loading" aria-busy="true">
-          <div v-for="n in 6" :key="n" class="ss-item ss-item--bone">
-            <div class="ss-thumb"></div>
-            <div class="ss-bone-line"></div>
-            <div class="ss-bone-line ss-bone-line--short"></div>
-          </div>
-        </div>
-
-        <!-- Failure: one line, one retry, no raw status code on screen. -->
-        <div v-else-if="failure" class="ss-state" data-testid="samples-error">
-          <p class="ss-state-title">
-            {{ failure === 'forbidden' ? t('mv.samples.forbidden') : t('mv.samples.error') }}
-          </p>
-          <button v-if="failure !== 'forbidden'" type="button" class="ss-retry" @click="retry">
-            <PhArrowClockwise :size="14" weight="bold" />
-            <span>{{ t('mv.samples.retry') }}</span>
-          </button>
-        </div>
-
-        <!-- Empty: the two piles have two different "nothing", and neither is blank. -->
-        <div v-else-if="isEmpty" class="ss-state" data-testid="samples-empty">
-          <template v-if="segment === 'samples'">
-            <p class="ss-state-title">{{ t('mv.samples.emptySamples') }}</p>
-            <p class="ss-state-sub">{{ t('mv.samples.emptySamplesHint') }}</p>
-          </template>
-          <template v-else>
-            <p class="ss-state-title">{{ t('mv.samples.emptyNoMatch') }}</p>
-            <p class="ss-state-sub">{{ t('mv.samples.emptyNoMatchHint') }}</p>
-          </template>
-        </div>
-
-        <!-- The row. One strip, scrolls sideways, never a second grid. -->
-        <ul
-          v-else
-          class="ss-strip"
-          role="list"
-          :aria-label="segment === 'samples' ? t('mv.samples.segSamples') : t('mv.samples.segNoMatch')"
-          data-testid="samples-strip"
+      <!--
+        The two piles. Absent entirely for a non-admin: there is nothing to
+        switch between when only one pile may be read.
+      -->
+      <div v-if="canSamples" class="ss-segments" role="group" :aria-label="t('mv.samples.title')">
+        <button
+          type="button"
+          class="ss-seg"
+          :class="{ 'ss-seg--on': segment === 'samples' }"
+          :aria-pressed="segment === 'samples'"
+          data-testid="samples-seg-samples"
+          @click="segment = 'samples'"
         >
-          <li
-            v-for="item in shown"
-            :key="item.path"
-            class="ss-item"
-            :data-path="item.path"
-            :data-sfw-mask="masked(item.path) ? 'true' : 'false'"
-            :data-state="itemState(item)"
-          >
-            <div class="ss-thumb" :class="{ 'ss-thumb--fit': segment === 'samples' }">
-              <img
-                :src="thumbUrl(item.path)"
-                :alt="''"
-                loading="lazy"
-                decoding="async"
-                @error="hideBroken"
-              />
-              <!--
-                The reveal is a REAL button over the picture, and it only exists
-                while the picture is masked — no dead control once it is lifted.
-                `SfwPlate` is the passive variant: the button around it owns the
-                accessible name, so the plate adds no second focus stop.
-              -->
-              <button
-                v-if="masked(item.path)"
-                type="button"
-                class="ss-reveal"
-                data-testid="samples-reveal"
-                @click="reveal(item.path)"
-              >
-                <SfwPlate :interactive="false" />
-              </button>
-            </div>
-            <p class="ss-name" :title="item.name">{{ item.name }}</p>
-            <p class="ss-state-chip">{{ stateLabel(itemState(item)) }}</p>
-          </li>
-        </ul>
-      </section>
+          <span>{{ t('mv.samples.segSamples') }}</span>
+          <span v-if="samples !== null" class="ss-seg-count">{{ samplesCount }}</span>
+        </button>
+        <button
+          type="button"
+          class="ss-seg"
+          :class="{ 'ss-seg--on': segment === 'no_match' }"
+          :aria-pressed="segment === 'no_match'"
+          data-testid="samples-seg-no-match"
+          @click="segment = 'no_match'"
+        >
+          <span>{{ t('mv.samples.segNoMatch') }}</span>
+          <span v-if="noMatch !== null" class="ss-seg-count">{{ noMatchCount }}</span>
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="ss-close"
+        :aria-label="t('mv.samples.close')"
+        data-testid="samples-close"
+        @click="close"
+      >
+        <PhX :size="16" weight="bold" />
+      </button>
+    </header>
+
+    <p v-if="segment === 'samples'" class="ss-hint">{{ t('mv.samples.hintSamples') }}</p>
+    <p v-else class="ss-hint">{{ t('mv.samples.hintNoMatch') }}</p>
+
+    <!-- Loading: static bones, not a shimmer. Nothing moves, so nothing to gate. -->
+    <div v-if="loading" class="ss-strip ss-strip--loading" aria-busy="true">
+      <div v-for="n in 6" :key="n" class="ss-item ss-item--bone">
+        <div class="ss-thumb"></div>
+        <div class="ss-bone-line"></div>
+        <div class="ss-bone-line ss-bone-line--short"></div>
+      </div>
     </div>
-  </Teleport>
+
+    <!-- Failure: one line, one retry, no raw status code on screen. -->
+    <div v-else-if="failure" class="ss-state" data-testid="samples-error">
+      <p class="ss-state-title">
+        {{ failure === 'forbidden' ? t('mv.samples.forbidden') : t('mv.samples.error') }}
+      </p>
+      <button v-if="failure !== 'forbidden'" type="button" class="ss-retry" @click="retry">
+        <PhArrowClockwise :size="14" weight="bold" />
+        <span>{{ t('mv.samples.retry') }}</span>
+      </button>
+    </div>
+
+    <!-- Empty: the two piles have two different "nothing", and neither is blank. -->
+    <div v-else-if="isEmpty" class="ss-state" data-testid="samples-empty">
+      <template v-if="segment === 'samples'">
+        <p class="ss-state-title">{{ t('mv.samples.emptySamples') }}</p>
+        <p class="ss-state-sub">{{ t('mv.samples.emptySamplesHint') }}</p>
+      </template>
+      <template v-else>
+        <p class="ss-state-title">{{ t('mv.samples.emptyNoMatch') }}</p>
+        <p class="ss-state-sub">{{ t('mv.samples.emptyNoMatchHint') }}</p>
+      </template>
+    </div>
+
+    <!-- The row. One strip, scrolls sideways, never a second grid. -->
+    <ul
+      v-else
+      class="ss-strip"
+      role="list"
+      :aria-label="segment === 'samples' ? t('mv.samples.segSamples') : t('mv.samples.segNoMatch')"
+      data-testid="samples-strip"
+    >
+      <li
+        v-for="item in shown"
+        :key="item.path"
+        class="ss-item"
+        :data-path="item.path"
+        :data-sfw-mask="masked(item.path) ? 'true' : 'false'"
+        :data-state="itemState(item)"
+      >
+        <div class="ss-thumb" :class="{ 'ss-thumb--fit': segment === 'samples' }">
+          <img
+            :src="thumbUrl(item.path)"
+            :alt="''"
+            loading="lazy"
+            decoding="async"
+            @error="hideBroken"
+          />
+          <!--
+            The reveal is a REAL button over the picture, and it only exists
+            while the picture is masked — no dead control once it is lifted.
+            `SfwPlate` is the passive variant: the button around it owns the
+            accessible name, so the plate adds no second focus stop.
+          -->
+          <button
+            v-if="masked(item.path)"
+            type="button"
+            class="ss-reveal"
+            data-testid="samples-reveal"
+            @click="reveal(item.path)"
+          >
+            <SfwPlate :interactive="false" />
+          </button>
+        </div>
+        <p class="ss-name" :title="item.name">{{ item.name }}</p>
+        <p class="ss-state-chip">{{ stateLabel(itemState(item)) }}</p>
+      </li>
+    </ul>
+  </section>
 </template>
 
 <style scoped>
-/* ── The scrim: narrows everything behind it, takes no motion of its own
-      beyond one fade that is gated at the foot of this file. ── */
-.ss-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 10010;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.62);
-  animation: ss-fade 140ms ease-out both;
-}
-
-/* ── The panel: a bottom drawer, because the content is a row of photographs
-      and a row wants width. 16px = `--radius-lg`, the ladder's large surface. ── */
+/* ── The inline panel: one quiet surface in the search flow. No scrim, no
+      fixed layer, no z-index ladder: opening Samples pushes the results down
+      rather than covering them. ── */
 .ss-panel {
   width: 100%;
-  max-height: min(72vh, 560px);
   display: flex;
   flex-direction: column;
-  padding: 16px 24px 24px;
-  /* The panel scrolls, never the page behind it: a wrapped header on a narrow
-     screen must not push the close button off the drawer. */
-  overflow-y: auto;
-  border-top: 1px solid var(--border, #333);
-  border-radius: var(--radius-lg, 16px) var(--radius-lg, 16px) 0 0;
-  background: var(--surface, #1e1e1e);
-  box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.5);
+  margin: 0 0 12px;
+  padding: 16px;
+  border: 1px solid var(--ob-rule, var(--border, #333));
+  border-radius: var(--radius-md, 12px);
+  background: var(--ob-well, var(--surface, #1e1e1e));
+  box-shadow: 0 2px 10px var(--ob-shadow, rgba(0, 0, 0, 0.35));
   outline: none;
-  animation: ss-rise 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ss-fade 140ms ease-out both;
 }
 
 .ss-panel:focus-visible {
   box-shadow:
-    0 0 0 2px var(--v2c-primary, #6366f1),
-    0 -8px 32px rgba(0, 0, 0, 0.5);
+    0 0 0 2px var(--ob-focus, var(--v2c-primary, #6366f1)),
+    0 2px 10px var(--ob-shadow, rgba(0, 0, 0, 0.35));
 }
 
 /* ── Header: title + readout on the left, segments and close on the right. ── */
@@ -533,17 +525,19 @@ onUnmounted(() => {
 
 .ss-title {
   margin: 0;
-  font-family: var(--font-display, sans-serif);
-  font-size: 16px;
+  font-family: var(--font-display, 'Unbounded', 'Medeo Sans', sans-serif);
+  font-size: 12px;
   font-weight: 600;
-  line-height: 1.25;
-  color: var(--text, #e0e0e0);
+  line-height: 1.5;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ob-ink, var(--text, #e0e0e0));
 }
 
 .ss-meta {
   margin: 4px 0 0;
   font-size: 12px;
-  color: var(--text2, #999);
+  color: var(--ob-muted, var(--text2, #999));
   font-variant-numeric: tabular-nums;
 }
 
@@ -556,9 +550,9 @@ onUnmounted(() => {
   display: inline-flex;
   gap: 4px;
   padding: 4px;
-  border: 1px solid var(--border, #333);
+  border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-md, 12px);
-  background: var(--surface2, #2a2a2a);
+  background: var(--ob-ground, var(--surface2, #2a2a2a));
 }
 
 .ss-seg {
@@ -569,7 +563,7 @@ onUnmounted(() => {
   border: 0;
   border-radius: var(--radius-sm, 8px);
   background: transparent;
-  color: var(--text2, #999);
+  color: var(--ob-muted, var(--text2, #999));
   font-family: inherit;
   font-size: 13px;
   cursor: pointer;
@@ -580,20 +574,20 @@ onUnmounted(() => {
 }
 
 .ss-seg:hover {
-  color: var(--text, #e0e0e0);
+  color: var(--ob-ink, var(--text, #e0e0e0));
 }
 
 .ss-seg--on {
-  background: var(--v2c-primary, #6366f1);
-  color: #fff;
+  background: var(--ob-accent, var(--v2c-primary, #6366f1));
+  color: var(--ob-accent-ink, #fff);
 }
 
 .ss-seg--on:hover {
-  color: #fff;
+  color: var(--ob-accent-ink, #fff);
 }
 
 .ss-seg:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
 
@@ -601,8 +595,8 @@ onUnmounted(() => {
   min-width: 20px;
   padding: 0 6px;
   border-radius: var(--radius-chip, 4px);
-  background: var(--surface3, #383838);
-  color: var(--text, #e0e0e0);
+  background: var(--ob-well, var(--surface3, #383838));
+  color: var(--ob-ink, var(--text, #e0e0e0));
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -610,8 +604,8 @@ onUnmounted(() => {
 }
 
 .ss-seg--on .ss-seg-count {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
+  background: rgba(5, 5, 6, 0.12);
+  color: var(--ob-accent-ink, #fff);
 }
 
 .ss-close {
@@ -621,10 +615,10 @@ onUnmounted(() => {
   width: 32px;
   height: 32px;
   padding: 0;
-  border: 1px solid var(--border, #333);
+  border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-sm, 8px);
   background: transparent;
-  color: var(--text2, #999);
+  color: var(--ob-muted, var(--text2, #999));
   cursor: pointer;
   transition:
     color 140ms ease-out,
@@ -632,12 +626,12 @@ onUnmounted(() => {
 }
 
 .ss-close:hover {
-  color: var(--text, #e0e0e0);
-  border-color: var(--border-light, #555);
+  color: var(--ob-ink, var(--text, #e0e0e0));
+  border-color: var(--ob-muted, var(--border-light, #555));
 }
 
 .ss-close:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
 
@@ -645,7 +639,7 @@ onUnmounted(() => {
   margin: 8px 0 0;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--text2, #999);
+  color: var(--ob-muted, var(--text2, #999));
 }
 
 /* ── The row ──
@@ -680,9 +674,9 @@ onUnmounted(() => {
   width: 132px;
   height: 132px;
   overflow: hidden;
-  border: 1px solid var(--border, #333);
+  border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-sm, 8px);
-  background: var(--surface2, #2a2a2a);
+  background: var(--ob-ground, var(--surface2, #2a2a2a));
 }
 
 .ss-thumb img {
@@ -715,7 +709,7 @@ onUnmounted(() => {
 }
 
 .ss-reveal:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: -2px;
 }
 
@@ -732,7 +726,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   margin: 8px 0 0;
   font-size: 11px;
   line-height: 1.3;
-  color: var(--text, #e0e0e0);
+  color: var(--ob-ink, var(--text, #e0e0e0));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -743,8 +737,8 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   margin: 4px 0 0;
   padding: 1px 6px;
   border-radius: var(--radius-chip, 4px);
-  background: var(--surface2, #2a2a2a);
-  color: var(--text2, #999);
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
+  color: var(--ob-muted, var(--text2, #999));
   font-size: 10px;
   line-height: 1.5;
   white-space: nowrap;
@@ -763,7 +757,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text, #e0e0e0);
+  color: var(--ob-ink, var(--text, #e0e0e0));
 }
 
 .ss-state-sub {
@@ -771,7 +765,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   max-width: 62ch;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--text2, #999);
+  color: var(--ob-muted, var(--text2, #999));
 }
 
 .ss-retry {
@@ -779,10 +773,10 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border: 1px solid var(--border, #333);
+  border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-sm, 8px);
   background: transparent;
-  color: var(--text, #e0e0e0);
+  color: var(--ob-ink, var(--text, #e0e0e0));
   font-family: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -790,25 +784,25 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 }
 
 .ss-retry:hover {
-  border-color: var(--v2c-primary, #6366f1);
+  border-color: var(--ob-focus, var(--v2c-primary, #6366f1));
 }
 
 .ss-retry:focus-visible {
-  outline: 2px solid var(--v2c-primary, #6366f1);
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
 
 /* ── Loading bones: flat boxes. No shimmer, so there is nothing to gate and
       nothing arriving late behind the real previews. ── */
 .ss-item--bone .ss-thumb {
-  background: var(--surface2, #2a2a2a);
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
 }
 
 .ss-bone-line {
   height: 8px;
   margin: 8px 0 0;
   border-radius: var(--radius-chip, 4px);
-  background: var(--surface2, #2a2a2a);
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
 }
 
 .ss-bone-line--short {
@@ -821,21 +815,9 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   to { opacity: 1; }
 }
 
-@keyframes ss-rise {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* ── The one gate. The drawer still appears and the mask still snaps on; it just
-      arrives without the fade, the rise and the frost ramp. ── */
+/* ── The one gate. The panel still appears and the mask still snaps on; it just
+      arrives without the fade and the frost ramp. ── */
 @media (prefers-reduced-motion: reduce) {
-  .ss-overlay,
   .ss-panel {
     animation: none;
   }

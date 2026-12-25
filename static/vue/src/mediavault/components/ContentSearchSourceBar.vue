@@ -11,8 +11,9 @@ import { PAGE_SIZES, type CardSize, type CsSourceDef } from '../views/search/Con
  *  - "All" toggles every source (active while all are checked)
  *  - each source pill toggles that source on/off
  *  - AI filter / card size / page size are one-shot selectors
- *  - "Sample" is an ACTION, not a selector: it opens the sample browser
- *    (`SearchSamplesOverlay.vue`) over the results.
+ *  - "Sample" is a DISCLOSURE, not a selector or a modal open button: it
+ *    expands the inline sample browser (`SearchSamplesOverlay.vue`) in flow,
+ *    right under this bar.
  *
  * ───────── WHY THE ACTION LIVES OUTSIDE THE WRAPPED FLOW ─────────
  * Everything on the left answers "what do I search / how do I see it"; the action
@@ -211,7 +212,7 @@ const summary = computed<string>(() => {
             type="button"
             class="cs-samples-btn"
             :class="{ 'cs-samples-btn--open': samplesOpen }"
-            aria-haspopup="dialog"
+            aria-controls="cs-samples-panel"
             :aria-expanded="samplesOpen"
             :title="samplesHint"
             data-testid="samples-open"
@@ -450,11 +451,12 @@ const summary = computed<string>(() => {
    (1) it is in its own column past a divider, never inside the wrapping flow;
    (2) it keeps the accent OUTLINE at rest — every other control here is a
        neutral outline that only touches the accent on hover or when selected;
-   (3) the icon is a stack of pictures and it carries `aria-haspopup`.
+   (3) the icon is a stack of pictures and it carries `aria-expanded` /
+       `aria-controls` for the in-flow region below.
    Never accent-FILLED, though: "Search" is the primary action of this page and
    two filled buttons would compete for that role. `--primary` is undefined in
    this build's token layer (`mediavault/style.css`), so the accent is the
-   protected `--v2c-primary` — the one indigo this build really declares. */
+   protected `--v2c-primary` — monochrome silver under the Obsidian theme. */
 .cs-samples-btn {
   display: inline-flex;
   align-items: center;

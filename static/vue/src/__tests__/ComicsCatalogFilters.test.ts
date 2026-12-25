@@ -7,9 +7,12 @@ import i18n from '../i18n'
 import ComicsCatalogView from '../mediavault/views/ComicsCatalogView.vue'
 import { createMediaVaultRouter } from '../mediavault/router'
 import {
+  CATALOG_PAGE_SIZE,
   CATALOG_PREFS_KEY,
+  comicLanguage,
   defaultCatalogPrefs,
   filterComics,
+  languageFromTags,
   pageWindow,
   parseCreatedAt,
   readCatalogPrefs,
@@ -19,25 +22,37 @@ import {
 import type { Comic } from '../mediavault/stores/useMediaVaultStore'
 
 /* ═══════════════════════════════════════════════════════════════
- * THE CATALOGUE'S FILTERS, ORDERING AND JUMP FIELD (2026-11-29)
+ * THE CATALOGUE'S FILTERS, ORDERING AND JUMP FIELD
  *
- * Owner: «и также в комиксах добавь фильтры с новой удобной пагинацией. фильтр по
- * дате по названию».
+ * The date-period filter was replaced with a LANGUAGE filter (all / Russian /
+ * English / Other) on 2026-12-25, and both filter pickers are now custom
+ * on-page dropdowns instead of native `<select>`s. Page size is 60 and the
+ * grid's column count is deterministic CSS (see the responsive-columns suite at
+ * the bottom).
  *
- * Two halves, deliberately split the way `views/gallery/core/` is split from
- * `views/gallery/ui/`: the arithmetic is asserted WITHOUT a DOM (happy-dom has no
- * layout engine, so a mounted suite can prove wiring and nothing about geometry), and
- * the view is then checked for the wiring only — the filtered set reaches the pager,
- * the jump field commits, Escape reverts, an empty result says so.
+ * Two halves, deliberately split like `views/gallery/core/` vs `ui/`: the
+ * arithmetic is asserted WITHOUT a DOM, and the view is checked for wiring only.
  * ═══════════════════════════════════════════════════════════════ */
 
 const DAY = 24 * 60 * 60 * 1000
 
-function comic(id: number, title: string, created_at: string | null): Comic {
-  return { id, title, cover: `Comics/${id}/001.png`, created_at, source: 'local', page_count: 4 }
+function comic(
+  id: number,
+  title: string,
+  created_at: string | null,
+  extra: Partial<Comic> = {},
+): Comic {
+  return {
+    id,
+    title,
+    cover: `Comics/${id}/001.png`,
+    created_at,
+    source: 'local',
+    page_count: 4,
+    ...extra,
+  }
 }
 
-/** Dates are relative to the real clock, so "past week" is a fact and not a fixture. */
 function ago(days: number): string {
   return new Date(Date.now() - days * DAY).toISOString()
 }
@@ -73,9 +88,7 @@ async function mountCatalog(fetchFn: ReturnType<typeof vi.fn>): Promise<VueWrapp
   return wrapper
 }
 
-/** Type into the jump field the way a keyboard does: `input` only. @vue/test-utils'
- *  `setValue` fires `change` as well in this environment, which would commit on the
- *  first keystroke — a keyboard never does that. */
+/** Type into the jump field the way a keyboard does: `input` only. */
 async function typeInto(field: ReturnType<VueWrapper['find']>, value: string): Promise<void> {
   ;(field.element as HTMLInputElement).value = value
   await field.trigger('input')
@@ -88,6 +101,30 @@ function titles(wrapper: VueWrapper, limit = 99): string[] {
     .map((node) => node.text())
 }
 
+function dropdown(wrapper: VueWrapper, testId: string) {
+  return wrapper.get(`[data-testid="${testId}"]`)
+}
+
+function trigger(wrapper: VueWrapper, testId: string) {
+  return wrapper.get(`[data-testid="${testId}"] .cc-dd__trigger`)
+}
+
+async function openDropdown(wrapper: VueWrapper, testId: string) {
+  await trigger(wrapper, testId).trigger('click')
+  await flushPromises()
+  return dropdown(wrapper, testId)
+}
+
+async function choose(wrapper: VueWrapper, testId: string, label: string): Promise<void> {
+  const root = await openDropdown(wrapper, testId)
+  const option = root
+    .findAll('[role="option"]')
+    .find((node) => node.text().trim() === label)
+  expect(option, `option "${label}" in ${testId}`).toBeDefined()
+  await option!.trigger('click')
+  await flushPromises()
+}
+
 beforeEach(() => {
   i18n.global.locale.value = 'en'
   localStorage.clear()
@@ -97,6 +134,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.innerHTML = ''
+  delete document.documentElement.dataset.gvTheme
 })
 
 /* ─── The pure half ─────────────────────────────────────────────────────────── */
@@ -110,20 +148,6 @@ describe('comicsCatalogFilter — the arithmetic', () => {
     expect(filterComics(rows, '   ', 'all')).toHaveLength(3)
   })
 
-  it('a range keeps the window and drops undated rows; `all` keeps everything', () => {
-    const rows = [
-      comic(1, 'Fresh', ago(2)),
-      comic(2, 'Month old', ago(20)),
-      comic(3, 'Aged', ago(300)),
-      comic(4, 'Undated', null),
-    ]
-    const now = Date.now()
-    expect(filterComics(rows, '', 'all', now).map((c) => c.id)).toEqual([1, 2, 3, 4])
-    expect(filterComics(rows, '', 'week', now).map((c) => c.id)).toEqual([1])
-    expect(filterComics(rows, '', 'month', now).map((c) => c.id)).toEqual([1, 2])
-    expect(filterComics(rows, '', 'year', now).map((c) => c.id)).toEqual([1, 2, 3])
-  })
-
   it('orders by date both ways, by title both ways, with `id` breaking every tie', () => {
     const rows = [
       comic(5, 'b', '2026-01-02 00:00:00'),
@@ -132,7 +156,6 @@ describe('comicsCatalogFilter — the arithmetic', () => {
     ]
     expect(sortComics(rows, 'newest').map((c) => c.id)).toEqual([5, 9, 1])
     expect(sortComics(rows, 'oldest').map((c) => c.id)).toEqual([1, 5, 9])
-    // `A` before `b` before `c` — case is folded, the tie on the date is not consulted.
     expect(sortComics(rows, 'title-asc').map((c) => c.title)).toEqual(['A', 'b', 'c'])
     expect(sortComics(rows, 'title-desc').map((c) => c.title)).toEqual(['c', 'b', 'A'])
   })
@@ -155,27 +178,83 @@ describe('comicsCatalogFilter — the arithmetic', () => {
     expect(pageWindow(1, 12)).toEqual([1, 2, 'gap', 12])
     expect(pageWindow(6, 12)).toEqual([1, 'gap', 5, 6, 7, 'gap', 12])
     expect(pageWindow(12, 12)).toEqual([1, 'gap', 11, 12])
-    // Out-of-range input still yields a total window, never an empty one.
     expect(pageWindow(99, 12)).toEqual([1, 'gap', 11, 12])
   })
 
   it('prefs: the version guard drops a whole blob, the shape guard drops one field', () => {
     expect(readCatalogPrefs()).toEqual(defaultCatalogPrefs())
 
-    localStorage.setItem(CATALOG_PREFS_KEY, JSON.stringify({ v: 2, sort: 'oldest', range: 'week' }))
+    localStorage.setItem(CATALOG_PREFS_KEY, JSON.stringify({ v: 2, sort: 'oldest', language: 'russian' }))
     expect(readCatalogPrefs()).toEqual(defaultCatalogPrefs())
 
     localStorage.setItem(
       CATALOG_PREFS_KEY,
-      JSON.stringify({ v: 1, sort: 'title-desc', range: 'nonsense' }),
+      JSON.stringify({ v: 1, sort: 'title-desc', language: 'nonsense' }),
     )
-    expect(readCatalogPrefs()).toEqual({ sort: 'title-desc', range: 'all' })
+    expect(readCatalogPrefs()).toEqual({ sort: 'title-desc', language: 'all' })
+
+    // A pre-language blob's `range` is ignored field-wise; its `sort` survives.
+    localStorage.setItem(
+      CATALOG_PREFS_KEY,
+      JSON.stringify({ v: 1, sort: 'oldest', range: 'month' }),
+    )
+    expect(readCatalogPrefs()).toEqual({ sort: 'oldest', language: 'all' })
 
     localStorage.setItem(CATALOG_PREFS_KEY, '{broken')
     expect(readCatalogPrefs()).toEqual(defaultCatalogPrefs())
 
-    writeCatalogPrefs({ sort: 'oldest', range: 'month' })
-    expect(readCatalogPrefs()).toEqual({ sort: 'oldest', range: 'month' })
+    writeCatalogPrefs({ sort: 'oldest', language: 'russian' })
+    expect(readCatalogPrefs()).toEqual({ sort: 'oldest', language: 'russian' })
+  })
+})
+
+describe('comicsCatalogFilter — language detection', () => {
+  it('falls back to source defaults: HentaiChan → Russian, nhentai → English, else Other', () => {
+    expect(languageFromTags('', 'hentaichan')).toBe('russian')
+    expect(languageFromTags('', 'hentailive')).toBe('russian')
+    expect(languageFromTags('', 'nhentai')).toBe('english')
+    expect(languageFromTags('', 'comics')).toBe('other')
+    expect(languageFromTags(undefined, 'local')).toBe('other')
+  })
+
+  it('parses language tags, including translated and language:* variants', () => {
+    expect(languageFromTags('big breasts,english,translated', 'nhentai')).toBe('english')
+    expect(languageFromTags('translated', 'comics')).toBe('english')
+    expect(languageFromTags('language:russian,comedy', 'nhentai')).toBe('russian')
+    expect(languageFromTags('lang:en,drama', 'hentaichan')).toBe('english')
+    expect(languageFromTags('language/ru', 'comics')).toBe('russian')
+    expect(languageFromTags('язык:русский', 'nhentai')).toBe('russian')
+    expect(languageFromTags('japanese,sole male', 'nhentai')).toBe('other')
+    expect(languageFromTags('language:ja', 'nhentai')).toBe('other')
+    // Bare two-letter tags are ordinary tags, not language declarations.
+    expect(languageFromTags('ru,id,it,on', 'comics')).toBe('other')
+  })
+
+  it('an explicit tag overrides the source default; the backend language field wins over both', () => {
+    expect(languageFromTags('english', 'hentaichan')).toBe('english')
+    expect(languageFromTags('russian', 'nhentai')).toBe('russian')
+    expect(comicLanguage(comic(1, 'x', null, { source: 'nhentai' }))).toBe('english')
+    expect(
+      comicLanguage(comic(1, 'x', null, { source: 'nhentai', language: 'russian' })),
+    ).toBe('russian')
+    expect(
+      comicLanguage(comic(1, 'x', null, { source: 'nhentai', tags: 'japanese' })),
+    ).toBe('other')
+  })
+
+  it('filters by language bucket and `all` keeps everything', () => {
+    const rows = [
+      comic(1, 'RU', null, { source: 'hentaichan' }),
+      comic(2, 'EN', null, { source: 'nhentai' }),
+      comic(3, 'JP', null, { source: 'nhentai', tags: 'japanese' }),
+      comic(4, 'LOCAL', null, { source: 'comics' }),
+    ]
+    expect(filterComics(rows, '', 'all').map((c) => c.id)).toEqual([1, 2, 3, 4])
+    expect(filterComics(rows, '', 'russian').map((c) => c.id)).toEqual([1])
+    expect(filterComics(rows, '', 'english').map((c) => c.id)).toEqual([2])
+    expect(filterComics(rows, '', 'other').map((c) => c.id)).toEqual([3, 4])
+    expect(filterComics(rows, 'jp', 'other').map((c) => c.id)).toEqual([3])
+    expect(filterComics(rows, 'jp', 'english')).toEqual([])
   })
 })
 
@@ -186,18 +265,18 @@ describe('ComicsCatalogView — the title filter', () => {
     Array.from({ length: n }, (_, i) => comic(i + 1, `Comic ${i + 1}`, ago(i)))
 
   it('narrows the grid and the pager describes the FILTERED set', async () => {
-    const wrapper = await mountCatalog(fetchMock(many(60)))
-    expect(wrapper.findAll('.cc-card')).toHaveLength(24)
+    const wrapper = await mountCatalog(fetchMock(many(180)))
+    expect(wrapper.findAll('.cc-card')).toHaveLength(CATALOG_PAGE_SIZE)
     expect(wrapper.findAll('.cc-pagination')).toHaveLength(2)
 
-    await wrapper.find('.cc-search-input').setValue('Comic 1')
+    await wrapper.find('.cc-search-input').setValue('Comic 15')
     await flushPromises()
 
-    // Comic 1 and Comic 10..19 — eleven rows, one page, so the pager disappears.
+    // Comic 15, 150..159 — 11 rows, one page, so the pager disappears.
     expect(wrapper.findAll('.cc-card')).toHaveLength(11)
     expect(wrapper.findAll('.cc-pagination')).toHaveLength(0)
-    expect(wrapper.find('.cc-count').text()).toBe('11 of 60')
-    expect(titles(wrapper, 3)).toEqual(['Comic 1', 'Comic 10', 'Comic 11'])
+    expect(wrapper.find('.cc-count').text()).toBe('11 of 180')
+    expect(titles(wrapper, 3)).toEqual(['Comic 15', 'Comic 150', 'Comic 151'])
 
     wrapper.unmount()
   })
@@ -213,37 +292,50 @@ describe('ComicsCatalogView — the title filter', () => {
     await clear.trigger('click')
     await flushPromises()
 
-    expect(wrapper.findAll('.cc-card')).toHaveLength(24)
+    expect(wrapper.findAll('.cc-card')).toHaveLength(30)
     expect(wrapper.find('.cc-count').text()).toBe('30 comics')
     expect((wrapper.find('.cc-search-input').element as HTMLInputElement).value).toBe('')
     wrapper.unmount()
   })
 })
 
-describe('ComicsCatalogView — the date filter', () => {
-  it('a period keeps only the window, and says so when nothing is left', async () => {
-    const rows = [
-      comic(1, 'Fresh', ago(1)),
-      comic(2, 'Recent', ago(10)),
-      comic(3, 'Old', ago(200)),
-    ]
+describe('ComicsCatalogView — the language filter', () => {
+  const rows = [
+    comic(1, 'Russian One', ago(1), { source: 'hentaichan' }),
+    comic(2, 'English One', ago(2), { source: 'nhentai' }),
+    comic(3, 'Japanese One', ago(3), { source: 'nhentai', tags: 'japanese' }),
+    comic(4, 'Local One', ago(4), { source: 'comics' }),
+  ]
+
+  it('opens a custom dropdown and narrows the grid per language', async () => {
     const wrapper = await mountCatalog(fetchMock(rows))
+    expect(titles(wrapper)).toEqual(['Russian One', 'English One', 'Japanese One', 'Local One'])
 
-    await wrapper.find('select[aria-label="Period"]').setValue('week')
+    await choose(wrapper, 'catalog-language-filter', 'English')
     await flushPromises()
-    expect(titles(wrapper)).toEqual(['Fresh'])
+    expect(titles(wrapper)).toEqual(['English One'])
+    expect(wrapper.find('.cc-card').attributes('data-language')).toBe('english')
+    expect(trigger(wrapper, 'catalog-language-filter').text()).toContain('English')
 
-    await wrapper.find('select[aria-label="Period"]').setValue('month')
+    await choose(wrapper, 'catalog-language-filter', 'Other')
     await flushPromises()
-    expect(titles(wrapper)).toEqual(['Fresh', 'Recent'])
+    expect(titles(wrapper)).toEqual(['Japanese One', 'Local One'])
+
+    await choose(wrapper, 'catalog-language-filter', 'Russian')
+    await flushPromises()
+    expect(titles(wrapper)).toEqual(['Russian One'])
+
+    await choose(wrapper, 'catalog-language-filter', 'All languages')
+    await flushPromises()
+    expect(wrapper.findAll('.cc-card')).toHaveLength(4)
 
     wrapper.unmount()
   })
 
   it('an empty result is a result: an honest sentence, a way out, no empty grid', async () => {
-    const wrapper = await mountCatalog(fetchMock([comic(1, 'Berserk', ago(1))]))
+    const wrapper = await mountCatalog(fetchMock(rows))
 
-    await wrapper.find('select[aria-label="Period"]').setValue('week')
+    await choose(wrapper, 'catalog-language-filter', 'English')
     await wrapper.find('.cc-search-input').setValue('zzz')
     await flushPromises()
 
@@ -255,48 +347,116 @@ describe('ComicsCatalogView — the date filter', () => {
     await wrapper.find('.cc-empty__action').trigger('click')
     await flushPromises()
 
-    expect(titles(wrapper)).toEqual(['Berserk'])
-    expect((wrapper.find('select[aria-label="Period"]').element as HTMLSelectElement).value).toBe('all')
+    expect(wrapper.findAll('.cc-card')).toHaveLength(4)
+    expect(trigger(wrapper, 'catalog-language-filter').text()).toContain('All languages')
+    wrapper.unmount()
+  })
+
+  it('a language-only empty result names the language filter and resets from the empty state', async () => {
+    const single = [comic(1, 'Japanese One', ago(1), { source: 'nhentai', tags: 'japanese' })]
+    const wrapper = await mountCatalog(fetchMock(single))
+
+    await choose(wrapper, 'catalog-language-filter', 'Russian')
+    await flushPromises()
+    expect(wrapper.find('.cc-grid').exists()).toBe(false)
+    expect(wrapper.find('.cc-empty__sub').text()).toContain('selected language')
+
+    await wrapper.find('.cc-empty__action').trigger('click')
+    await flushPromises()
+    expect(titles(wrapper)).toEqual(['Japanese One'])
     wrapper.unmount()
   })
 })
 
-describe('ComicsCatalogView — the ordering control', () => {
+describe('ComicsCatalogView — the custom dropdowns', () => {
   const rows = [
-    comic(1, 'Beta', '2026-01-02 00:00:00'),
-    comic(2, 'alpha', '2026-01-01 00:00:00'),
-    comic(3, 'Gamma', '2026-01-03 00:00:00'),
+    comic(1, 'Beta', '2026-01-02 00:00:00', { source: 'nhentai' }),
+    comic(2, 'alpha', '2026-01-01 00:00:00', { source: 'hentaichan' }),
+    comic(3, 'Gamma', '2026-01-03 00:00:00', { source: 'nhentai', tags: 'japanese' }),
   ]
 
-  it('has four states and reports the first three titles of each', async () => {
+  it('exposes the select-only combobox / listbox ARIA and keyboard contract', async () => {
+    const wrapper = await mountCatalog(fetchMock(rows))
+    const btn = trigger(wrapper, 'catalog-language-filter')
+
+    expect(btn.attributes('role')).toBe('combobox')
+    expect(btn.attributes('aria-haspopup')).toBe('listbox')
+    expect(btn.attributes('aria-label')).toBe('Language')
+    expect(btn.attributes('aria-expanded')).toBe('false')
+    expect(dropdown(wrapper, 'catalog-language-filter').find('[role="listbox"]').exists()).toBe(false)
+
+    await btn.trigger('click')
+    await flushPromises()
+
+    expect(btn.attributes('aria-expanded')).toBe('true')
+    const listbox = dropdown(wrapper, 'catalog-language-filter').find('[role="listbox"]')
+    expect(listbox.exists()).toBe(true)
+    expect(listbox.attributes('aria-label')).toBe('Language')
+    expect(btn.attributes('aria-controls')).toBe(listbox.attributes('id'))
+    const options = listbox.findAll('[role="option"]')
+    expect(options).toHaveLength(4)
+    expect(options[0]!.attributes('aria-selected')).toBe('true')
+    expect(btn.attributes('aria-activedescendant')).toBe(options[0]!.attributes('id'))
+
+    // ArrowDown moves the active option, Enter selects it, and the popup closes.
+    await btn.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(btn.attributes('aria-activedescendant')).toBe(options[1]!.attributes('id'))
+    await btn.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(btn.attributes('aria-expanded')).toBe('false')
+    expect(btn.text()).toContain('Russian')
+    expect(titles(wrapper)).toEqual(['alpha'])
+
+    // Escape closes without changing the selection.
+    await btn.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(btn.attributes('aria-expanded')).toBe('true')
+    await btn.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(btn.attributes('aria-expanded')).toBe('false')
+    expect(btn.text()).toContain('Russian')
+
+    // Click outside closes too.
+    await btn.trigger('click')
+    await flushPromises()
+    expect(btn.attributes('aria-expanded')).toBe('true')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(btn.attributes('aria-expanded')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('has four ordering states and reports the first three titles of each', async () => {
     const wrapper = await mountCatalog(fetchMock(rows))
     expect(titles(wrapper)).toEqual(['Gamma', 'Beta', 'alpha'])
 
-    await wrapper.find('select[aria-label="Order"]').setValue('oldest')
-    await flushPromises()
+    await choose(wrapper, 'catalog-sort-filter', 'Oldest first')
     expect(titles(wrapper)).toEqual(['alpha', 'Beta', 'Gamma'])
 
-    await wrapper.find('select[aria-label="Order"]').setValue('title-asc')
-    await flushPromises()
+    await choose(wrapper, 'catalog-sort-filter', 'Title A–Z')
     expect(titles(wrapper)).toEqual(['alpha', 'Beta', 'Gamma'])
 
-    await wrapper.find('select[aria-label="Order"]').setValue('title-desc')
-    await flushPromises()
+    await choose(wrapper, 'catalog-sort-filter', 'Title Z–A')
     expect(titles(wrapper)).toEqual(['Gamma', 'Beta', 'alpha'])
 
     wrapper.unmount()
   })
 
-  it('persists the ordering and the period, and a reload reads them back', async () => {
+  it('persists the ordering and the language, and a reload reads them back', async () => {
     const wrapper = await mountCatalog(fetchMock(rows))
-    await wrapper.find('select[aria-label="Order"]').setValue('title-asc')
+    await choose(wrapper, 'catalog-sort-filter', 'Title A–Z')
+    await choose(wrapper, 'catalog-language-filter', 'English')
     await flushPromises()
     wrapper.unmount()
 
-    expect(readCatalogPrefs()).toEqual({ sort: 'title-asc', range: 'all' })
+    expect(readCatalogPrefs()).toEqual({ sort: 'title-asc', language: 'english' })
 
     const second = await mountCatalog(fetchMock(rows))
-    expect((second.find('select[aria-label="Order"]').element as HTMLSelectElement).value).toBe('title-asc')
+    expect(trigger(second, 'catalog-sort-filter').text()).toContain('Title A–Z')
+    expect(trigger(second, 'catalog-language-filter').text()).toContain('English')
+    expect(titles(second)).toEqual(['Beta'])
     second.unmount()
   })
 })
@@ -311,7 +471,7 @@ describe('ComicsCatalogView — the jump field', () => {
   }
 
   it('navigates to the typed page, and the grid follows', async () => {
-    const wrapper = await mountCatalog(fetchMock(many(120)))
+    const wrapper = await mountCatalog(fetchMock(many(300)))
     await open(wrapper)
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('2')
 
@@ -321,12 +481,13 @@ describe('ComicsCatalogView — the jump field', () => {
     await flushPromises()
 
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('4')
-    expect(wrapper.findAll('.cc-card-title')[0]!.text()).toBe('Comic 73')
+    // 60 per page: page 4 starts at Comic 181.
+    expect(wrapper.findAll('.cc-card-title')[0]!.text()).toBe('Comic 181')
     wrapper.unmount()
   })
 
   it('clamps a typed page to [1, pageCount]', async () => {
-    const wrapper = await mountCatalog(fetchMock(many(30)))
+    const wrapper = await mountCatalog(fetchMock(many(120)))
     const field = wrapper.find('[data-testid="catalog-page-picker"]')
 
     await typeInto(field, '999')
@@ -358,24 +519,24 @@ describe('ComicsCatalogView — the jump field', () => {
   })
 
   it('the double chevrons step ten pages and clamp at the ends', async () => {
-    const wrapper = await mountCatalog(fetchMock(many(120)))
+    const wrapper = await mountCatalog(fetchMock(many(900)))
     await open(wrapper)
 
     await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-jump-forward"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('5')
+    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('12')
 
     await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-jump-forward"]').trigger('click')
     await flushPromises()
-    // 5 + 10 clamps to 5 pages, not to 15.
-    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('5')
+    // 12 + 10 clamps to 15 pages, not to 22.
+    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('15')
     expect(wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-jump-forward"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })
 
 describe('ComicsCatalogView — one rule for both pagers', () => {
-  const rows = Array.from({ length: 120 }, (_, i) =>
+  const rows = Array.from({ length: 180 }, (_, i) =>
     comic(i + 1, `${i % 2 === 0 ? 'Alpha' : 'Beta'} ${i}`, ago(i)),
   )
 
@@ -388,7 +549,8 @@ describe('ComicsCatalogView — one rule for both pagers', () => {
     await flushPromises()
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('3')
 
-    // 60 rows left, so the pager still exists — the reset is not the clamp in disguise.
+    // 90 rows left (2 pages of 60), so the pager still exists — the reset is not
+    // the clamp in disguise.
     await wrapper.find('.cc-search-input').setValue('Alpha')
     await flushPromises()
 
@@ -416,14 +578,49 @@ describe('ComicsCatalogView — one rule for both pagers', () => {
   })
 })
 
-/* ─── The 360px claim, stated as far as happy-dom can carry it ─────────────────
- * happy-dom has no layout engine, so NOTHING here proves geometry. What it can prove
- * is that no rule in the pager's stylesheet asks for more width than its container:
- * a `100vw`, a fixed row width or a `min-width` past the card would each be an
- * overflow waiting to happen at 360. The live browser pass covers the rest. */
+/* ─── Responsive columns (CSS contract) ───────────────────────────────────────
+ * happy-dom has no layout engine, so the breakpoint rules are asserted from the
+ * shipped source. Width + aspect-ratio are both part of each rule: a 4:3 monitor
+ * must not inherit the 21:9 10-column grid. */
+describe('ComicsCatalogView — responsive columns contract', () => {
+  const source = (() => {
+    try {
+      return readFileSync('src/mediavault/views/ComicsCatalogView.vue', 'utf8')
+    } catch {
+      return ''
+    }
+  })()
+  const css = source.replace(/\/\*[\s\S]*?\*\//g, '')
+
+  function colsFor(mediaQuery: string): number | null {
+    const escaped = mediaQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*')
+    const match = css.match(new RegExp(`@media\\s*\\(${escaped}\\)\\s*\\{[^{}]*\\.cc-grid\\s*\\{\\s*--cc-cols:\\s*(\\d+);`))
+    return match ? Number(match[1]) : null
+  }
+
+  it('grid uses a CSS-variable repeat, never auto-fill or a JS viewport read', () => {
+    expect(css).toContain('grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr))')
+    expect(css).not.toContain('auto-fill')
+    expect(css).not.toMatch(/innerWidth|innerHeight/)
+  })
+
+  it('gives 7 columns on 16:9, 8 on 18:9, 10 on 21:9 and 4–5 on 4:3', () => {
+    expect(colsFor('min-width: 768px')).toBe(4)
+    expect(colsFor('min-width: 1100px')).toBe(5)
+    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 16/10')).toBe(6)
+    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 16/9')).toBe(7)
+    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 18/9')).toBe(8)
+    expect(colsFor('min-width: 1100px) and (min-aspect-ratio: 21/9')).toBe(10)
+  })
+
+  it('keeps sane defaults for phones/tablets via the base --cc-cols: 2 and width steps', () => {
+    expect(css).toMatch(/\.cc-grid\s*\{[^}]*--cc-cols:\s*2;/)
+    expect(colsFor('min-width: 600px')).toBe(3)
+  })
+})
+
+/* ─── The 360px claim, stated as far as happy-dom can carry it ───────────────── */
 describe('ComicsCatalogPager — the narrow-width budget', () => {
-  // Relative to the build's own root, the way `motionPluginSources.LOCK_PATH` reads
-  // `package-lock.json`: `import.meta.url` is not a `file:` URL under happy-dom.
   const source = (() => {
     try {
       return readFileSync('src/mediavault/views/ComicsCatalogPager.vue', 'utf8')

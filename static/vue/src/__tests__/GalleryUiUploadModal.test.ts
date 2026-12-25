@@ -35,14 +35,19 @@ vi.mock('../mediavault/hooks/useSearch', () => {
     pageItems: ref<unknown[]>([]),
     loading: ref(false),
     error: ref<string | null>(null),
-    search: () => undefined,
-    setSelectedSites: () => undefined,
-    setPageSize: () => undefined,
+    currentPage: ref(1),
+    totalPages: ref(1),
+    search: vi.fn(() => undefined),
+    goToPage: vi.fn(() => undefined),
+    setSelectedSites: vi.fn(() => undefined),
+    setPageSize: vi.fn(() => undefined),
   }
   return { useSearch: () => state }
 })
 
 import { useSearch } from '../mediavault/hooks/useSearch'
+import { useGalleryStore } from '../mediavault/stores/useGallery'
+import type { GalleryFile } from '../mediavault/views/gallery/core/types'
 import UploadModal from '../mediavault/views/gallery/ui/UploadModal.vue'
 
 const UI_DIR = join(__dirname, '..', 'mediavault', 'views', 'gallery', 'ui')
@@ -82,6 +87,23 @@ function mountModal(open = true): VueWrapper {
   return wrapper
 }
 
+type SearchState = {
+  query: { value: string }
+  pageItems: { value: unknown[] }
+  loading: { value: boolean }
+  error: { value: string | null }
+  currentPage: { value: number }
+  totalPages: { value: number }
+  search: ReturnType<typeof vi.fn>
+  goToPage: ReturnType<typeof vi.fn>
+  setSelectedSites: ReturnType<typeof vi.fn>
+  setPageSize: ReturnType<typeof vi.fn>
+}
+
+function searchApi(): SearchState {
+  return useSearch() as unknown as SearchState
+}
+
 /** The shell payload `shared/perms` reads — admin owns `download`. */
 function seedShell(role = 'admin', permissions = '{}'): void {
   document.body.innerHTML = `<div id="app" data-role="${role}" data-permissions='${permissions}'></div>`
@@ -89,6 +111,17 @@ function seedShell(role = 'admin', permissions = '{}'): void {
 
 beforeEach(() => {
   seedShell()
+  const s = searchApi()
+  s.query.value = ''
+  s.pageItems.value = []
+  s.loading.value = false
+  s.error.value = null
+  s.currentPage.value = 1
+  s.totalPages.value = 1
+  s.search.mockClear()
+  s.goToPage.mockClear()
+  s.setSelectedSites.mockClear()
+  s.setPageSize.mockClear()
   fetchSpy = vi.fn(async (url: string) => {
     if (String(url).includes('/api/admin/upload/tags')) return jsonResponse({ ok: true })
     if (String(url).includes('/api/admin/upload')) return jsonResponse(UPLOADED)
@@ -193,6 +226,85 @@ describe('upload dialog · wiring', () => {
     expect(body.path).toBe(UPLOADED.path)
     expect(body.tags).toBe('alpha,beta')
   })
+
+  it('opens the preview in a nested top-layer dialog above the upload modal', async () => {
+    const view = mountModal()
+    await pickFile(view)
+
+    await view.find('[data-testid="upload-preview"]').trigger('click')
+    await flushPromises()
+
+    const viewer = view.find('[data-testid="upload-viewer"]')
+    expect(viewer.exists()).toBe(true)
+    expect(viewer.element.tagName).toBe('DIALOG')
+    expect(viewer.attributes('open')).toBeDefined()
+    expect(viewer.find('img').attributes('src')).toBe('blob:preview')
+
+    await view.find('[data-testid="upload-viewer-close"]').trigger('click')
+    await flushPromises()
+    expect(viewer.attributes('open')).toBeUndefined()
+  })
+
+  it('passes the AI toggle through as filter_ai to useSearch', async () => {
+    const view = mountModal()
+    const input = view.find('[data-testid="upload-search-input"]')
+    await input.setValue('alpha')
+    await view.find('[data-testid="upload-ai-filter"]').setValue(true)
+    await flushPromises()
+
+    expect(searchApi().search).toHaveBeenLastCalledWith('alpha', true)
+  })
+
+  it('suggests local-library tags while typing and fills/runs the query on pick', async () => {
+    const view = mountModal()
+    const store = useGalleryStore()
+    const item = (name: string, tags: string): GalleryFile => ({
+      path: name,
+      name,
+      tags,
+      type: 'image',
+      width: 1,
+      height: 1,
+      mtime: 0,
+      source_site: null,
+      fetched: true,
+      rating: null,
+    })
+    store.$patch({ items: [item('a.png', 'alpha,beta'), item('b.png', 'alps')] })
+    await view.vm.$nextTick()
+
+    const input = view.find('[data-testid="upload-search-input"]')
+    await input.setValue('al')
+    await view.vm.$nextTick()
+
+    const choices = view.findAll('[data-testid="upload-suggestion"]')
+    expect(choices.length).toBeGreaterThan(0)
+    expect(choices[0]!.text()).toContain('alpha')
+
+    await choices[0]!.trigger('click')
+    await flushPromises()
+    expect((input.element as HTMLInputElement).value).toBe('alpha')
+    expect(searchApi().search).toHaveBeenLastCalledWith('alpha', false)
+    expect(view.find('[data-testid="upload-suggestion"]').exists()).toBe(false)
+  })
+
+  it('pages results through useSearch currentPage/totalPages/goToPage', async () => {
+    const s = searchApi()
+    s.query.value = 'alpha'
+    s.pageItems.value = [{ id: 1, _source: 'r34', tags: ['alpha'] }]
+    s.totalPages.value = 5
+    s.currentPage.value = 2
+    const view = mountModal()
+    await view.vm.$nextTick()
+
+    expect(view.find('[data-testid="upload-page-status"]').text()).toContain('2')
+    expect(view.find('[data-testid="upload-page-status"]').text()).toContain('5')
+
+    await view.find('[data-testid="upload-page-next"]').trigger('click')
+    expect(s.goToPage).toHaveBeenLastCalledWith(3)
+    await view.find('[data-testid="upload-page-prev"]').trigger('click')
+    expect(s.goToPage).toHaveBeenLastCalledWith(1)
+  })
 })
 
 describe('upload dialog · the stylesheet obeys the gallery house rules', () => {
@@ -219,5 +331,12 @@ describe('upload dialog · the stylesheet obeys the gallery house rules', () => 
   it('never sniffs the viewport in JS', () => {
     const vue = readFileSync(join(UI_DIR, 'UploadModal.vue'), 'utf8')
     expect(vue).not.toContain('window.innerWidth')
+  })
+
+  it('lays results out as a masonry-like column flow, not fixed 1:1 squares', () => {
+    expect(css).toContain('column-count')
+    expect(css).not.toContain('aspect-ratio: 1')
+    const vue = readFileSync(join(UI_DIR, 'UploadModal.vue'), 'utf8')
+    expect(vue).not.toContain('up__result-src')
   })
 })

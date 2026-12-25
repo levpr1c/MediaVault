@@ -127,10 +127,13 @@ def test_deliberate_relaxations_are_exactly_the_documented_ones():
     # Vue SFC styles ship as files, but the legacy templates still use style="…"
     # attributes and per-page <style> blocks — a documented exception.
     assert directives['style-src'] == "'self' 'unsafe-inline'"
-    # Remote CDN previews and the data: SVGs in portal/content-mgmt CSS.
-    assert directives['img-src'] == "'self' https: data:"
-    # Remote video previews play in the hover overlay / lightbox.
-    assert directives['media-src'] == "'self' https:"
+    # Remote CDN previews, the data: SVGs in portal/content-mgmt CSS, and the
+    # upload dialog's local blob: object URL preview (without blob: the preview
+    # area stays blank instead of failing loudly).
+    assert directives['img-src'] == "'self' https: data: blob:"
+    # Remote video previews play in the hover overlay / lightbox; blob: covers
+    # the upload dialog's local video preview.
+    assert directives['media-src'] == "'self' https: blob:"
     # Font FILES come from the Vite bundles (`@fontsource/unbounded` + the per-build
     # style.css; `static/fonts/` was deleted 2026-11-15), and Vite inlines the small
     # woff2 subsets as base64 in three builds (measured: portal, mediavault,

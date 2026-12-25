@@ -1,0 +1,375 @@
+/* ═══ OBSIDIAN · Search route styling ═══
+   Additive layer on top of `mediavault/style.css`'s `html[data-gv-theme='obsidian']`
+   token block, loaded ONLY by `views/search/SearchView.vue`. Every selector below
+   is scoped to the obsidian attribute AND names a search-only class (`.cs-*`,
+   `.ss-*`), so the gallery, comics catalog and /new keep their own surfaces,
+   and UploadModal / ContentSearchJrDialog shells elsewhere are untouched.
+
+   The palette is the gallery's monochrome Obsidian ramp:
+   #050506 ground · #17191D well · #3B3F46 rule · #8A8F98 muted · #D8DBE0 ink.
+   No indigo, no rainbow shimmer, no glow shadows, no backdrop-filter on tiles. */
+
+/* ── Ground: the same simple radial gradient the gallery paints, on the search
+      route's own scroller (`:has(.cs-container)` keeps it off /gallery, /comics
+      and /new, which share `.mv-main`). ── */
+html[data-gv-theme='obsidian'] .mv-main:has(.cs-container) {
+  background-color: var(--ob-ground);
+  background-image: radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%);
+}
+
+html[data-gv-theme='obsidian'][data-theme='light'] .mv-main:has(.cs-container) {
+  background-image: radial-gradient(130% 95% at 50% -10%, #e9ebee 0%, #d8dbe0 50%, #c9cdd3 100%);
+}
+
+/* ── Container ── */
+html[data-gv-theme='obsidian'] .cs-container {
+  color: var(--ob-ink);
+}
+
+/* ── One accent, everywhere: silver on graphite ── */
+html[data-gv-theme='obsidian'] .cs-container {
+  --v2c-primary: var(--ob-accent);
+  --v2c-primary-container: var(--ob-accent-wash);
+  --v2c-on-primary-container: var(--ob-ink);
+  --input-bg: var(--ob-ground);
+  --input-border: var(--ob-rule);
+  --warning: var(--ob-muted);
+  --danger: var(--ob-ink);
+}
+
+/* ── Warnings, errors and per-source failures: quiet monochrome notes ── */
+html[data-gv-theme='obsidian'] .cs-nh-warning {
+  background: var(--ob-well);
+  border: 1px solid var(--ob-rule-soft);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-nh-warning svg {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-error {
+  background: var(--ob-accent-wash);
+  border: 1px solid var(--ob-rule-soft);
+}
+
+html[data-gv-theme='obsidian'] .cs-error-text {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-source-errors {
+  border-left-color: var(--ob-muted);
+  background: var(--ob-accent-wash);
+}
+
+html[data-gv-theme='obsidian'] .cs-source-errors-icon,
+html[data-gv-theme='obsidian'] .cs-source-error-sep,
+html[data-gv-theme='obsidian'] .cs-source-error-reason {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-source-error-site {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-search-status {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-search-status-dot {
+  background: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-empty {
+  color: var(--ob-muted);
+}
+
+/* ── Search field + primary action ── */
+html[data-gv-theme='obsidian'] .cs-input {
+  border-color: var(--ob-rule);
+  background: var(--ob-ground);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-input::placeholder {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-input:focus-visible {
+  border-color: var(--ob-focus);
+  box-shadow: 0 0 0 2px var(--ob-accent-wash);
+}
+
+html[data-gv-theme='obsidian'] .cs-search-btn {
+  background: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-search-btn:hover {
+  background: color-mix(in srgb, var(--ob-accent) 84%, var(--ob-ground));
+}
+
+html[data-gv-theme='obsidian'] .cs-search-btn:focus-visible {
+  outline: 2px solid var(--ob-focus);
+}
+
+html[data-gv-theme='obsidian'] .cs-autocomplete {
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+  border-radius: 0 0 8px 8px;
+  box-shadow: 0 4px 12px var(--ob-shadow);
+}
+
+html[data-gv-theme='obsidian'] .cs-autocomplete-item {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-autocomplete-item:hover,
+html[data-gv-theme='obsidian'] .cs-autocomplete-highlight {
+  background: var(--ob-raise);
+}
+
+/* ── Source pills, sizes, AI toggle, samples trigger ── */
+html[data-gv-theme='obsidian'] .cs-source-pill,
+html[data-gv-theme='obsidian'] .cs-page-size-btn,
+html[data-gv-theme='obsidian'] .cs-samples-btn,
+html[data-gv-theme='obsidian'] .cs-filters-summary {
+  border-color: var(--ob-rule);
+  background: var(--ob-well);
+  color: var(--ob-muted);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-source-pill:hover,
+html[data-gv-theme='obsidian'] .cs-page-size-btn:hover {
+  border-color: var(--ob-muted);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-source-pill.active,
+html[data-gv-theme='obsidian'] .cs-page-size-btn.active {
+  background: var(--ob-accent);
+  border-color: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-source-pill:focus-visible,
+html[data-gv-theme='obsidian'] .cs-page-size-btn:focus-visible,
+html[data-gv-theme='obsidian'] .cs-samples-btn:focus-visible,
+html[data-gv-theme='obsidian'] .cs-filters-summary:focus-visible {
+  outline: 2px solid var(--ob-focus);
+}
+
+html[data-gv-theme='obsidian'] .cs-samples-btn {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-samples-btn:hover {
+  border-color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-samples-btn--open {
+  border-color: var(--ob-accent);
+  background: var(--ob-accent-wash);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-sources-sep {
+  background: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-track {
+  background: var(--ob-rule);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track {
+  background: var(--ob-accent);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-thumb {
+  background: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-input:checked + .cs-ai-toggle-track .cs-ai-toggle-thumb {
+  background: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-input:focus-visible + .cs-ai-toggle-track {
+  outline: 2px solid var(--ob-focus);
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-toggle-lbl {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-filters-summary-value,
+html[data-gv-theme='obsidian'] .cs-tag-more {
+  color: var(--ob-muted);
+}
+
+/* ── Result cards: flat Graphite surface, calm neutral skeleton ── */
+html[data-gv-theme='obsidian'] .cs-card {
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-card:hover {
+  border-color: var(--ob-muted);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-card-thumb {
+  background: var(--ob-ground);
+}
+
+html[data-gv-theme='obsidian'] .cs-card-skeleton {
+  background: var(--ob-raise);
+  animation: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-fc-badge,
+html[data-gv-theme='obsidian'] .cs-vid-badge {
+  background: var(--ob-scrim);
+  color: var(--ob-ink-bright);
+}
+
+html[data-gv-theme='obsidian'] .cs-vid-badge,
+html[data-gv-theme='obsidian'] .cs-ai-badge {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-badge {
+  background: var(--ob-scrim);
+  color: var(--ob-ink-bright);
+  border: 1px solid var(--ob-rule-soft);
+}
+
+html[data-gv-theme='obsidian'] .cs-card-name {
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-tag-chip {
+  background: var(--ob-raise);
+  color: var(--ob-muted);
+  border-color: transparent;
+}
+
+html[data-gv-theme='obsidian'] .cs-tag-chip:focus-visible {
+  outline: 2px solid var(--ob-focus);
+}
+
+html[data-gv-theme='obsidian'] .cs-tag-group-label {
+  color: var(--ob-muted);
+}
+
+/* Color chips keep their category paint (inline `tagChipWash`), which already
+   carries the gallery's 0.5px text stroke and adaptive contrast; neutral chips
+   fall back to the Obsidian graphite above. */
+
+/* ── Pagination ── */
+html[data-gv-theme='obsidian'] .cs-page-prev-next,
+html[data-gv-theme='obsidian'] .cs-page-jump-input,
+html[data-gv-theme='obsidian'] .cs-page-jump-go {
+  border-color: var(--ob-rule);
+  background: var(--ob-well);
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-page-prev-next:hover:not(:disabled),
+html[data-gv-theme='obsidian'] .cs-page-num:hover,
+html[data-gv-theme='obsidian'] .cs-page-jump-go:hover {
+  background: var(--ob-raise);
+  color: var(--ob-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-page-num,
+html[data-gv-theme='obsidian'] .cs-page-num-ellipsis,
+html[data-gv-theme='obsidian'] .cs-page-compact {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-page-num.active {
+  background: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+/* ── Inline sample browser: the panel's own CSS uses `--ob-*` with fallbacks;
+      these two rules align its focus ring and keep its surface flat. ── */
+html[data-gv-theme='obsidian'] .ss-panel {
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .ss-panel:focus-visible {
+  box-shadow: 0 0 0 2px var(--ob-focus);
+}
+
+/* ── JR download mode dialog (the one remaining search modal) ── */
+html[data-gv-theme='obsidian'] .cs-jr-overlay {
+  background: var(--ob-scrim);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog {
+  background: var(--ob-well);
+  border-color: var(--ob-rule);
+  box-shadow: 0 8px 32px var(--ob-shadow);
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog:focus-visible {
+  box-shadow: 0 0 0 2px var(--ob-focus);
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-btn {
+  border-color: var(--ob-rule);
+  color: var(--ob-ink);
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-btn:hover {
+  border-color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-btn--primary {
+  background: var(--ob-accent);
+  border-color: var(--ob-accent);
+  color: var(--ob-accent-ink);
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-btn--primary:hover {
+  background: color-mix(in srgb, var(--ob-accent) 84%, var(--ob-ground));
+  box-shadow: none;
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-cancel {
+  color: var(--ob-muted);
+}
+
+html[data-gv-theme='obsidian'] .cs-jr-dialog-cancel:hover {
+  color: var(--ob-ink);
+}
+
+/* ── One gate for every new transition/fade in this layer. ── */
+@media (prefers-reduced-motion: reduce) {
+  html[data-gv-theme='obsidian'] .cs-card,
+  html[data-gv-theme='obsidian'] .cs-source-pill,
+  html[data-gv-theme='obsidian'] .cs-page-size-btn,
+  html[data-gv-theme='obsidian'] .cs-samples-btn,
+  html[data-gv-theme='obsidian'] .cs-search-btn,
+  html[data-gv-theme='obsidian'] .cs-input,
+  html[data-gv-theme='obsidian'] .cs-page-prev-next,
+  html[data-gv-theme='obsidian'] .cs-page-num,
+  html[data-gv-theme='obsidian'] .cs-page-jump-go,
+  html[data-gv-theme='obsidian'] .cs-jr-dialog-btn {
+    transition: none;
+  }
+
+  html[data-gv-theme='obsidian'] .cs-jr-overlay,
+  html[data-gv-theme='obsidian'] .cs-jr-dialog {
+    animation: none;
+  }
+}

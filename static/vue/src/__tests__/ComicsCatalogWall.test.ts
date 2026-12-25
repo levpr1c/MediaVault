@@ -13,10 +13,11 @@ import type { Comic } from '../mediavault/stores/useMediaVaultStore'
  *
  * The owner asked for the gallery's design on the comics page. What is asserted
  * here is the part that is behaviour rather than paint:
- *   · one pagination strip, 24 covers a page, with the page arithmetic exact;
+ *   · one pagination strip, 60 covers a page (was 24), with the page arithmetic exact;
  *   · the caption follows the SAME `cardStyle` modes the wall follows, read
  *     through the wall's own reader (so the settings switch keeps one owner);
- *   · the empty state is the wall's empty state, not a second one.
+ *   · the empty state is the wall's empty state, not a second one;
+ *   · the route carries `data-gv-theme="obsidian"` while mounted.
  * ═══════════════════════════════════════════════════════════════ */
 
 interface MockResponse {
@@ -75,9 +76,9 @@ afterEach(() => {
 })
 
 describe('ComicsCatalogView — pagers above and below the grid', () => {
-  it('24 covers a page, and the strip names the page it is on', async () => {
-    const { wrapper } = await mountCatalog(fetchMock(makeComics(30)))
-    expect(wrapper.findAll('.cc-card')).toHaveLength(24)
+  it('60 covers a page, and the strip names the page it is on', async () => {
+    const { wrapper } = await mountCatalog(fetchMock(makeComics(90)))
+    expect(wrapper.findAll('.cc-card')).toHaveLength(60)
     // One strip above the grid and one below it; both are the same component.
     expect(wrapper.findAll('.cc-pagination')).toHaveLength(2)
     expect(wrapper.find('[data-placement="above"]').exists()).toBe(true)
@@ -88,12 +89,12 @@ describe('ComicsCatalogView — pagers above and below the grid', () => {
   })
 
   it('the next step shows the remainder and moves the mark', async () => {
-    const { wrapper } = await mountCatalog(fetchMock(makeComics(30)))
+    const { wrapper } = await mountCatalog(fetchMock(makeComics(90)))
     await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-next"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.findAll('.cc-card')).toHaveLength(6)
-    expect(wrapper.find('.cc-card-title').text()).toBe('Comic 25')
+    expect(wrapper.findAll('.cc-card')).toHaveLength(30)
+    expect(wrapper.find('.cc-card-title').text()).toBe('Comic 61')
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]')?.text()).toBe('2')
     wrapper.unmount()
   })
@@ -134,5 +135,14 @@ describe('ComicsCatalogView — the wall\'s empty state', () => {
     expect(wrapper.find('.cc-empty__title').text()).toBe('No comics yet')
     expect(wrapper.find('.cc-empty__sub').exists()).toBe(true)
     wrapper.unmount()
+  })
+})
+
+describe('ComicsCatalogView — the Obsidian route scope', () => {
+  it('stamps data-gv-theme="obsidian" on <html> while mounted and removes it on unmount', async () => {
+    const { wrapper } = await mountCatalog(fetchMock(makeComics(2)))
+    expect(document.documentElement.dataset.gvTheme).toBe('obsidian')
+    wrapper.unmount()
+    expect(document.documentElement.dataset.gvTheme).toBeUndefined()
   })
 })

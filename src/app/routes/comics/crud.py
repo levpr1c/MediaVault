@@ -13,8 +13,8 @@ from sqlalchemy.engine import CursorResult
 from ...auth import require_admin
 from ...database import get_async_session
 from ...logging_setup import get_logger
-from ...schemas import (ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult,
-                        ComicSplitResult, OkResult)
+from ...schemas import ComicAddResult, ComicGetResult, ComicListItem, ComicMergeResult, ComicSplitResult, OkResult
+from ...services.comic_language import detect_comic_language
 from ..admin import require_any_permission, require_permission
 from .common import _settings
 
@@ -60,7 +60,8 @@ async def api_comics_list(request: Request, user: dict = Depends(_require_comic_
                 text('''
                     SELECT c.id, c.title, c.cover_path, c.created_at, c.source,
                       (SELECT file_path FROM comic_pages WHERE comic_id = c.id ORDER BY page_number LIMIT 1) as first_page,
-                      (SELECT COUNT(*) FROM comic_pages WHERE comic_id = c.id) as page_count
+                      (SELECT COUNT(*) FROM comic_pages WHERE comic_id = c.id) as page_count,
+                      c.tags
                     FROM comics c ORDER BY c.created_at DESC
                 ''')
             )
@@ -71,7 +72,8 @@ async def api_comics_list(request: Request, user: dict = Depends(_require_comic_
         'cover': r[2] if r[2] else r[5],
         'created_at': r[3],
         'source': r[4] or '',
-        'page_count': r[6]
+        'page_count': r[6],
+        'language': detect_comic_language(r[7], r[4]),
     } for r in rows]
 
 

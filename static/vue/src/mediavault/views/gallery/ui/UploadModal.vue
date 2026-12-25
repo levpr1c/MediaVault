@@ -23,31 +23,39 @@
  * second definition of what a search answer is (per-source failure buckets,
  * `_source` tokens, CDN proxying), and the first one is already written.
  *
- * ── THE PREVIEW IS A LIGHTBOX, NOT A SECOND VIEWER ──────────────────────────
+ * ── THE PREVIEW IS AN IN-MODAL TOP-LAYER VIEWER ────────────────────────────
  * The left pane shows the local object URL while the file is in flight, then the
- * library path. Pressing it opens the app's ONE lightbox through the gallery's
- * own bridge (`core/lightbox/bridge.ts`), so zoom/fullscreen/tag editing are the
- * app's, not a modal-local re-implementation.
+ * library path. Pressing it opens a nested `<dialog>` (`showModal()`), which the
+ * browser places in the top layer above this dialog. The global lightbox is a
+ * body overlay and therefore paints BEHIND an open `<dialog>`; reusing it here
+ * showed nothing at all, so the preview keeps its own top-layer surface and the
+ * upload/tag state is untouched while it is open.
  */
 
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
-import { PhArrowRight, PhMagnifyingGlass, PhUploadSimple, PhX } from '@phosphor-icons/vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import {
+  PhArrowRight,
+  PhCaretLeft,
+  PhCaretRight,
+  PhMagnifyingGlass,
+  PhUploadSimple,
+  PhX,
+} from '@phosphor-icons/vue'
 
 import { postJson, postMultipart } from '@/shared/api'
 import { proxiedCdnUrl } from '@/shared/cdnProxy'
 import { useModalSurface } from '@/shared/modal/useModalSurface'
 import { can, readShellPerms } from '@/shared/perms'
+import { SITE_LABELS } from '../../../hooks/sourceLabels'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useSearch, type CsResultWithSource } from '../../../hooks/useSearch'
-import { useLightboxBridge } from '../core/lightbox/bridge'
-import type { GalleryFile } from '../core/types'
+import { countTags, tagSuggestions, tagDisplayName } from './use-gallery-sidebar-groups'
 import { t } from './gallery-i18n'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
 const store = useGalleryStore()
-const lightbox = useLightboxBridge()
 
 /** The server's answer for one upload. Mirrors `LibraryUploadResult`. */
 interface UploadedFile {
@@ -63,6 +71,8 @@ type Phase = 'idle' | 'uploading' | 'done' | 'error'
 
 const rootEl = useTemplateRef<HTMLDialogElement>('root')
 const panelEl = useTemplateRef<HTMLElement>('panel')
+const viewerEl = useTemplateRef<HTMLDialogElement>('viewer')
+const viewerCloseEl = useTemplateRef<HTMLButtonElement>('viewerClose')
 
 const file = ref<File | null>(null)
 const previewUrl = ref<string>('')
@@ -73,6 +83,12 @@ const copied = ref(false)
 const picked = ref<CsResultWithSource | null>(null)
 /** The upload modal's own query box — separate from the wall's `store.query`. */
 const localQuery = ref('')
+/** Server-side AI filter, passed to `useSearch(q, filterAi)`. */
+const aiOnly = ref(false)
+
+/** The nested top-layer preview's view state. */
+const viewerOpen = ref(false)
+let viewerTrigger: HTMLElement | null = null
 
 const canUpload = computed<boolean>(() => can(readShellPerms(), 'download'))
 
@@ -83,6 +99,7 @@ const ACCEPT = 'image/*,video/*,audio/*'
  * makes a second search cheap, and recreating it would throw that away. Sites
  * are the two boorus that describe art (the defaults `STATIC_SOURCES` ships
  * checked). The destructured refs unwrap in the template like top-level refs. */
+const searchState = useSearch()
 const {
   query: csQuery,
   pageItems,
@@ -91,11 +108,116 @@ const {
   search: runCsSearch,
   setSelectedSites,
   setPageSize,
-} = useSearch()
+} = searchState
 setSelectedSites(['r34', 'dan'])
-setPageSize(24)
+setPageSize(48)
+
+const currentPage = computed<number>(() => {
+  const page = searchState.currentPage
+  const value = typeof page?.value === 'number' ? page.value : 1
+  return Math.max(1, Math.trunc(value))
+})
+const totalPages = computed<number>(() => {
+  const pages = searchState.totalPages
+  const value = typeof pages?.value === 'number' ? pages.value : 1
+  return Math.max(1, Math.trunc(value))
+})
+
+function goToPage(page: number): void {
+  const target = Math.min(Math.max(1, Math.trunc(page) || 1), totalPages.value)
+  if (target === currentPage.value) return
+  const go = (searchState as { goToPage?: (p: number) => unknown }).goToPage
+  if (typeof go === 'function') void go.call(searchState, target)
+}
+
+function prevPage(): void {
+  goToPage(currentPage.value - 1)
+}
+
+function nextPage(): void {
+  goToPage(currentPage.value + 1)
+}
+
+// ── Local-library tag autocomplete ─────────────────────────────────────────
+
+const libraryCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.items))
+const tagChoices = computed(() => tagSuggestions(libraryCounts.value, localQuery.value))
+const suggestionsOpen = ref(false)
+const activeSuggestion = ref(-1)
+const showSuggestions = computed<boolean>(
+  () => suggestionsOpen.value && tagChoices.value.length > 0,
+)
+
+function suggestionId(index: number): string {
+  return `up-suggestion-${index}`
+}
+
+function activeDescendant(): string | undefined {
+  return showSuggestions.value && activeSuggestion.value >= 0
+    ? suggestionId(activeSuggestion.value)
+    : undefined
+}
+
+function closeSuggestions(): void {
+  suggestionsOpen.value = false
+  activeSuggestion.value = -1
+}
+
+function onQueryInput(event: Event): void {
+  const target = event.target
+  if (!(target instanceof HTMLInputElement)) return
+  localQuery.value = target.value
+  activeSuggestion.value = -1
+  suggestionsOpen.value = target.value.trim() !== ''
+}
+
+function onQueryFocus(): void {
+  if (localQuery.value.trim() !== '') suggestionsOpen.value = true
+}
+
+function pickSuggestion(tag: string): void {
+  localQuery.value = tag
+  closeSuggestions()
+  runSearch()
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  const list = tagChoices.value
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (list.length === 0) return
+    event.preventDefault()
+    suggestionsOpen.value = true
+    const current = activeSuggestion.value
+    activeSuggestion.value =
+      event.key === 'ArrowDown'
+        ? current < 0
+          ? 0
+          : (current + 1) % list.length
+        : current <= 0
+          ? list.length - 1
+          : current - 1
+    return
+  }
+  if (event.key === 'Enter') {
+    if (
+      showSuggestions.value &&
+      activeSuggestion.value >= 0 &&
+      activeSuggestion.value < list.length
+    ) {
+      event.preventDefault()
+      const choice = list[activeSuggestion.value]
+      if (choice) pickSuggestion(choice.tag)
+    }
+    return
+  }
+  if (event.key === 'Escape' && suggestionsOpen.value) {
+    event.preventDefault()
+    closeSuggestions()
+  }
+}
 
 function reset(): void {
+  closePreview()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
   file.value = null
@@ -105,12 +227,19 @@ function reset(): void {
   copied.value = false
   picked.value = null
   localQuery.value = ''
+  aiOnly.value = false
+  closeSuggestions()
 }
 
 function runSearch(): void {
+  closeSuggestions()
   const q = localQuery.value.trim()
   if (q === '') return
-  void runCsSearch(q)
+  void runCsSearch(q, aiOnly.value)
+}
+
+function onAiChange(): void {
+  if (localQuery.value.trim() !== '') runSearch()
 }
 
 /** `tags_by_category` is already grouped; flatten in the server's own order. */
@@ -140,6 +269,14 @@ function labelOf(row: CsResultWithSource): string {
   return row.title || row.name || String(row.id)
 }
 
+function sourceLabelOf(row: CsResultWithSource): string {
+  return SITE_LABELS[row._source] ?? row._source
+}
+
+function titleOf(row: CsResultWithSource): string {
+  return `${labelOf(row)} · ${sourceLabelOf(row)}`
+}
+
 /** Selection is by (source, id): `id` alone collides across sites. */
 function isPicked(row: CsResultWithSource): boolean {
   return picked.value !== null && picked.value._source === row._source && picked.value.id === row.id
@@ -160,6 +297,7 @@ function onDrop(event: DragEvent): void {
 }
 
 async function startUpload(chosen: File): Promise<void> {
+  closePreview()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   file.value = chosen
   previewUrl.value = URL.createObjectURL(chosen)
@@ -181,23 +319,94 @@ async function startUpload(chosen: File): Promise<void> {
   }
 }
 
-/** The library path is what the lightbox serves; the object URL is only preview. */
+const previewIsVideo = computed<boolean>(() => {
+  if (file.value?.type.startsWith('video/') === true) return true
+  return uploaded.value?.type === 'video'
+})
+
+function restoreViewerFocus(): void {
+  const trigger = viewerTrigger
+  viewerTrigger = null
+  if (trigger !== null && trigger.isConnected) trigger.focus({ preventScroll: true })
+}
+
 function openPreview(): void {
-  const up = uploaded.value
-  if (up === null) return
-  const item: GalleryFile = {
-    path: up.path,
-    name: up.name,
-    tags: '',
-    type: up.type === 'video' ? 'video' : 'image',
-    width: up.width,
-    height: up.height,
-    mtime: 0,
-    source_site: null,
-    fetched: false,
-    rating: null,
+  if (!previewUrl.value) return
+  viewerTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  viewerOpen.value = true
+  const el = viewerEl.value
+  if (el !== null && !el.open) {
+    if (typeof el.showModal === 'function') {
+      try {
+        el.showModal()
+      } catch {
+        el.setAttribute('open', '')
+      }
+    } else {
+      el.setAttribute('open', '')
+    }
   }
-  lightbox.open([item], 0)
+  void nextTick(() => {
+    viewerCloseEl.value?.focus({ preventScroll: true })
+  })
+}
+
+function closePreview(): void {
+  const el = viewerEl.value
+  const wasOpen = viewerOpen.value || el?.open === true
+  viewerOpen.value = false
+  if (el !== null && el.open) {
+    if (typeof el.close === 'function') {
+      try {
+        el.close()
+      } catch {
+        el.removeAttribute('open')
+      }
+    } else {
+      el.removeAttribute('open')
+    }
+  }
+  if (wasOpen) restoreViewerFocus()
+}
+
+function onViewerClosed(): void {
+  viewerOpen.value = false
+  restoreViewerFocus()
+}
+
+function onViewerBackdrop(event: MouseEvent): void {
+  if (event.target === viewerEl.value) closePreview()
+}
+
+function onViewerKeydown(event: KeyboardEvent): void {
+  // The outer modal's useModalSurface listens on document for Tab/Escape; the
+  // nested top-layer dialog owns those keys while it is open.
+  event.stopPropagation()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closePreview()
+    return
+  }
+  if (event.key !== 'Tab') return
+  const el = viewerEl.value
+  if (el === null) return
+  const items = Array.from(
+    el.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((item) => item.getAttribute('aria-hidden') !== 'true' && !item.hasAttribute('hidden'))
+  event.preventDefault()
+  if (items.length === 0) return
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const current = active === null ? -1 : items.indexOf(active)
+  const next = event.shiftKey
+    ? current <= 0
+      ? items.length - 1
+      : current - 1
+    : current === -1 || current === items.length - 1
+      ? 0
+      : current + 1
+  items[next]?.focus({ preventScroll: true })
 }
 
 // ── The tag copy ───────────────────────────────────────────────────────────
@@ -270,10 +479,12 @@ watch(
   () => props.open,
   (open) => {
     if (open) reset()
+    else closePreview()
   },
 )
 
 onBeforeUnmount(() => {
+  closePreview()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
 </script>
@@ -301,11 +512,10 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="up__body">
-        <!-- ── LEFT: the file, its bytes, and a way into the lightbox ─────── -->
+        <!-- ── LEFT: the file, its bytes, and the in-modal top-layer viewer ── -->
         <section class="up__left" :aria-label="t('mv.gallery.uploadPreview')">
           <input
             id="up-file"
-            ref="fileInput"
             class="up__file"
             type="file"
             :accept="ACCEPT"
@@ -333,11 +543,11 @@ onBeforeUnmount(() => {
               class="up__preview"
               type="button"
               data-testid="upload-preview"
-              :disabled="uploaded === null"
+              :disabled="!previewUrl"
               :aria-label="t('mv.gallery.uploadPreview')"
               @click="openPreview"
             >
-              <video v-if="file && file.type.startsWith('video/')" :src="previewUrl" muted playsinline />
+              <video v-if="previewIsVideo && previewUrl" :src="previewUrl" muted playsinline />
               <img v-else-if="previewUrl" :src="previewUrl" :alt="file?.name ?? ''" />
             </button>
 
@@ -365,28 +575,72 @@ onBeforeUnmount(() => {
         <!-- ── RIGHT: the source search, and the tag hand-off ─────────────── -->
         <section class="up__right" :aria-label="t('mv.gallery.uploadSearchTitle')">
           <form class="up__search" @submit.prevent="runSearch">
-            <input
-              v-model="localQuery"
-              class="up__input"
-              type="search"
-              data-testid="upload-search-input"
-              :placeholder="t('mv.gallery.uploadSearchPlaceholder')"
-              :aria-label="t('mv.gallery.uploadSearchTitle')"
-            />
+            <div class="up__field">
+              <input
+                class="up__input"
+                type="search"
+                data-testid="upload-search-input"
+                :value="localQuery"
+                :placeholder="t('mv.gallery.uploadSearchPlaceholder')"
+                :aria-label="t('mv.gallery.uploadSearchTitle')"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls="up-tag-suggestions"
+                :aria-expanded="showSuggestions"
+                :aria-activedescendant="activeDescendant()"
+                autocomplete="off"
+                @input="onQueryInput"
+                @focus="onQueryFocus"
+                @blur="closeSuggestions"
+                @keydown="onSearchKeydown"
+              />
+              <ul
+                v-if="showSuggestions"
+                id="up-tag-suggestions"
+                class="up__suggestions"
+                role="listbox"
+                :aria-label="t('mv.gallery.searchSuggest')"
+              >
+                <li
+                  v-for="(chip, index) in tagChoices"
+                  :id="suggestionId(index)"
+                  :key="chip.tag"
+                  class="up__suggestion"
+                  role="option"
+                  :aria-selected="index === activeSuggestion"
+                  data-testid="upload-suggestion"
+                  :title="t('mv.gallery.searchSuggest')"
+                  @mousedown.prevent
+                  @click="pickSuggestion(chip.tag)"
+                >
+                  <span class="up__suggestion-label">{{ tagDisplayName(chip.tag) }}</span>
+                  <span class="up__suggestion-count">{{ chip.count }}</span>
+                </li>
+              </ul>
+            </div>
             <button class="up__go" type="submit" data-testid="upload-search-go">
               <PhMagnifyingGlass :size="18" aria-hidden="true" focusable="false" />
               <span>{{ t('mv.gallery.uploadSearch') }}</span>
             </button>
           </form>
 
+          <label class="up__ai">
+            <input
+              v-model="aiOnly"
+              type="checkbox"
+              data-testid="upload-ai-filter"
+              @change="onAiChange"
+            />
+            <span>{{ t('cm.tagfetch.portal.search.aiFilter') }}</span>
+          </label>
+
           <p v-if="csError" class="up__error" role="alert">{{ csError }}</p>
           <p v-else-if="csLoading" class="up__hint" role="status">
             {{ t('mv.gallery.uploadSearching') }}
           </p>
-          <p
-            v-else-if="pageItems.length === 0 && csQuery"
-            class="up__hint"
-          >{{ t('mv.gallery.uploadSearchEmpty') }}</p>
+          <p v-else-if="pageItems.length === 0 && csQuery" class="up__hint">
+            {{ t('mv.gallery.uploadSearchEmpty') }}
+          </p>
 
           <ul v-if="pageItems.length > 0" class="up__grid">
             <li v-for="row in pageItems" :key="row._source + ':' + row.id">
@@ -394,14 +648,45 @@ onBeforeUnmount(() => {
                 class="up__result"
                 type="button"
                 :aria-pressed="isPicked(row)"
-                :title="labelOf(row)"
+                :aria-label="titleOf(row)"
+                :title="titleOf(row)"
                 @click="picked = row"
               >
-                <img :src="thumbOf(row)" :alt="labelOf(row)" loading="lazy" />
-                <span class="up__result-src">{{ row._source }}</span>
+                <img :src="thumbOf(row)" :alt="titleOf(row)" loading="lazy" />
               </button>
             </li>
           </ul>
+
+          <nav
+            v-if="csQuery && pageItems.length > 0"
+            class="up__pager"
+            data-testid="upload-pager"
+            :aria-label="t('mv.gallery.pagerPageOf', { page: currentPage, pages: totalPages })"
+          >
+            <button
+              class="up__pager-btn"
+              type="button"
+              data-testid="upload-page-prev"
+              :disabled="csLoading || currentPage <= 1"
+              @click="prevPage"
+            >
+              <PhCaretLeft :size="16" aria-hidden="true" focusable="false" />
+              <span>{{ t('mv.gallery.pagerPrev') }}</span>
+            </button>
+            <p class="up__pager-status" data-testid="upload-page-status" role="status">
+              {{ t('mv.gallery.pagerPageOf', { page: currentPage, pages: totalPages }) }}
+            </p>
+            <button
+              class="up__pager-btn"
+              type="button"
+              data-testid="upload-page-next"
+              :disabled="csLoading || currentPage >= totalPages"
+              @click="nextPage"
+            >
+              <span>{{ t('mv.gallery.pagerNext') }}</span>
+              <PhCaretRight :size="16" aria-hidden="true" focusable="false" />
+            </button>
+          </nav>
 
           <div v-if="picked" class="up__handoff">
             <p class="up__tags">
@@ -421,6 +706,51 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+
+      <!-- The preview's own top layer: a nested <dialog> opened with
+           showModal(), so it paints ABOVE the upload dialog instead of behind
+           it. It lives inside `.up__panel` so the outer modal's focus trap
+           still recognises it as part of its own surface. -->
+      <dialog
+        ref="viewer"
+        class="up__viewer"
+        data-testid="upload-viewer"
+        :aria-label="t('mv.gallery.uploadPreview')"
+        @cancel.prevent="closePreview"
+        @close="onViewerClosed"
+        @click="onViewerBackdrop"
+        @keydown="onViewerKeydown"
+      >
+        <template v-if="viewerOpen">
+          <div class="up__viewer-head">
+            <button
+              ref="viewerClose"
+              class="up__viewer-close"
+              type="button"
+              data-testid="upload-viewer-close"
+              :aria-label="t('mv.modal.close')"
+              @click="closePreview"
+            >
+              <PhX :size="20" aria-hidden="true" focusable="false" />
+            </button>
+          </div>
+          <div class="up__viewer-stage">
+            <video
+              v-if="previewIsVideo"
+              class="up__viewer-media"
+              :src="previewUrl"
+              controls
+              playsinline
+            />
+            <img
+              v-else-if="previewUrl"
+              class="up__viewer-media"
+              :src="previewUrl"
+              :alt="file?.name ?? uploaded?.name ?? ''"
+            />
+          </div>
+        </template>
+      </dialog>
     </div>
   </dialog>
 </template>

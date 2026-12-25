@@ -196,7 +196,9 @@
 
 .up__preview {
   flex: 0 1 auto;
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 100%;
   min-height: 160px;
   max-height: 46dvh;
@@ -208,11 +210,16 @@
   overflow: hidden;
 }
 
+/* The preview is a blob: object URL (CSP allows blob: in img-src/media-src)
+   and must stay VISIBLE: flex centring + auto width/height preserve the
+   media's own aspect instead of collapsing a 100%-height child inside an
+   auto-height button. */
 .up__preview img,
 .up__preview video {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  max-width: 100%;
+  height: auto;
   max-height: 46dvh;
   object-fit: contain;
 }
@@ -253,8 +260,14 @@
   gap: 8px;
 }
 
-.up__input {
+.up__field {
+  position: relative;
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.up__input {
+  width: 100%;
   min-width: 0;
   height: 44px;
   padding: 0 12px;
@@ -264,6 +277,74 @@
   border-radius: 10px;
   font: inherit;
   font-size: 14px;
+}
+
+.up__suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  margin: 4px 0 0;
+  padding: 4px;
+  max-height: 192px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--v2c-surface-container-high);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+  border-radius: 8px;
+  box-shadow:
+    0 1px 2px var(--v2c-shadow),
+    0 4px 8px var(--v2c-shadow);
+}
+
+.up__suggestion {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  color: var(--v2c-on-surface);
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.up__suggestion:hover,
+.up__suggestion[aria-selected='true'] {
+  background: var(--v2c-primary-container);
+  color: var(--v2c-on-primary-container);
+}
+
+.up__suggestion-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.up__suggestion-count {
+  flex: none;
+  color: var(--v2c-on-surface-variant);
+  font-size: 11px;
+}
+
+.up__ai {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 4px;
+  color: var(--v2c-on-surface-variant);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.up__ai input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--v2c-primary, #6366f1);
+  cursor: pointer;
 }
 
 .up__go {
@@ -281,20 +362,26 @@
   font: inherit;
 }
 
+/* Masonry-like results: CSS multi-column flow keeps each image's natural
+   aspect ratio instead of forcing every tile into a 1:1 square. */
 .up__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-  gap: 8px;
+  column-count: 4;
+  column-width: 96px;
+  column-gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.up__grid > li {
+  break-inside: avoid;
+  margin: 0 0 8px;
 }
 
 .up__result {
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 1;
   padding: 0;
   background: color-mix(in srgb, var(--v2c-on-surface) 6%, transparent);
   border: 2px solid transparent;
@@ -304,24 +391,54 @@
 }
 
 .up__result img {
+  display: block;
   width: 100%;
-  height: 100%;
-  object-fit: cover;
+  height: auto;
 }
 
 .up__result[aria-pressed='true'] {
   border-color: var(--v2c-primary, #6366f1);
 }
 
-.up__result-src {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  padding: 0 4px;
-  color: #fff;
-  background: rgb(0 0 0 / 62%);
-  border-radius: 4px;
-  font-size: 10px;
+/* ---------- pagination ---------- */
+
+.up__pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.up__pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--v2c-on-surface);
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 32%, transparent);
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.up__pager-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
+}
+
+.up__pager-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.up__pager-status {
+  margin: 0;
+  color: var(--v2c-on-surface-variant);
+  font-size: 12px;
+  text-align: center;
 }
 
 /* ---------- the hand-off ---------- */
@@ -351,6 +468,73 @@
   font-size: 12px;
 }
 
+/* ---------- the in-modal preview (nested top-layer dialog) ---------- */
+
+.up__viewer {
+  margin: auto;
+  width: min(1200px, 96vw);
+  max-width: 96vw;
+  max-height: 92dvh;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 16%, transparent);
+  border-radius: 12px;
+  background: rgb(0 0 0 / 88%);
+  color: #fff;
+  overflow: hidden;
+}
+
+.up__viewer::backdrop {
+  background: rgb(0 0 0 / 78%);
+}
+
+.up__viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.up__viewer-head {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px;
+}
+
+.up__viewer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: #fff;
+  background: rgb(255 255 255 / 10%);
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.up__viewer-close:hover {
+  background: rgb(255 255 255 / 18%);
+}
+
+.up__viewer-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  max-height: 82dvh;
+  padding: 0 12px 12px;
+  overflow: auto;
+}
+
+.up__viewer-media {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 80dvh;
+  object-fit: contain;
+}
+
 /* ---------- focus, the one ring ---------- */
 
 .up__icon:focus-visible,
@@ -360,7 +544,10 @@
 .up__go:focus-visible,
 .up__preview:focus-visible,
 .up__result:focus-visible,
-.up__input:focus-visible {
+.up__input:focus-visible,
+.up__ai input:focus-visible,
+.up__pager-btn:focus-visible,
+.up__viewer-close:focus-visible {
   outline: 2px solid var(--v2c-primary, #6366f1);
   outline-offset: 2px;
 }
@@ -412,6 +599,27 @@
   }
 
   .up__grid {
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    column-count: 3;
+  }
+
+  .up__ai {
+    min-height: 44px;
+  }
+
+  .up__pager-btn {
+    min-height: 44px;
+  }
+
+  .up__viewer {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .up__viewer-close {
+    width: 44px;
+    height: 44px;
   }
 }

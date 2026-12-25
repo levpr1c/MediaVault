@@ -337,10 +337,11 @@ onUnmounted(() => {
   right: auto;
   /* Content-sized, not stretched across an entire desktop input: a handful of
      short tag suggestions should read as a compact list, not a 1500px sheet of
-     empty rows. Grows with long tags up to 560px, then ellipsis + title. */
+     empty rows. Grows to fit the longest tag; only a phone-width cap forces
+     wrapping — text is never clipped (title keeps the full key too). */
   width: max-content;
-  min-width: min(100%, 320px);
-  max-width: min(100%, 560px);
+  min-width: min(100%, 260px);
+  max-width: 100%;
   z-index: 100;
   display: flex;
   flex-direction: column;
@@ -360,9 +361,10 @@ onUnmounted(() => {
 .cs-autocomplete-item {
   display: flex;
   align-items: center;
+  align-self: stretch;
   flex: 0 0 auto;
-  width: 100%;
   box-sizing: border-box;
+  min-width: 0;
   min-height: 36px;
   padding: 8px 12px;
   border-radius: var(--radius-sm, 8px);
@@ -379,9 +381,10 @@ onUnmounted(() => {
 .cs-autocomplete-text {
   flex: 1 1 auto;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Wrap instead of truncating: a long tag is the whole point of the row. */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .cs-autocomplete-item:hover {
@@ -390,12 +393,10 @@ onUnmounted(() => {
 
 .cs-autocomplete-highlight,
 .cs-autocomplete-highlight:hover {
-  background: var(--ob-raise, var(--surface2, #2a2a2a));
+  /* Same quiet plate as the gallery sidebar search (`gsb-option`): a fill only,
+     no side stripe — the bar read as a stray white line and shifted the glyph. */
+  background: var(--ob-accent-wash, var(--v2c-primary-container, rgba(255, 255, 255, 0.12)));
   color: var(--ob-ink-bright, var(--ob-ink, var(--text, #e0e0e0)));
-  /* Left rail drawn inside the row's own padding so the first glyph never sits
-     under it or gets clipped at the rounded corner. */
-  box-shadow: inset 2px 0 0 var(--ob-accent, var(--v2c-primary, #6366f1));
-  padding-left: 14px;
 }
 
 .cs-autocomplete-item:focus-visible {

@@ -331,19 +331,33 @@ function stateLabel(state: string): string {
   return t(stateKeys[state] ?? 'mv.samples.stateNoMatch')
 }
 
+const stateTitleKeys: Record<string, string> = {
+  ready: 'mv.samples.stateReadyTitle',
+  unindexed: 'mv.samples.stateUnindexedTitle',
+  unresolvable: 'mv.samples.stateUnresolvableTitle',
+  no_match: 'mv.samples.stateNoMatchTitle',
+  never_fetched: 'mv.samples.stateNeverFetchedTitle',
+}
+
+function stateTitle(state: string): string {
+  const key = stateTitleKeys[state]
+  return key ? tOr(key, stateLabel(state)) : stateLabel(state)
+}
+
 function thumbUrl(path: string): string {
   return `/api/thumbnail?path=${encodeURIComponent(path)}`
 }
 
 /* ───────── Natural-aspect strip thumbnails ─────────
- * Both piles show the photo at its own aspect: fixed strip height (132px),
- * width derived from item.width / item.height (clamped to a sane range), and
- * the img attributes carry the same ratio before the file loads. No square
- * crop and no `contain` letterbox bars. Unknown dimensions fall back to the
- * image's intrinsic aspect via CSS (`width: auto`). */
-const STRIP_HEIGHT = 132
-const THUMB_MIN_WIDTH = 88
-const THUMB_MAX_WIDTH = 240
+ * Both piles show the photo at its own aspect: fixed strip height (176px),
+ * width derived from item.width / item.height (clamped 120–320px), and the img
+ * attributes carry the same ratio before the file loads. No square crop and no
+ * `contain` letterbox bars. Unknown dimensions fall back to the image's
+ * intrinsic aspect via CSS (`width: auto`). The photo is centred in its card and
+ * the small state badge sits next to the filename instead of under it. */
+const STRIP_HEIGHT = 176
+const THUMB_MIN_WIDTH = 120
+const THUMB_MAX_WIDTH = 320
 
 function itemDimensions(item: SampleItem | UntaggedItem): { w: number; h: number } | null {
   const w = Number(item.width)
@@ -489,9 +503,6 @@ onUnmounted(() => {
       </button>
     </header>
 
-    <p v-if="segment === 'samples'" class="ss-hint">{{ t('mv.samples.hintSamples') }}</p>
-    <p v-else class="ss-hint">{{ tOr('mv.samples.hintSimple', 'Файлы, которые просканировали, а тегов не нашлось.') }}</p>
-
     <!-- Loading: static bones, not a shimmer. Nothing moves, so nothing to gate. -->
     <div v-if="loading" class="ss-strip ss-strip--loading" aria-busy="true">
       <div v-for="n in 6" :key="n" class="ss-item ss-item--bone">
@@ -569,8 +580,12 @@ onUnmounted(() => {
             <SfwPlate :interactive="false" />
           </button>
         </div>
-        <p class="ss-name" :title="item.name">{{ item.name }}</p>
-        <p class="ss-state-chip">{{ stateLabel(itemState(item)) }}</p>
+        <div class="ss-caption">
+          <p class="ss-name" :title="item.name">{{ item.name }}</p>
+          <span class="ss-state-chip" :title="stateTitle(itemState(item))">
+            {{ stateLabel(itemState(item)) }}
+          </span>
+        </div>
       </li>
     </ul>
   </section>
@@ -725,26 +740,24 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
-.ss-hint {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--ob-muted, var(--text2, #999));
-}
-
 /* ── The row ──
    One horizontal strip. `overflow-x: auto` and NOT flex-wrap: the owner asked
    for «в ряд», and a wrapped strip silently becomes the grid this is meant not
    to be. The scrollbar sits on the strip, so the header never moves. ── */
 .ss-strip {
   display: flex;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 16px;
   margin: 16px 0 0;
   padding: 0 0 8px;
   list-style: none;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
+  /* NO scroll-snap: a trackpad sends many small horizontal deltas and proximity
+     snapping kept pulling the strip back to the previous item, which made
+     two-finger scrolling feel dead. Free scrolling matches wheel/finger. */
+  scroll-snap-type: none;
+  touch-action: pan-x;
   scrollbar-width: thin;
 }
 
@@ -756,24 +769,26 @@ onUnmounted(() => {
   position: relative;
   flex: 0 0 auto;
   width: auto;
-  max-width: 240px;
+  max-width: 340px;
   margin: 0;
-  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
 }
 
-/* Natural aspect on both piles: fixed 132px strip height, width from the
-   item's own ratio (inline `--ss-thumb-width`, clamped 88–240px). Unknown
+/* Natural aspect on both piles: fixed 176px strip height, width from the
+   item's own ratio (inline `--ss-thumb-width`, clamped 120–320px). Unknown
    dimensions fall back to width:auto + the image's intrinsic ratio. */
 .ss-thumb {
   position: relative;
   flex: 0 0 auto;
-  height: 132px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 176px;
   width: var(--ss-thumb-width, auto);
-  min-width: 88px;
-  max-width: 240px;
+  min-width: 120px;
+  max-width: 320px;
   overflow: hidden;
   border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-sm, 8px);
@@ -782,10 +797,11 @@ onUnmounted(() => {
 
 .ss-thumb img {
   display: block;
-  height: 132px;
+  height: 176px;
   width: auto;
-  max-width: 240px;
+  max-width: 320px;
   object-fit: cover;
+  object-position: center;
   transition: filter 180ms ease-out;
 }
 
@@ -824,10 +840,21 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   filter: blur(22px) saturate(0.75);
 }
 
+.ss-caption {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+
 .ss-name {
   /* Owner: file names must be clear/crisp, in the app's own body face (Medeo
      Sans) — not a dim 11px ellipsis. Two wrapped lines, high-contrast ink. */
-  margin: 8px 0 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
   font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 12px;
   font-weight: 600;
@@ -842,9 +869,12 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   min-height: calc(12px * 1.35 * 2);
 }
 
+/* The state badge sits beside the filename (owner: «поставь этот badge рядом
+   с текстом») rather than as a third line under it. */
 .ss-state-chip {
+  flex: 0 0 auto;
   display: inline-block;
-  margin: 4px 0 0;
+  align-self: flex-start;
   padding: 1px 6px;
   border-radius: var(--radius-chip, 4px);
   background: var(--ob-raise, var(--surface2, #2a2a2a));

@@ -126,12 +126,9 @@ html[data-gv-theme='obsidian'] .cs-autocomplete-item {
 
 html[data-gv-theme='obsidian'] .cs-autocomplete-item:hover,
 html[data-gv-theme='obsidian'] .cs-autocomplete-highlight {
-  background: var(--ob-raise);
+  background: var(--ob-accent-wash, var(--ob-raise));
   color: var(--ob-ink-bright, var(--ob-ink));
-}
-
-html[data-gv-theme='obsidian'] .cs-autocomplete-highlight {
-  box-shadow: inset 2px 0 0 var(--ob-accent);
+  box-shadow: none;
 }
 
 /* ── Source pills, sizes, AI toggle, samples trigger ── */

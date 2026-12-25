@@ -38,9 +38,9 @@ function renderedOrder(wrapper: ReturnType<typeof mount>): string[] {
 describe('tag category order', () => {
   it('sorts the canonical categories most-specific-first', () => {
     expect(sortCategoryNames(['general', 'meta', 'copyright', 'character', 'artist'])).toEqual([
-      'artist',
-      'character',
       'copyright',
+      'character',
+      'artist',
       'general',
       'meta',
     ])
@@ -58,15 +58,15 @@ describe('tag category order', () => {
 
   it('keeps CATEGORY_ORDER stable (content-mgmt parity)', () => {
     expect([...CATEGORY_ORDER].slice(0, 5)).toEqual([
-      'artist',
-      'character',
       'copyright',
+      'character',
+      'artist',
       'general',
       'meta',
     ])
   })
 
-  it('renders artist/character/copyright/general/meta regardless of payload order', () => {
+  it('renders copyright/character/artist/general/meta regardless of payload order', () => {
     const wrapper = mountWith({
       general: ['1girl', 'solo'],
       meta: ['2026'],
@@ -74,7 +74,7 @@ describe('tag category order', () => {
       character: ['modeus_(heltaker)'],
       artist: ['orange_thejuice'],
     })
-    expect(renderedOrder(wrapper)).toEqual(['artist', 'character', 'copyright', 'general', 'meta'])
+    expect(renderedOrder(wrapper)).toEqual(['copyright', 'character', 'artist', 'general', 'meta'])
   })
 
   it('ignores an empty category instead of leaving a blank header', () => {

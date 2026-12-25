@@ -38,9 +38,9 @@ describe('LightboxPanel.vue tagsByCategory prop', () => {
     })
 
     const headers = wrapper.findAll('.lb-section-header')
-    expect(headers.map(h => h.text().trim())).toEqual(['artist', 'copyright'])
-    expect(headers[0]!.attributes('style')).toMatch(COLOR_RE('ff4444', '255,\\s*68,\\s*68'))
-    expect(headers[1]!.attributes('style')).toMatch(COLOR_RE('4488ff', '68,\\s*136,\\s*255'))
+    expect(headers.map(h => h.text().trim())).toEqual(['copyright', 'artist'])
+    expect(headers[0]!.attributes('style')).toMatch(COLOR_RE('4488ff', '68,\\s*136,\\s*255'))
+    expect(headers[1]!.attributes('style')).toMatch(COLOR_RE('ff4444', '255,\\s*68,\\s*68'))
 
     const texts = wrapper.findAll('.tag-chip').map(c => c.text())
     expect(texts).toContain('artist:a')
@@ -299,14 +299,14 @@ describe('LightboxPanel.vue · type-ahead matching', () => {
 
     const matches = wrapper.findAll('.tag-chip.match')
     // Case-insensitive substring, over EVERY category, in the panel's own order
-    // (character before copyright — `shared/tagOrder.ts`), and `sakura` is not one.
-    expect(matches.map((c) => c.text())).toEqual(['naruto', 'narutomaki', 'naruto_shippuden'])
+    // (copyright before character — `shared/tagOrder.ts`), and `sakura` is not one.
+    expect(matches.map((c) => c.text())).toEqual(['naruto_shippuden', 'naruto', 'narutomaki'])
     // Exactly one chip is the best match: the first in the panel's own order.
     const best = wrapper.findAll('.tag-chip.match--best')
     expect(best).toHaveLength(1)
-    expect(best[0]!.text()).toBe('naruto')
+    expect(best[0]!.text()).toBe('naruto_shippuden')
     // …and it was brought into view without moving the list to the top.
-    expect(scrolled.map((el) => (el as HTMLElement).dataset.tag)).toEqual(['naruto'])
+    expect(scrolled.map((el) => (el as HTMLElement).dataset.tag)).toEqual(['naruto_shippuden'])
 
     wrapper.unmount()
   })

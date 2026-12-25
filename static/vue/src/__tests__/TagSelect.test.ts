@@ -397,7 +397,7 @@ describe('lightbox tag search', () => {
     await sites.trigger('click')
     expect(onNavigate).toHaveBeenCalledTimes(1)
     expect(onNavigate.mock.calls[0]![0]).toBe(
-      '/mediavault/search?q=' + encodeURIComponent('artist_one copyright_two'),
+      '/mediavault/search?q=' + encodeURIComponent('copyright_two artist_one'),
     )
     wrapper.unmount()
   })
@@ -421,9 +421,9 @@ describe('lightbox tag search', () => {
     expect(gallery.element.tagName).toBe('A')
     expect(sites.element.tagName).toBe('A')
     // The wall's address carries the marked keys; the sites address keeps `?q=`.
-    expect(gallery.attributes('href')).toBe('/mediavault/gallery?tags=artist_one,copyright_two')
+    expect(gallery.attributes('href')).toBe('/mediavault/gallery?tags=copyright_two,artist_one')
     expect(sites.attributes('href')).toBe(
-      '/mediavault/search?q=' + encodeURIComponent('artist_one copyright_two'),
+      '/mediavault/search?q=' + encodeURIComponent('copyright_two artist_one'),
     )
 
     // Ctrl/Cmd/Shift-click belong to the browser: no local action, no navigation.

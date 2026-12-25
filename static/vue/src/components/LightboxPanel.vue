@@ -22,7 +22,7 @@ import type { ChipTheme } from '../shared/tagChipStyle'
 // meta (see the file's header). Without it this panel rendered whatever order
 // the payload happened to build, so the search lightbox showed GENERAL first
 // while content-mgmt showed ARTIST first for the same file.
-import { compareCategories } from '../shared/tagOrder'
+import { compareCategories, sortCategoryNames } from '../shared/tagOrder'
 import { PhDownload } from '@phosphor-icons/vue'
 import type { LightboxFile, CatItem } from './Lightbox.vue'
 
@@ -173,7 +173,7 @@ const groupedTags = computed<GroupedTags>(() => {
     const noCat: string[] = []
     // Sorted, not `for…in`: the payload's key order is an accident of the
     // source's tag order. See `shared/tagOrder.ts`.
-    for (const catName of Object.keys(tbc).sort(compareGalleryCategories)) {
+    for (const catName of sortCategoryNames(Object.keys(tbc))) {
       // The aspect tag is dropped from EVERY bucket, including the one it was
       // wrongly filed into (`general` on the live DB) — see `isAspectRatioTag`.
       const tags = (tbc[catName] || []).filter(Boolean).filter((t) => !isAspectRatioTag(t))
@@ -209,7 +209,7 @@ const groupedTags = computed<GroupedTags>(() => {
       noCat.push(t)
     }
   })
-  return { groups: [...groups].sort((a, b) => compareGalleryCategories(a.cat.name, b.cat.name)), noCat }
+  return { groups: [...groups].sort((a, b) => compareCategories(a.cat.name, b.cat.name)), noCat }
 })
 
 /* ───── Tag input state ───── */
@@ -562,40 +562,12 @@ function isObsidianTheme(): boolean {
   return typeof document !== 'undefined' && document.documentElement.dataset.gvTheme === 'obsidian'
 }
 
-/**
- * Gallery Obsidian category order: copyright → character → artist → general →
- * meta (then the secondary families). Other routes keep `shared/tagOrder.ts`'s
- * artist-first order, which its tests pin.
- */
-const OBSIDIAN_CATEGORY_ORDER = [
-  'copyright',
-  'character',
-  'artist',
-  'general',
-  'meta',
-  'translator',
-  'language',
-  'category',
-] as const
-
-function compareGalleryCategories(a: string, b: string): number {
-  if (!isObsidianTheme()) return compareCategories(a, b)
-  const rank = (name: string): number => {
-    const i = OBSIDIAN_CATEGORY_ORDER.indexOf(name as (typeof OBSIDIAN_CATEGORY_ORDER)[number])
-    return i === -1 ? OBSIDIAN_CATEGORY_ORDER.length : i
-  }
-  const diff = rank(a) - rank(b)
-  return diff !== 0 ? diff : a.localeCompare(b)
-}
-
-/** Category ink for the panel's section header and dot; monochrome under Obsidian. */
+/** Category ink for section header and dot; monochrome in gallery Obsidian scope. */
 function categoryInk(colour: string): string {
-  // Sidebar's `sidebarHeadingColour` falls back to --v2c-on-surface-variant; in
-  // the gallery Obsidian scope that is --ob-muted, so the section heads match.
   return isObsidianTheme() ? 'var(--ob-muted)' : colour
 }
 
-/** Autocomplete row paint: category-tinted normally, monochrome under Obsidian. */
+/** Autocomplete row paint: category-tinted normally, monochrome in Obsidian scope. */
 function autocompletePaint(colour: string): Record<string, string> {
   if (isObsidianTheme()) {
     return {

@@ -545,9 +545,12 @@ describe('SearchSamplesOverlay — SFW', () => {
     expect(declaration(thumb, 'height')).toBe('176px')
     expect(declaration(thumb, 'width')).toContain('var(--ss-thumb-width, auto)')
     const name = cssBlock(source, '.ss-name')
-    // names wrap instead of clipping on one line
+    // names wrap up to 4 lines instead of clipping on one line
     expect(declaration(name, 'white-space')).not.toBe('nowrap')
     expect(name).toContain('overflow-wrap: anywhere')
+    expect(name).toContain('-webkit-line-clamp: 4')
+    const caption = cssBlock(source, '.ss-caption')
+    expect(declaration(caption, 'max-width')).toBe('220px')
 
     // Every transition this file adds sits inside the one reduced-motion gate.
     const gate = source.slice(source.indexOf('@media (prefers-reduced-motion: reduce)'))

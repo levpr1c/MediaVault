@@ -57,7 +57,8 @@ const enterMotion = computed(() =>
         initial: { opacity: 0, y: 12, scale: 0.96, boxShadow: GLOW },
         animate: { opacity: 1, y: 0, scale: 1, boxShadow: REST },
         transition: {
-          default: { duration: 0.35, ease: [0.16, 1, 0.3, 1] },
+          duration: 0.35,
+          ease: [0.16, 1, 0.3, 1],
           boxShadow: { duration: 1.2, delay: 0.2, ease: 'easeOut' },
           layout: { duration: 0.25, ease: 'easeInOut' },
         },

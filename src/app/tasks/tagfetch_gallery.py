@@ -40,11 +40,9 @@ from ..tasks.scan import (
     ensure_auto_scan_table,
     ensure_scan_results_table,
     get_auto_tags,
-    is_auto_scanned,
     mark_auto_scanned,
     mark_tags_found,
     mark_tags_not_found,
-    was_tags_not_found,
 )
 
 log = get_logger(__name__)

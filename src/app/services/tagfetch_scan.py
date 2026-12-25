@@ -12,7 +12,6 @@ at the lookup layer. The probe restores that distinction one layer up.
 
 import asyncio
 import contextlib
-import itertools
 import json
 import os
 import time
@@ -37,11 +36,9 @@ from ..services.media_helpers import (
 from ..services.tagfetch_save import persist_found_tags as _persist_found_tags
 from ..state import md5_cache, settings
 from ..tasks.scan import (
-    is_auto_scanned,
     mark_auto_scanned,
     mark_tags_found,
     mark_tags_not_found,
-    was_tags_not_found,
 )
 from ..tasks.tagfetch_gallery import _do_lookup
 

@@ -239,50 +239,6 @@ async def mediavault_new_route(request: Request, user: dict = Depends(require_pe
     )
 
 
-@pages_router.get('/mediavault')
-async def mediavault_route(request: Request, user: dict = Depends(require_permission('view'))):
-    """MV SPA base. Redirect to trailing-slash URL (createWebHistory)."""
-    return RedirectResponse('/mediavault/', status_code=303)
-
-
-@pages_router.get('/mediavault/')
-async def mediavault_spa_base(request: Request, user: dict = Depends(require_permission('view'))):
-    """MV SPA base shell (catalog)."""
-    s = _get_settings()
-    mv_role, mv_permissions = await _mv_shell_auth(request)
-    return render_template(
-        request, 'mediavault.html', page='mediavault', subview='comics', s=s,
-        mv_role=mv_role, mv_permissions=mv_permissions,
-        extra_css=_extra_css('mediavault'),
-    )
-
-
-@pages_router.get('/mediavault/search')
-async def mediavault_search_route(request: Request, user: dict = Depends(require_permission('search'))):
-    """MV Search SPA shell (D1: ContentSearch перенесён из CM)."""
-    s = _get_settings()
-    mv_role, mv_permissions = await _mv_shell_auth(request)
-    return render_template(
-        request, 'mediavault.html', page='mediavault', subview='search', s=s,
-        mv_role=mv_role, mv_permissions=mv_permissions,
-        extra_css=_extra_css('mediavault'),
-    )
-
-
-@pages_router.get('/mediavault/new')
-async def mediavault_new_route(request: Request, user: dict = Depends(require_permission('search'))):
-    """MV Search-v2 SPA shell («что нового по тегу»). Same bundle and same perm as
-    `/mediavault/search`: it is the same reader asking a different question, and a
-    separate permission would be a second gate for one page pair."""
-    s = _get_settings()
-    mv_role, mv_permissions = await _mv_shell_auth(request)
-    return render_template(
-        request, 'mediavault.html', page='mediavault', subview='new', s=s,
-        mv_role=mv_role, mv_permissions=mv_permissions,
-        extra_css=_extra_css('mediavault'),
-    )
-
-
 @pages_router.get('/mediavault/comics')
 async def mediavault_comics_route(request: Request, user: dict = Depends(require_permission('comics'))):
     """Comics SPA base. Redirect to trailing-slash URL (createWebHistory)."""

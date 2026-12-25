@@ -106,22 +106,13 @@ function atRuleBody(source: string, prelude: string): string {
 }
 
 const SUPPORTS = '@supports (corner-shape: squircle)'
-const TILE = '.gv-wall__tile'
-const CONTRACT_SELECTORS = [TILE, '.gv-chip', '.gv-panel', '.gv-sheet', '.gv-btn']
+const CONTRACT_SELECTORS = ['.gv-chip', '.gv-panel', '.gv-btn']
 
-/* ── МЁРТВЫЕ СЕЛЕКТОРЫ — задекларированы, а не спрятаны ────────────────────────
- *
- * `.gv-wall__tile` (и `.gv-sheet`) НЕ рендерит ни один элемент: стену рисует
- * `ui/GalleryGrid.vue` как `.gv-wall`, плитку — `ui/GalleryTile.vue` как `.gv-tile`.
- * Итого squircle и legacy-радиусы сегодня красят три поверхности из пяти
- * (`.gv-chip`, `.gv-panel`, `.gv-btn` — все три живые), а плитка и лист мертвы.
- *
- * Починка принадлежит `mediavault/corners.css` (переименовать `.gv-wall__tile`
- * → `.gv-tile`), а эта задача — ТЕСТОВЫЙ слой, и production-CSS здесь не
- * трогается. Поэтому мёртвые записи ЗАДЕКЛАРИРОВАНЫ: список ниже делает
- * расхождение явным, и ДВУСТОРОННЯЯ проверка ловит и появление шестого
- * мёртвого селектора, и оживление одного из этих двух без правки списка. */
-const DEAD_SELECTORS = ['.gv-wall__tile', '.gv-sheet']
+/* ── МЁРТВЫЕ СЕЛЕКТОРЫ ───────────────────────────────────────────────────────
+ * Мёртвые `.gv-wall__tile` и `.gv-sheet` удалены из corners.css (2026-12-25).
+ * Список пуст: любое новое объявление класса без отрендеренного элемента
+ * провалит проверку достижимости ниже. */
+const DEAD_SELECTORS: string[] = []
 
 /* ── ФИКСТУРЫ ДЛЯ МАУНТА ──────────────────────────────────────────────────── */
 
@@ -211,7 +202,7 @@ describe('mediavault corners (D11) — прогрессия squircle', () => {
     expect(cornersCss).toContain(SUPPORTS)
   })
 
-  it('contract snapshot: внутри @supports ровно те пять поверхностей получают squircle', () => {
+  it('contract snapshot: внутри @supports ровно три живые поверхности получают squircle', () => {
     const body = atRuleBody(cornersCss, SUPPORTS)
     const list = body.slice(0, body.indexOf('{')).replace(/\s+/g, ' ').trim()
     // Равенство списка (не `toContain` на каждое имя): добавленный или
@@ -259,17 +250,6 @@ describe('mediavault corners (D11) — достижимость контракт
     expect(dead.sort()).toEqual([...DEAD_SELECTORS].sort())
   })
 
-  it('плитка и лист по-прежнему названы контрактом — даже пока они мёртвы', () => {
-    // ВЕРХНЯЯ СТОРОНА: если corners.css перестанет объявлять плитку, это должно
-    // упасть здесь, до того как кто-нибудь переименует её в компоненте.
-    expect(cornersCss).toContain(TILE)
-    expect(atRuleBody(cornersCss, SUPPORTS)).toContain(TILE)
-  })
-
-  it('радиус плитки и squircle оба объявлены для селектора контракта', () => {
-    expect(cssBlock(cornersCss, TILE)).toContain('border-radius: var(--radius-md, 12px)')
-    expect(atRuleBody(cornersCss, SUPPORTS)).toContain(TILE)
-  })
 })
 
 describe('mediavault corners (D11) — радиусы остались legacy', () => {
@@ -293,9 +273,7 @@ describe('mediavault corners (D11) — радиусы остались legacy', 
     // :root, и объявление обязано остаться тем же радиусом. Пин двух чисел
     // порознь такого не доказывает — совпадение доказывает.
     const surfaces: Array<[string, string]> = [
-      [TILE, 'radius-md'],
       ['.gv-panel', 'radius-lg'],
-      ['.gv-sheet', 'radius-xl'],
       ['.gv-btn', 'radius-sm'],
     ]
     for (const [selector, token] of surfaces) {

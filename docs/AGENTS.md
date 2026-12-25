@@ -1,39 +1,20 @@
 # docs/AGENTS.md
 
 ## OVERVIEW
-
-- MkDocs Material сайт, конфиг `docs/mkdocs.yml` (`docs_dir: .`, `site_dir: ../site`).
-- Плагины: `search` + `awesome-pages` + `section-index` + `macros` + `mkdocstrings`.
-- `macros.include_yaml`: только `config/commands.yml`.
-- `mkdocstrings`: handler `python`, `paths: [../src]`, `docstring_style: google`, `show_source: false`.
+MkDocs Material, RU-first. Конфиг: `docs/mkdocs.yml`; `docs_dir: "."`, `site_dir: ../site` — собирать из корня репозитория:
+`uv run mkdocs serve -f docs/mkdocs.yml` / `uv run mkdocs build -f docs/mkdocs.yml`.
+CI (`docs.yml`) пересобирает сайт на изменения `docs/**`.
 
 ## WHERE TO LOOK
-
-| Задача | Куда смотреть |
-|---|---|
-| Навигация/тема/плагины | `docs/mkdocs.yml` (`nav`, `theme`, `plugins`) |
-| Гайды пользователю | `docs/user-guide/*.md` (mediavault, lightbox, comics, tags, tagfetch, content-search, manga, admin, settings, plugins, account) |
-| Гайды разработчику | `docs/developer-guide/` (`conventions.md`, `frontend.md`, `testing.md`, `build.md`, `architecture.md`, `api-map.md`, `models.md`, `plugins-dev.md`) |
-| API reference (mkdocstrings) | `docs/api-reference/index.md` |
-| Переиспользуемые сниппеты | `docs/config/commands.yml` (подключаются через macros) |
-| Деплой | `.gitea/workflows/docs.yml` |
+- `mkdocs.yml` — nav/plugins/тема.
+- `user-guide/`, `developer-guide/`, `admin-guide/` — пользовательская и техническая документация.
+- `gallery-vue-qa-sweep.md` и прочие исторические заметки — прошлые проходы; не считать текущим контрактом.
+- `user-guide/plugins.md` и `developer-guide/plugins-dev.md` — **исторические** страницы удалённой плагинной системы (помечены «УДАЛЕНО»), не описывают живой код.
 
 ## CONVENTIONS
-
-- RULE: каждая фича/изменение кода обновляет `docs/` в ТОМ ЖЕ КОММИТЕ.
-- Язык: русский основной, английские термины в скобках при первом упоминании.
-- Docstrings в `src/`: только google-style, они рендерятся mkdocstrings, пути `../src`.
-- `awesome-pages` + `section-index`: `index.md` каждой секции это лендинг раздела, дубли не плодить.
-- `AGENTS.md` исключён из сборки (`exclude_docs`), сюда служебные заметки.
-- Сборка только из КОРНЯ РЕПО: `uv run mkdocs serve -f docs/mkdocs.yml`, `uv run mkdocs build -f docs/mkdocs.yml`.
-- Зависимости: `uv sync --only-group dev`, отдельно не ставить pip-пакеты.
-- `edit_uri: blob/main/docs/`, ссылки `site_url` указывают на Gitea инстанс.
+- Русский язык по умолчанию; правки кода и docs в одном коммите.
+- Ссылки на файлы/классы проверять по текущему дереву; удалённые `static/legacy`, `templates/base.html`, `desing*.md`, `plugins/` не документировать как живые.
 
 ## ANTI-PATTERNS
-
-- Не править `site/` руками, он генерируется (`../site`, gitignored).
-- Не запускать `mkdocs` изнутри `docs/`, сломаются пути `../src` и `../site`.
-- Не дублировать `developer-guide/conventions.md`, `frontend.md`, `testing.md`, `build.md` в новых страницах, ссылаться.
-- Не хардкодить команды в `.md`, выносить в `config/commands.yml` + macros.
-- Не пушить в `pages` руками, деплой только через workflow (force-push orphan `pages`, Gitea без Pages).
-- Не писать доки на английском целиком, русский первичен.
+- Не возвращать удалённые разделы документации о плагинах как актуальные.
+- Не запускать mkdocs из `docs/` (сломается относительный `docs_dir`/`site_dir`).

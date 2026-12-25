@@ -44,9 +44,6 @@ dev = [
     "ruff",
     "basedpyright",
 ]
-plugins = [
-    "requests",  # транзитивная для внешних плагинов
-]
 # SFW/NSFW классификация (кнопка в админке + авто-прогон на старте).
 # НЕ зависимость приложения: без extra фича честно уходит в fallback по тегам,
 # а кнопка объясняет, как доставить модель. Импорт — ленивый, внутри задачи
@@ -87,7 +84,7 @@ ignore = [
 per-file-ignores = { "tests/conftest.py" = ["E402"] }
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "backends", "plugins"]
+known-first-party = ["app", "backends"]
 
 [tool.ruff.format]
 quote-style = "single"

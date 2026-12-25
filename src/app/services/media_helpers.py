@@ -27,7 +27,6 @@ from sources import comics_source_ids
 
 from ..config import (
     _AUDIO_EXTS,
-    _AUTO_TAG_MAP,
     _DB_PATH,
     _IMAGE_EXTS,
     _RESTRICTED_FOLDERS,
@@ -276,13 +275,7 @@ def _folder_sql_clause(ft: str, settings: dict, prefix: str = 'folder') -> tuple
         # (Rule34/Danbooru/nhentai/...) — они приходят из структуры папок.
         seen_folders = set()
         like_patterns = []
-        # все реально существующие подпапки downloads_dir в БД
-        try:
-            from ..database import get_async_session
-            import asyncio
-        except Exception:
-            pass
-        # Синхронный fallback: собрать префиксы из БД через sync sqlite
+        # Собрать префиксы из БД через sync sqlite
         try:
             import sqlite3, os as _os
             from ..config import _DB_PATH

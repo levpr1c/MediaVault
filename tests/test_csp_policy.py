@@ -227,8 +227,8 @@ def test_home_hands_the_console_config_over_as_a_data_attribute():
 def test_no_template_emits_the_deleted_boot_config_block():
     """`#mv-boot-config` was `base.html`'s block and went with that template.
 
-    `src/shell/bootConfig.ts` would still turn such a block into `window.CONFIG`
-    if one existed, but as of 2026-11-15 it has NO reader left to serve: the last
+    `src/shell/bootConfig.ts` (removed 2026-12-25 as dead code) used to turn such
+    a block into `window.CONFIG`, but as of 2026-11-15 it had NO reader left to serve: the last
     two (`Lightbox.vue` `cacheBuster` / `isAdmin`, `useMediaUrl.ts`
     `cacheBuster`) were removed with the lightbox build step, because both read
     `undefined` on every SPA page and had done since the SPA pages stopped loading

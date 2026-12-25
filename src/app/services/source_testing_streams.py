@@ -19,7 +19,6 @@ from .source_testing import (
     _FALLBACK_TAGS,
     _SKIP_SOURCES,
     _SOURCE_CAPABILITIES,
-    _SOURCE_PING_URLS,
     _TEST_ORDER,
     _step_details,
     _step_ping,

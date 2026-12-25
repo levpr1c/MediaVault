@@ -66,6 +66,6 @@ def matched_step(
     base = current_step(now)
     ref = datetime.fromtimestamp(base * STEP_SECONDS, tz=timezone.utc)
     for offset in range(-valid_window, valid_window + 1):
-        if hmac.compare_digest(str(totp.at(ref, offset)), str(code)):
+        if hmac.compare_digest(str(totp.at(ref, counter_offset=offset)), str(code)):
             return base + offset
     return None

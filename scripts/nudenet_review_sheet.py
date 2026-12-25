@@ -58,7 +58,7 @@ import time
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(_ROOT, 'src'))
 
-import requests  # noqa: E402
+import httpx  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from app import config  # noqa: E402
@@ -292,15 +292,15 @@ def select(scanned: dict, by_path: dict[str, dict]) -> tuple[dict, dict]:
 # ── Миниатюры ────────────────────────────────────────────────────────────────
 
 
-def make_session() -> requests.Session:
-    session = requests.Session()
+def make_session() -> httpx.Client:
+    session = httpx.Client(follow_redirects=True)
     try:
         response = session.post(
             f'{BASE_URL}/api/login',
             json={'username': LOGIN_USER, 'password': LOGIN_PASSWORD},
             timeout=10,
         )
-    except requests.RequestException as exc:
+    except httpx.RequestError as exc:
         raise SystemExit(
             f'Сервер {BASE_URL} не отвечает ({exc}). Он ДОЛЖЕН быть уже запущен — '
             'скрипт его не поднимает.'
@@ -318,13 +318,13 @@ def placeholder_b64() -> str:
     return base64.b64encode(PLACEHOLDER_SVG.encode('utf-8')).decode('ascii')
 
 
-def fetch_thumb(session: requests.Session, rel: str) -> tuple[bool, str | None]:
+def fetch_thumb(session: httpx.Client, rel: str) -> tuple[bool, str | None]:
     """Миниатюра с сервера → ≤320 px по длинной стороне → WebP base64."""
     try:
         response = session.get(
             f'{BASE_URL}/api/thumbnail', params={'path': rel}, timeout=90,
         )
-    except requests.RequestException:
+    except httpx.RequestError:
         return False, None
     if response.status_code != 200 or not response.content:
         return False, None
@@ -348,7 +348,7 @@ def photo_like(tags: str | None) -> bool:
 
 
 def build_records(selection: dict, scanned: dict, by_path: dict, settings: dict,
-                  session: requests.Session) -> tuple[list[dict], dict]:
+                  session: httpx.Client) -> tuple[list[dict], dict]:
     records: list[dict] = []
     started = time.monotonic()
     failed_thumbs = 0

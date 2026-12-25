@@ -91,7 +91,7 @@ export const INSTALLED_MANIFEST = join(INSTALLED_DIR, 'package.json')
 
 /** The plan's declared range. A range change is a deliberate, reviewed edit —
  *  and then this guard is the thing that must be updated with it, BY HAND. */
-export const DECLARED_RANGE = '^2.11.1'
+export const DECLARED_RANGE = '^2.15.0'
 
 /** The literal that actually installs the plugin. */
 export const REGISTER = 'app.use(MotionPlugin)'

@@ -4,7 +4,6 @@ Holds the heavy DB/SSE logic behind the tagfetch router handlers so the router
 stays thin. No route handlers here — only callable operations.
 """
 
-import asyncio
 import os
 import time
 
@@ -15,22 +14,17 @@ from typing import cast
 
 from ..config import (
     _DB_PATH,
-    _safe_media_path,
 )
 from ..database import (
-    _ensure_categories,
-    _ensure_r34_categories,
     _has_non_meta_tags,
-    find_file_in_db,
     get_async_session,
 )
 from ..logging_setup import get_logger
-from ..services.cache import invalidate_tag_read_caches, tag_read_cache, tagfetch_status_cache
+from ..services.cache import invalidate_tag_read_caches, tagfetch_status_cache
 from ..services.media_helpers import fetch_comic_page_paths, is_comic_row
 from ..services.tagfetch_helpers import (
     UNTAGGED_NEVER_FETCHED,
     UNTAGGED_NO_MATCH,
-    merge_tags,
     untagged_folder,
     untagged_state,
 )
@@ -41,10 +35,6 @@ from ..state import (
 )
 from ..tasks.scan import (
     ensure_scan_results_table,
-    get_aspect_ratio_tag,
-    get_auto_tags,
-    mark_tags_found,
-    mark_tags_not_found,
 )
 from ..tasks.scan_markers import NEGATIVE_VERDICT_TTL_SECONDS
 

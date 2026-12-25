@@ -24,7 +24,6 @@ from ..services.content_search_gallery import (
     fetch_nhentai_gallery,
 )
 from ..services.content_search_search import search_content
-from ..state import spawn_task
 from ..tasks.content_search import (
     bg_download_file,
     bg_download_joyreactor,

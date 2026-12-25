@@ -9,10 +9,10 @@ import os
 from ..config import _AUTO_TAG_MAP, _VIDEO_EXTS
 from ..services.media_helpers import (
     _video_has_audio_sync as _video_has_audio,
-    compute_dhash as _compute_dhash,
-    get_aspect_ratio_tag as _get_aspect_ratio_tag,
-    get_file_type as _get_file_type,
-    get_image_dimensions as _get_image_dimensions,
+    compute_dhash as _compute_dhash,  # noqa: F401  (re-exported facade)
+    get_aspect_ratio_tag as _get_aspect_ratio_tag,  # noqa: F401
+    get_file_type as _get_file_type,  # noqa: F401
+    get_image_dimensions as _get_image_dimensions,  # noqa: F401
 )
 
 

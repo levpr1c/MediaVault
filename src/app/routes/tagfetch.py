@@ -53,9 +53,7 @@ from ..tasks.scan import (
     ensure_auto_scan_table,
     ensure_scan_results_table,
     has_tags_found,
-    is_auto_scanned,
     list_auto_scanned,
-    was_tags_not_found,
 )
 from ..tasks.tagfetch_retry import (
     active_retry_job,

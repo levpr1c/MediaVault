@@ -1245,10 +1245,13 @@ def test_setup_public_deployment_persists_consistent_flag(app, settings_file_wri
     import app.auth as _auth
     import app.config as _cfg
     import app.routes.misc as _misc
+    import app.services.setup_ops as _setup_ops
     import app.state as _state
     from app import create_app
 
     class _Result:
+        rowcount = 1
+
         def fetchone(self):
             return None
 
@@ -1273,6 +1276,7 @@ def test_setup_public_deployment_persists_consistent_flag(app, settings_file_wri
     # `already_setup`. Both the user-table read/write and the cache reset are
     # faked; nothing else in the handler touches the DB.
     monkeypatch.setattr(_misc, 'get_async_session', lambda: _Ctx())
+    monkeypatch.setattr(_setup_ops, 'get_async_session', lambda: _Ctx())
     monkeypatch.setattr(_auth, '_has_users', _no_users)
     monkeypatch.setattr(_auth, '_invalidate_users_cache', lambda: None)
 

@@ -244,6 +244,17 @@ export interface TransitionSlot {
  */
 export const galleryTransitionBusy = ref(false)
 
+/**
+ * Nominal duration of the CURRENT page-change flight, in milliseconds.
+ *
+ * Written once at the start of `fly()` from the SAME numbers its awaits use
+ * (`leave + FRAME + leaveWave + morph + FRAME + wave + reveal + FRAME + wave`),
+ * so consumers that must stay in lockstep with the wall — the gallery sidebar's
+ * tag-chip entrance — can finish on the exact frame the photos land instead of
+ * guessing a duration of their own. Zero during reduced-motion instant swaps.
+ */
+export const galleryPageFlightMs = ref(0)
+
 /** The reduced-motion gate. Same predicate the stylesheet's media query uses. */
 export function prefersReducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -1088,8 +1099,13 @@ export function useGridTransition(options: GridTransitionOptions): GridTransitio
     // simultaneous gesture and the wave belongs to the swap only.
     const wave = Math.max(0, options.waveMs?.() ?? 0)
     const leaveWave = config.motion === 'deform' ? wave : 0
+    galleryPageFlightMs.value = config.durations.leave + FRAME_MS + leaveWave
+      + config.durations.morph + FRAME_MS + wave
+      + config.durations.reveal + FRAME_MS + wave
 
     if (prefersReducedMotion()) {
+      // Instant swap: there is no flight for the tags to finish in step with.
+      galleryPageFlightMs.value = 0
       // AN INSTANT SWAP, not a faster slide. The reader asked the system for no
       // motion, so there is no phase to play: the new page, its pack and its
       // measured captions are written in one frame and the wall is at rest in the

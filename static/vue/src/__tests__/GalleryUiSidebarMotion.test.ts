@@ -105,10 +105,12 @@ afterEach(() => {
 })
 
 describe('sidebar chip motion options · pure', () => {
-  it('animates opacity and transform only, with a capped stagger delay', () => {
-    const first = sidebarChipMotion(false, 0)
-    const later = sidebarChipMotion(false, 10)
-    const clamped = sidebarChipMotion(false, 100)
+  it('animates opacity and transform only, and the last chip ends with the file flight', () => {
+    const totalMs = 640
+    const first = sidebarChipMotion(false, 0, totalMs, 10)
+    const later = sidebarChipMotion(false, 5, totalMs, 10)
+    const last = sidebarChipMotion(false, 10, totalMs, 10)
+    const clamped = sidebarChipMotion(false, 100, totalMs, 10)
 
     expect(first.initial).toEqual({ opacity: 0, y: 4, scale: 0.96 })
     expect(first.animate).toEqual({ opacity: 1, y: 0, scale: 1 })
@@ -121,7 +123,11 @@ describe('sidebar chip motion options · pure', () => {
     expect(first.transition.ease).toEqual([0.22, 1, 0.36, 1])
     expect(first.transition.delay).toBe(0)
     expect(later.transition.delay ?? 0).toBeGreaterThan(first.transition.delay ?? 0)
-    expect(clamped.transition.delay).toBeLessThanOrEqual(0.22)
+    // The tail is exact: last delay + duration == the wall's page flight length.
+    expect((last.transition.delay ?? 0) + last.transition.duration).toBeCloseTo(totalMs / 1000, 5)
+    expect(clamped.transition.delay).toBeLessThanOrEqual(
+      Math.max(0, totalMs / 1000 - first.transition.duration) + 1e-9,
+    )
   })
 
   it('collapses completely under reduced motion', () => {
@@ -139,6 +145,11 @@ describe('sidebar motion wiring · source', () => {
     .replace(/<script[\s\S]*?<\/script>/g, '')
     .replace(/<style[\s\S]*?<\/style>/g, '')
     .replace(/<!--[\s\S]*?-->/g, '')
+
+  it('synchronises the chip tail with the wall page-flight duration', () => {
+    expect(source).toContain("import { galleryPageFlightMs } from '../core/transition/use-grid-transition'")
+    expect(source).toContain('galleryPageFlightMs.value')
+  })
 
   it('uses motion-v useReducedMotion + v-motion and publishes data-motion', () => {
     expect(source).toContain("from 'motion-v'")

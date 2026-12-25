@@ -3,6 +3,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import LightboxPanel from '../components/LightboxPanel.vue'
 import { tagChipWash } from '../shared/tagChipStyle'
+import { setSelection } from '../shared/tagSelect'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cssBlock, declaration, stripSfcComments } from './galleryCss'
@@ -356,5 +357,29 @@ describe('LightboxPanel.vue · the action bar sits on an opaque plate', () => {
     const sfc = readFileSync(join(process.cwd(), 'src', 'components', 'LightboxPanel.vue'), 'utf8')
     const btn = cssBlock(stripSfcComments(sfc), '.lb-tagsel__btn')
     expect(declaration(btn, 'white-space')).toBe('nowrap')
+  })
+})
+
+
+describe('LightboxPanel.vue · Obsidian selected tag plate', () => {
+  it('uses the solid white/silver accent plate instead of the category hue or outline', async () => {
+    ;(document.documentElement.dataset as Record<string, string>).gvTheme = 'obsidian'
+    setSelection([])
+    const wrapper = mountPanel({
+      tagsByCategory: { artist: ['artist:a'] },
+      getCatListFn: () => [{ name: 'artist', color: '#ff4444' }],
+    })
+    const chip = wrapper.findAll('.tag-chip')[0]!
+    await chip.trigger('click')
+    await nextTick()
+    const selected = wrapper.findAll('.tag-chip')[0]!
+    expect(selected.attributes('aria-pressed')).toBe('true')
+    const style = (selected.attributes('style') || '').replace(/\s+/g, '')
+    expect(style).toContain('background:var(--ob-accent')
+    expect(style).toContain('color:var(--ob-accent-ink')
+    expect(style).not.toMatch(/#ff4444|255,\s*68,\s*68/)
+    wrapper.unmount()
+    setSelection([])
+    delete (document.documentElement.dataset as Record<string, string>).gvTheme
   })
 })

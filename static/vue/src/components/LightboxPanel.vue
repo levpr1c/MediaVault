@@ -536,11 +536,25 @@ function onSitesClick(event: MouseEvent): void {
  */
 function chipPaint(colour: string | undefined, tag: string): Record<string, string> {
   if (isObsidianTheme()) {
-    // Gallery Obsidian: byte-for-byte the sidebar chip recipe (`sidebarChipPaint`,
-    // `use-gallery-sidebar-groups.ts:584-592`): same 0.12 alpha, same 12px box,
-    // same 3px 7px padding, same stroke — so the panel under the photo and the
-    // sidebar read as one tag system.
-    const wash = tagChipWash(colour || CHIP_NEUTRAL, isSelected(tag), 0.12, panelTheme.value)
+    if (isSelected(tag)) {
+      // Obsidian selected state = the SAME solid white/silver accent plate every
+      // other selected control wears (`--ob-accent` + `--ob-accent-ink`), not the
+      // tag's category hue and not a mere outline. In light Obsidian the tokens
+      // invert to dark plate + light ink automatically.
+      const ink = 'var(--ob-accent-ink, #050506)'
+      return {
+        cursor: 'pointer',
+        fontSize: '12px',
+        padding: '3px 7px',
+        color: ink,
+        background: 'var(--ob-accent, #d8dbe0)',
+        WebkitTextStroke: `0.5px ${ink}`,
+      }
+    }
+    // Gallery Obsidian: same 0.12 alpha, same 12px box, same 3px 7px padding,
+    // same stroke — so the panel under the photo and the sidebar read as one tag
+    // system for the unselected rest state.
+    const wash = tagChipWash(colour || CHIP_NEUTRAL, false, 0.12, panelTheme.value)
     return {
       cursor: 'pointer',
       fontSize: '12px',

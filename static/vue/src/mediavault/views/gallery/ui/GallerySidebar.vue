@@ -79,6 +79,7 @@ import { useReducedMotion, vMotion } from 'motion-v'
 
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useMediaQuery } from '../../../../composables/useMediaQuery'
+import { galleryPageFlightMs } from '../core/transition/use-grid-transition'
 import { isSelected as isTagSelected, toggleTag as toggleSelectedTag } from '../../../../shared/tagSelect'
 import GallerySidebarSearch from './GallerySidebarSearch.vue'
 import { t } from './gallery-i18n'
@@ -144,9 +145,24 @@ watch(
 )
 
 const MOTION_ORDER_SLOTS = 64
+/** Last chip's combined group*3+chip slot, so its delay lands on the flight tail. */
+const maxChipOrder = computed<number>(() => {
+  const groupsList = groups.value
+  if (groupsList.length === 0) return 0
+  let max = 0
+  groupsList.forEach((group, groupIndex) => {
+    max = Math.max(max, groupIndex * 3 + Math.max(0, group.chips.length - 1))
+  })
+  return max
+})
 const chipMotionList = computed<readonly SidebarChipMotionOptions[]>(() =>
   Array.from({ length: MOTION_ORDER_SLOTS }, (_, order) =>
-    sidebarChipMotion(Boolean(reduceMotion.value), order),
+    sidebarChipMotion(
+      Boolean(reduceMotion.value),
+      order,
+      galleryPageFlightMs.value,
+      maxChipOrder.value,
+    ),
   ),
 )
 function chipMotion(order: number): SidebarChipMotionOptions {

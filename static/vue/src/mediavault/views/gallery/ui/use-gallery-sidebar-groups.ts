@@ -426,9 +426,9 @@ export interface SidebarChipMotionOptions {
 }
 
 /** Fade + short lift + slight scale-in; transform/opacity only. */
-const CHIP_ENTER_DURATION = 0.18
-const CHIP_STAGGER_STEP = 0.012
-const CHIP_STAGGER_MAX = 0.22
+const CHIP_ENTER_DURATION = 0.32
+/** Fallback when no tension duration has been published yet (first mount). */
+const CHIP_FALLBACK_FLIGHT_MS = 650
 const CHIP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
 
 /**
@@ -436,8 +436,18 @@ const CHIP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
  * chip list. Pure so the reduced-motion branch is testable without a DOM:
  * `reduced` skips `initial` and collapses the transition to zero, matching
  * the project idiom (`CatalogDropdown.vue:67-75`).
+ *
+ * `totalMs` is the wall's own page-flight duration (`galleryPageFlightMs`):
+ * the LAST chip's delay is `totalMs - duration`, so the tag entrance ends on
+ * the same frame the photos finish moving. Earlier chips spread evenly between
+ * `0` and that tail; one chip (maxOrder 0) simply runs the full-duration fade.
  */
-export function sidebarChipMotion(reduced: boolean, order: number): SidebarChipMotionOptions {
+export function sidebarChipMotion(
+  reduced: boolean,
+  order: number,
+  totalMs: number = CHIP_FALLBACK_FLIGHT_MS,
+  maxOrder: number = 10,
+): SidebarChipMotionOptions {
   const safeOrder = Number.isFinite(order) ? Math.max(0, Math.floor(order)) : 0
   if (reduced) {
     return {
@@ -446,12 +456,19 @@ export function sidebarChipMotion(reduced: boolean, order: number): SidebarChipM
       transition: { duration: 0 },
     }
   }
+  const totalSeconds = Number.isFinite(totalMs) && totalMs > 0
+    ? totalMs / 1000
+    : CHIP_FALLBACK_FLIGHT_MS / 1000
+  const duration = Math.min(CHIP_ENTER_DURATION, totalSeconds)
+  const maxDelay = Math.max(0, totalSeconds - duration)
+  const lastOrder = Number.isFinite(maxOrder) ? Math.max(1, Math.floor(maxOrder)) : 1
+  const delay = maxDelay === 0 ? 0 : Math.min(maxDelay, (safeOrder / lastOrder) * maxDelay)
   return {
     initial: { opacity: 0, y: 4, scale: 0.96 },
     animate: { opacity: 1, y: 0, scale: 1 },
     transition: {
-      duration: CHIP_ENTER_DURATION,
-      delay: Math.min(CHIP_STAGGER_MAX, safeOrder * CHIP_STAGGER_STEP),
+      duration,
+      delay,
       ease: CHIP_EASE,
     },
   }

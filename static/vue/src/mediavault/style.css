@@ -635,7 +635,10 @@ html[data-gv-theme='obsidian'] {
   --ob-chip-hover: 0.75;
   --ob-chip-outline: none;
   --ob-chip-outline-offset: 0px;
-  --ob-chip-ring: 0 0 0 1px currentColor;
+  /* Selected Obsidian chips are a solid `--ob-accent` plate (set inline by
+     LightboxPanel), so the extra currentColor ring would outline white with the
+     dark ink; none is cleaner. */
+  --ob-chip-ring: none;
   /* Lightbox category headings copy the sidebar's `.gv-heading`. */
   --ob-lb-section-font: var(--font-display, 'Unbounded', 'Medeo Sans', system-ui, sans-serif);
   --ob-lb-section-size: 12px;

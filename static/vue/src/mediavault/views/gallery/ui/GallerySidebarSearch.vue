@@ -98,15 +98,8 @@
 // the visible statement that the row is not a tag, and each row's `aria-label`
 // says it in words for a reader who never sees the heading.
 
-import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
-import {
-  PhFilmSlate,
-  PhFilmStrip,
-  PhGif,
-  PhImage,
-  PhMagnifyingGlass,
-  PhSpeakerHigh,
-} from '@phosphor-icons/vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { countMetaTag, metaTagKeyOf, type MetaTagKey } from '../core/meta-tags'
 import { t } from './gallery-i18n'
@@ -117,52 +110,56 @@ import {
   type SidebarChip,
 } from './use-gallery-sidebar-groups'
 
-/**
- * One glyph per META word — the chip's half of «this is not a tag».
- *
- * Word-specific rather than one generic badge because the five words are five
- * different questions (a media type, an extension, two tags, and «no tags at
- * all»); a single funnel icon would be a mark the reader has to be taught.
- */
-const META_ICONS: Readonly<Record<MetaTagKey, Component>> = {
-  video: PhFilmSlate,
-  photo: PhImage,
-  gif: PhGif,
-  animated: PhFilmStrip,
-  sound: PhSpeakerHigh,
-}
-
-/** Search debounce, in milliseconds. */
-const SEARCH_DEBOUNCE_MS = 300
-
-/** The listbox the input's `aria-controls` names. A literal: one search block. */
+/** The listbox the field's `aria-controls` names. A literal: one search block. */
 const LISTBOX_ID = 'gsb-suggestions'
 
 const store = useGalleryStore()
 
-const draft = ref<string>(store.query)
-let searchTimer: ReturnType<typeof setTimeout> | null = null
+/** Display spelling: decoded entities, underscores kept (`big_breasts`). */
+function displayTag(tag: string): string {
+  return decodeTagEntities(tag)
+}
 
-// ── the suggestion vocabulary ───────────────────────────────────────────────
-// `countTags` is memoised on `store.paged` because that computed depends on the
-// current page/filter slice; the per-keystroke `tagSuggestions` call is a map
-// walk plus a sort over the vocabulary. Passing the CURRENT PAGE is the owner's
-// rule (2026-12-26): suggestions, like the sidebar groups, count the rows on
-// screen, not the whole library — counts are page file counts.
-const pageCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.paged))
-const suggestions = computed<readonly SidebarChip[]>(() => tagSuggestions(pageCounts.value, draft.value))
+function joinTags(tags: readonly string[]): string {
+  return tags.map(displayTag).join(' ')
+}
 
 /**
- * How many rows each META word would keep — over `store.paged`, the CURRENT
- * PAGE, exactly like the tag counts beside it in the same menu.
- *
- * ONE BASIS FOR THE WHOLE MENU. Every counter in this panel answers "what is on
- * this page?", so a META word's number can never disagree with the tag chips
- * beside it about which rows are being described.
- *
- * Both keys are counted once per page slice change rather than once per
- * keystroke, so the menu costs a lookup on the typing path.
+ * THE FIELD IS A BOORU-STYLE TAG QUERY (owner, 2026-12-26):
+ *   «Теги должны быть в поисковом табле, а не как приклеенные штуки, которые
+ *   можно отсоединить».
+ * So there are no removable pill tokens at all. The applied tags ARE the text of
+ * one auto-growing textarea (`big_ass big_breasts`), edited like any query; the
+ * box wraps and grows downward as more tags are typed. Enter commits the tokens
+ * into `store.selectedTags` (exact tag filter), suggestions are driven by the
+ * token under the caret / at the end, and clicking a suggestion toggles that tag
+ * in the same text.
  */
+const draft = ref<string>(joinTags(store.selectedTags))
+const focused = ref(false)
+const inputRef = ref<HTMLTextAreaElement | null>(null)
+
+/** The token currently being typed — after the last space/comma. */
+const typingToken = computed<string>(() => {
+  const parts = draft.value.trim().split(/[\s,]+/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] ?? '' : ''
+})
+
+/** Split a whole field text into raw token strings (spaces and commas divide). */
+function tokensOf(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== '')
+}
+
+// ── the suggestion vocabulary ───────────────────────────────────────────────
+const pageCounts = computed<ReadonlyMap<string, number>>(() => countTags(store.paged))
+const suggestions = computed<readonly SidebarChip[]>(() =>
+  tagSuggestions(pageCounts.value, typingToken.value),
+)
+
+/** How many rows each META word would keep — over `store.paged`, the current page. */
 const metaCounts = computed<Readonly<Record<MetaTagKey, number>>>(() => ({
   video: countMetaTag(store.paged, 'video'),
   photo: countMetaTag(store.paged, 'photo'),
@@ -171,29 +168,15 @@ const metaCounts = computed<Readonly<Record<MetaTagKey, number>>>(() => ({
   sound: countMetaTag(store.paged, 'sound'),
 }))
 
-/**
- * One row of the menu, from either vocabulary. `meta` is the discriminator the
- * template renders the heading and the hint from — a real tag can never carry
- * one, because `countTags` has already dropped every META key.
- */
 interface SuggestionRow {
-  /** The identity `store.toggleTag` receives, and the chip's `data-tag`. */
   readonly key: string
   readonly label: string
   readonly count: number
   readonly meta: MetaTagKey | null
 }
 
-/**
- * The rows, in render order: the META row first (when the needle names one),
- * then the tag suggestions.
- *
- * ONE list for the menu and for the keyboard is the point. Two lists would give
- * `active` two index spaces, and an `aria-activedescendant` that names the
- * wrong option is the one failure a combobox cannot recover from.
- */
 const rows = computed<readonly SuggestionRow[]>(() => {
-  const meta = metaTagKeyOf(draft.value)
+  const meta = metaTagKeyOf(typingToken.value)
   const list: SuggestionRow[] = []
   if (meta !== null) list.push({ key: meta, label: meta, count: metaCounts.value[meta], meta })
   for (const chip of suggestions.value) {
@@ -202,27 +185,15 @@ const rows = computed<readonly SuggestionRow[]>(() => {
   return list
 })
 
-/** Whether the reader has asked for the menu. View state, never a stored value. */
 const open = ref(false)
-/** Index into `rows` — META row included — or `-1` for "nothing is pointed at". */
 const active = ref(-1)
 
-// The panel is open only when there is something in it. An empty field and an
-// unmatched needle both produce no suggestions, so both leave `role="listbox"`
-// out of the DOM rather than announcing an empty list.
 const panelOpen = computed<boolean>(() => open.value && rows.value.length > 0)
 
-/** The META row's hint, in the reader's language — «all video files», «images without tags». */
 function metaHint(key: MetaTagKey): string {
   return t(`mv.gallery.metaHint.${key}`)
 }
 
-/**
- * The row's accessible name. A TAG row keeps the contract it had (named only
- * once it is already filtering, because the text content is its name until
- * then); a META row always states what it is, since the heading above it is
- * `role="presentation"` and a screen reader may never read it out.
- */
 function optionLabel(row: SuggestionRow): string | undefined {
   if (row.meta === null) {
     return isFiltered(row.key)
@@ -235,50 +206,11 @@ function optionLabel(row: SuggestionRow): string | undefined {
     : t('mv.gallery.metaOptionLabel', named)
 }
 
-/** The pointer tooltip: what a META pick keeps, or why a tag pick removes. */
 function optionTitle(row: SuggestionRow): string | undefined {
   if (row.meta !== null) return metaHint(row.meta)
   return isFiltered(row.key) ? t('mv.gallery.suggestionFiltered') : undefined
 }
 
-/**
- * The selected tags, rendered INSIDE the search field as booru-style tokens.
- *
- * The owner's rule (2026-12-26): a tag with several words is shown with the
- * underscores that ARE its identity (`big_breasts`, not `big breasts`) — the
- * field is a tag query, not a prettified label — and the old «General» family
- * qualifier + «Clear all» line are gone. A token is its own remove button; the
- * list stays a `computed` projection of `store.selectedTags`, never a copy.
- */
-const selectedChips = computed<
-  readonly {
-    tag: string
-    label: string
-    hint: string | undefined
-    icon: Component | undefined
-    /** Whether this row is a LIBRARY FIELD rather than one of the reader's tags. */
-    meta: boolean
-    ariaLabel: string | undefined
-  }[]
->(() =>
-  store.selectedTags.map((tag) => {
-    const meta = metaTagKeyOf(tag)
-    return {
-      tag,
-      label: decodeTagEntities(tag),
-      hint: meta === null ? undefined : metaHint(meta),
-      icon: meta === null ? undefined : META_ICONS[meta],
-      meta: meta !== null,
-      ariaLabel:
-        meta === null ? undefined : t('mv.gallery.metaChipLabel', { label: decodeTagEntities(tag) }),
-    }
-  }),
-)
-
-/**
- * Whether `tag` is already filtering. A READ of the one holder, not a copy of it:
- * a re-pick removes, so the menu has to be able to say so before the click.
- */
 function isFiltered(tag: string): boolean {
   return store.selectedTags.includes(tag)
 }
@@ -291,147 +223,122 @@ function activeId(): string | undefined {
   return panelOpen.value && active.value >= 0 ? optionId(active.value) : undefined
 }
 
-function cancelPending(): void {
-  if (searchTimer !== null) clearTimeout(searchTimer)
-  searchTimer = null
-}
-
-function commit(): void {
-  if (draft.value === store.query) return
-  store.setQuery(draft.value)
-}
-
 function closePanel(): void {
   open.value = false
   active.value = -1
 }
 
+function autoGrow(): void {
+  const el = inputRef.value
+  if (!el) return
+  el.style.height = 'auto'
+  const next = el.scrollHeight
+  if (next > 0) el.style.height = `${next}px`
+}
+
 function onInput(event: Event): void {
   const target = event.target
-  if (!(target instanceof HTMLInputElement)) return
+  if (!(target instanceof HTMLTextAreaElement)) return
   draft.value = target.value
-  // A new needle means a new menu: nothing carries over from the last one.
   active.value = -1
-  open.value = true
-  cancelPending()
-  searchTimer = setTimeout(() => {
-    searchTimer = null
-    commit()
-  }, SEARCH_DEBOUNCE_MS)
+  open.value = typingToken.value.trim() !== ''
+  nextTick(autoGrow)
 }
 
 /**
- * Wipe the needle from BOTH holders or from neither.
- *
- * `draft` alone would leave the box empty while `store.query` still filtered —
- * the exact divergence the pick above exists to end — and `store.setQuery` alone
- * would leave the reader staring at a needle that no longer does anything. The
- * guard keeps a pick that changes nothing from writing the store at all, which is
- * the same reason `commit()` guards on equality.
- */
-function clearNeedle(): void {
-  if (draft.value === '' && store.query === '') return
-  draft.value = ''
-  store.setQuery('')
-}
-
-/**
- * Choosing a row is a TAG FILTER, not a submit — and it is the SAME tag filter
- * the group list below applies, because it is the same store action.
- *
- * The RAW key goes in, never `row.label`: `reiko_kaneko` filters and
- * `reiko kaneko` matches nothing, which is the same split `GallerySidebar.vue`
- * documents for a chip's label. For a META row the key is `video` / `photo`,
- * and it is the store's own predicate that reads it as one — this function does
- * not know the difference, which is what keeps the two vocabularies one path.
- *
- * Toggle, so a second pick of the same row REMOVES it. Idempotent-add was the
- * alternative and it was rejected: it would give one tag two meanings depending
- * on which of the two surfaces answered, and the group chip's own `toggleTag`
- * removes. Because the outcome differs by state, an option that is already
- * filtering is marked — `data-filtered` for the eye, an `aria-label` suffix for
- * the reader, since `aria-selected` is already spoken for by the ACTIVE option.
- *
- * The trailing debounce is cancelled rather than left to fire: it would write the
- * needle this pick just replaced, 300ms after the reader had already committed.
- */
-function pick(key: string): void {
-  cancelPending()
-  closePanel()
-  store.toggleTag(key)
-  clearNeedle()
-}
-
-/**
- * Resolve a typed word to the canonical tag key when the corpus knows one.
- * Spaces in a multi-word tag are the booru shorthand for its underscores:
- * `big breasts` resolves to the real `big_breasts` key before any filter runs,
- * so the token and the filter always carry the same identity.
+ * Resolve a typed/displayed token to the canonical DB key when the corpus knows
+ * one. Spaces in a multi-word tag are the booru shorthand for underscores and
+ * display-decoded entities map back to the raw key (`lana's_mother` →
+ * `lana&#039;s_mother`).
  */
 function canonicalTag(raw: string): string | null {
   const norm = raw.trim().replace(/\s+/g, '_').toLowerCase()
   if (norm === '') return null
   for (const key of pageCounts.value.keys()) {
-    if (key.toLowerCase() === norm) return key
+    if (key.toLowerCase() === norm || displayTag(key).toLowerCase() === norm) return key
   }
   for (const item of store.items) {
     for (const part of item.tags.split(',')) {
       const tag = part.trim()
-      if (tag.toLowerCase() === norm) return tag
+      if (tag.toLowerCase() === norm || displayTag(tag).toLowerCase() === norm) return tag
     }
   }
   return null
 }
 
-/**
- * Enter with no active suggestion applies what the reader typed AS TAGS, not as
- * a substring query. This is the owner's report (2026-12-26): «пишу тег, нажимаю
- * Enter — тег не применяется для поиска». A multi-word tag is normalised with
- * underscores; comma/space-separated words become separate tokens unless the
- * WHOLE draft is itself a known tag (`big breasts` → `big_breasts`).
- */
-function addDraftAsTags(): void {
-  const raw = draft.value.trim()
-  if (raw === '') return
-  cancelPending()
-  closePanel()
-  const whole = canonicalTag(raw)
-  const tags: string[] =
-    whole !== null
-      ? [whole]
-      : raw
-          .split(/[\s,]+/)
-          .map((part) => part.trim())
-          .filter((part) => part !== '')
-          .map((part) => canonicalTag(part) ?? part.replace(/\s+/g, '_').toLowerCase())
-  for (const tag of tags) {
-    if (tag !== '' && !store.selectedTags.includes(tag)) store.toggleTag(tag)
+function normalizeTagList(tags: readonly string[]): string[] {
+  const out: string[] = []
+  for (const raw of tags) {
+    const tag = canonicalTag(raw) ?? raw.trim().replace(/\s+/g, '_').toLowerCase()
+    if (tag !== '' && !out.includes(tag)) out.push(tag)
   }
-  draft.value = ''
+  return out
+}
+
+/** Write the tag set to the store and mirror it back into the field text. */
+function commitTags(tags: readonly string[]): void {
+  const next = normalizeTagList(tags)
   if (store.query !== '') store.setQuery('')
+  store.setTags(next)
+  draft.value = joinTags(next)
+  nextTick(autoGrow)
+}
+
+/**
+ * Choosing a suggestion edits the field text and applies the result. A second
+ * pick of a tag already present removes it (same toggle meaning as the sidebar
+ * chip); otherwise the token being typed is replaced by the raw key, or the key
+ * is appended when the field ends in whitespace.
+ */
+function pick(key: string): void {
+  closePanel()
+  // Already an applied filter → the pick removes it (same toggle meaning as the
+  // sidebar chip); draft text (including a half-typed needle) is replaced by the
+  // remaining applied tags.
+  if (isFiltered(key)) {
+    commitTags(store.selectedTags.filter((tag) => tag !== key))
+    return
+  }
+  const tags = tokensOf(draft.value)
+  if (typingToken.value.trim() !== '') {
+    tags[tags.length - 1] = key
+  } else {
+    tags.push(key)
+  }
+  commitTags(tags)
+}
+
+/**
+ * Enter applies the field text as tags (exact filter), not as a substring query.
+ * A whole multi-word draft that resolves to one known tag (`Big Breasts`) is
+ * accepted as that tag; otherwise spaces/commas separate tags.
+ */
+function applyDraft(): void {
+  const raw = draft.value.trim()
+  closePanel()
+  if (raw === '') return
+  const whole = raw.includes(',') ? null : canonicalTag(raw.replace(/\s+/g, '_'))
+  const tags = whole !== null ? [whole] : tokensOf(raw)
+  commitTags(tags)
 }
 
 function clear(): void {
-  cancelPending()
   closePanel()
-  clearNeedle()
+  draft.value = ''
+  if (store.query !== '') store.setQuery('')
+  store.setTags([])
+  nextTick(autoGrow)
 }
 
-/**
- * The combobox keyboard. Six keys, and each one answers a question the reader can
- * ask of a menu; nothing here reaches the store except `selectSuggestion`.
- *
- * Enter is the subtle one. With an option pointed at, it PICKS that option and
- * does not also submit — two writes for one keypress is the race this block
- * exists to not have. With nothing pointed at, it is the plain submit it has
- * always been, so a keystroke is never hijacked by a menu the reader opened by
- * accident.
- *
- * Escape closes the MENU and leaves the field alone. It is a menu key here: the
- * ✕ in the row and the clear button are the field's own keys, and a reader who
- * meant to wipe a half-typed query and got a menu dismissed instead has lost
- * their text to a keystroke that advertised nothing else.
- */
+function onFocus(): void {
+  focused.value = true
+}
+
+function onBlur(): void {
+  focused.value = false
+  closePanel()
+}
+
 function onKeydown(event: KeyboardEvent): void {
   const count = rows.value.length
   switch (event.key) {
@@ -445,15 +352,16 @@ function onKeydown(event: KeyboardEvent): void {
       if (!panelOpen.value) open.value = true
       active.value = Math.max(active.value - 1, 0)
       return
-    case 'Enter':
+    case 'Enter': {
+      event.preventDefault()
       if (panelOpen.value && active.value >= 0 && active.value < count) {
-        event.preventDefault()
         const row = rows.value[active.value]
         if (row !== undefined) pick(row.key)
         return
       }
-      addDraftAsTags()
+      applyDraft()
       return
+    }
     case 'Escape':
       if (!panelOpen.value) return
       event.preventDefault()
@@ -462,19 +370,32 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-const inputRef = ref<HTMLInputElement | null>(null)
+// External writes (sidebar chips, tile chips, empty-state clear, deep links)
+// update the field text when the reader is not editing it.
+watch(
+  () => store.selectedTags,
+  (tags) => {
+    if (focused.value) return
+    const next = joinTags(tags)
+    if (draft.value === next) return
+    draft.value = next
+    nextTick(autoGrow)
+  },
+  { immediate: true },
+)
 
+// The toolbar/lightbox `query` sink still reaches the box when no tag filter owns it.
 watch(
   () => store.query,
   (next) => {
-    if (next === draft.value) return
+    if (next === '' || next === draft.value || focused.value) return
     draft.value = next
     closePanel()
+    nextTick(autoGrow)
   },
 )
 
-// A pending debounce must not outlive the component it would write through.
-onBeforeUnmount(cancelPending)
+onMounted(autoGrow)
 </script>
 
 <template>
@@ -501,63 +422,14 @@ onBeforeUnmount(cancelPending)
             aria-hidden="true"
             focusable="false"
           />
-          <div
-            v-if="selectedChips.length > 0"
-            class="gsb-tokens"
-            data-testid="sidebar-filters"
-          >
-            <span
-              v-for="chip in selectedChips"
-              :key="chip.tag"
-              class="gsb-chip"
-              data-testid="sidebar-filter-chip"
-              :data-tag="chip.tag"
-              :data-meta="chip.meta ? 'true' : undefined"
-              :title="chip.hint"
-            >
-              <component
-                :is="chip.icon"
-                v-if="chip.icon"
-                class="gsb-chip-meta-icon"
-                :size="11"
-                weight="bold"
-                aria-hidden="true"
-                focusable="false"
-              />
-              <span
-                class="gsb-chip-label"
-                :aria-label="chip.ariaLabel"
-              >{{ chip.label }}</span>
-              <button
-                class="gsb-chip-x"
-                type="button"
-                data-testid="sidebar-filter-remove"
-                :aria-label="t('mv.gallery.filterRemove', { label: chip.label })"
-                @click="store.toggleTag(chip.tag)"
-              >
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2.5"
-                  stroke-linecap="round"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
-            </span>
-          </div>
-          <input
+          <textarea
             ref="inputRef"
             class="gsb-input"
             data-testid="sidebar-search"
-            type="search"
             name="q"
+            rows="1"
             autocomplete="off"
+            spellcheck="false"
             role="combobox"
             aria-autocomplete="list"
             :aria-label="t('mv.gallery.searchLabel')"
@@ -568,8 +440,9 @@ onBeforeUnmount(cancelPending)
             :placeholder="t('mv.gallery.searchPlaceholder')"
             @input="onInput"
             @keydown="onKeydown"
-            @blur="closePanel"
-          />
+            @focus="onFocus"
+            @blur="onBlur"
+          ></textarea>
         </div>
         <button
           v-if="draft !== ''"
@@ -732,64 +605,43 @@ onBeforeUnmount(cancelPending)
   min-width: 0;
 }
 
-/* THE TAGGED SEARCH FIELD. The bordered box is the WRAPPER, not the bare input:
-   selected tags live inside it as booru-style tokens and the box grows DOWNWARD
-   with as many wrapped lines as the reader adds (`flex-wrap: wrap` + no height
-   cap). With no tokens the input alone occupies the box and nothing moves. */
+/* THE TAGGED SEARCH FIELD, BOORU-STYLE. The field itself is an auto-growing
+   textarea: applied tags live as plain text inside it (`big_ass big_breasts`),
+   no removable pill boxes. It wraps and therefore grows DOWNWARD with more
+   tags; `field-sizing: content` is the CSS half and `autoGrow()` sets the pixel
+   height from scrollHeight as the fallback. No height cap and no inner scroll. */
 .gsb-input-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  padding: 4px 8px 4px 30px;
-  background: var(--v2c-surface-container);
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
-  border-radius: var(--radius-sm, 8px);
-}
-
-.gsb-tokens {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
 }
 
 .gsb-input {
-  flex: 1 1 80px;
-  width: auto;
-  min-width: 80px;
-  padding: 3px 0;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  /* 30px on the left is the ICON's column: 9px inset + 15px glyph + 6px gap. */
+  padding: 6px 8px 6px 30px;
   /* ONE STEP UP FROM THE REFERENCE, both axes (owner, 2026-11-14:
      «шрифт очень херовый — сделал бы потолще чуть-чуть»). */
   font-size: 13px;
   font-weight: 500;
   font-family: inherit;
+  line-height: 1.35;
   color: var(--v2c-on-surface);
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
+  background: var(--v2c-surface-container);
+  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
+  border-radius: var(--radius-sm, 8px);
   appearance: none;
+  resize: none;
+  overflow-y: hidden;
+  field-sizing: content;
 }
 
 /* ---------- the field's icon ----------
-   Overlaid, never in flow: an icon in the flex row would take its 15px out of
-   the input's own width, so the field would be 15px narrower than the one the
-   row was sized for.
-
-   `pointer-events: none` is the contract, not a nicety — the glyph sits on top
-   of the input's own leading padding, so a click aimed at the box must pass
-   through it and land on the INPUT. Verified with `elementFromPoint` at the
-   glyph's centre in both themes: the topmost element there is the `<input>`.
-
-   Anchored to the first text line (`top: 9px`) rather than centred in the whole
-   box: the box grows downward with wrapped tokens and the glyph belongs to the
-   input line. No transform: this file declares no motion, and a static
-   `transform` would be one more line for `GalleryUiFxMotionGates` to reason
-   about for no gain. */
+   Overlaid, never in flow, on the FIRST text line: as the textarea grows downward
+   with wrapped tags the glyph stays beside the start of the query. No transform:
+   this file declares no motion. */
 .gsb-icon {
   position: absolute;
   top: 9px;
@@ -967,68 +819,8 @@ onBeforeUnmount(cancelPending)
   visibility: visible;
 }
 
-/* ---------- the filter chips ---------- */
-/* The panel's own chip vocabulary and nothing else: `GallerySidebar.css:489-499`
-   gives a sidebar chip `border-radius: 4px`, `font-weight: 500` and 12px type
-   with the paint inline. A third chip shape in the same 260px panel would be a
-   thing the reader has to learn.
-
-   `max-width: 100%` is the constraint; the failure mode it used to cause —
-   ellipsis — is gone with the label's own wrapping rules. `display: inline-flex`
-   is here (the panel's chips do not declare one) because the ✕ is a child and
-   needs to sit on the label's baseline row. */
-.gsb-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 4px 2px 8px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 4px;
-  color: var(--v2c-on-surface);
-  background: color-mix(in srgb, var(--v2c-on-surface-variant) 12%, transparent);
-}
-
-.gsb-chip-label {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-/* ---------- the META chip's two marks ----------
-   The glyph sits on the label's own baseline row and takes its colour from the
-   chip, so it cannot become a second accent in a 260px panel. The kind is the
-   panel's word for «this is not a tag», at 10px against the chip's 12px: a
-   qualifier, not a second label. */
-.gsb-chip-meta-icon {
-  flex-shrink: 0;
-  opacity: 0.75;
-}
-
-.gsb-chip-x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  opacity: 0.6;
-  cursor: pointer;
-}
-
-.gsb-chip-x:hover {
-  opacity: 1;
-}
-
 /* One focus rule for every small control in this block. */
-.gsb-clear:focus-visible,
-.gsb-chip-x:focus-visible {
+.gsb-clear:focus-visible {
   outline: 2px solid var(--v2c-primary);
   outline-offset: 1px;
 }
@@ -1065,21 +857,6 @@ onBeforeUnmount(cancelPending)
 
   .gsb-group-head {
     padding-top: 8px;
-  }
-
-  /* A chip's ✕ is the chip's only action, so it grows with the row instead of
-     staying a 16px pointer target. 28px inside a 44px chip: the chip itself is
-     the touch target and the glyph does not become a second 44px plate in a row
-     of tags (`form-factor-adaptation`: 44×44 for controls, and this one is inside
-     one). */
-  .gsb-chip {
-    min-height: 44px;
-    padding: 4px 6px 4px 12px;
-  }
-
-  .gsb-chip-x {
-    width: 28px;
-    height: 28px;
   }
 }
 

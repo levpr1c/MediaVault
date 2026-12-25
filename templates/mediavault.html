@@ -22,8 +22,10 @@
    same one the backend `has_permission` falls back on. static/vue/src/shared/
    perms.ts reads this pair synchronously at mount; a MISSING data-role means
    "not loaded yet" and hides every governed control (fail-closed, no flash because
-   the attributes precede the bundle). #}
+   the attributes precede the bundle). `data-username` scopes device-local gallery
+   preferences (especially the tag filter) per account on this device. #}
 <div id="app"
+     data-username="{{ session.get('username', '') }}"
      data-role="{{ mv_role }}"
      data-permissions="{{ mv_permissions }}"></div>
 <script type="module" src="/static/dist/mediavault/assets/mediavault.js"></script>

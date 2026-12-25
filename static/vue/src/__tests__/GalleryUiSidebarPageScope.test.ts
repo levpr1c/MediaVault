@@ -140,7 +140,7 @@ describe('sidebar groups · the 15-chip cap', () => {
 })
 
 describe('sidebar groups · selected filters survive an empty page', () => {
-  it('shows the empty line for no group rows, keeps the selected chip removable, and recovers', async () => {
+  it('shows the empty line for no group rows, keeps the filter text editable, and recovers', async () => {
     const items = [row('a.jpg', 'kept_tag'), row('b.jpg', 'other_tag')]
     const { store } = mountSidebar(items, { selected: ['ghost_tag'] })
 
@@ -148,14 +148,15 @@ describe('sidebar groups · selected filters survive an empty page', () => {
     expect(wrapper?.find('[data-testid="sidebar-empty"]').exists()).toBe(true)
     expect(chipTags()).toEqual([])
 
-    // The filter chip row still projects `selectedTags`, so the filter is not lost.
-    const chip = wrapper?.find('[data-testid="sidebar-filter-chip"]')
-    expect(chip?.attributes('data-tag')).toBe('ghost_tag')
+    // The search field still shows the filter text, so the filter is not lost.
+    const field = wrapper?.find('[data-testid="sidebar-search"]')
+    expect((field?.element as HTMLTextAreaElement).value).toBe('ghost_tag')
 
     store.toggleTag('ghost_tag')
     await wrapper?.vm.$nextTick()
 
     expect(store.selectedTags).toEqual([])
+    expect((field?.element as HTMLTextAreaElement).value).toBe('')
     expect(wrapper?.find('[data-testid="sidebar-empty"]').exists()).toBe(false)
     expect(chipTags().sort()).toEqual(['kept_tag', 'other_tag'])
   })

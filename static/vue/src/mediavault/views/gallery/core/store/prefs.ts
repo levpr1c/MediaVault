@@ -160,11 +160,33 @@ export function defaultPrefs(): GalleryPrefs {
   }
 }
 
+/**
+ * The device-local storage key for the CURRENT account.
+ *
+ * The gallery's search/filter tags are a per-reader, per-device preference — not
+ * server state and not something two accounts sharing a browser should inherit.
+ * The shell renders `data-username` on `#app` (templates/mediavault.html), so a
+ * named session gets its own `mv-mockup-settings:<username>` bucket. Without a
+ * shell/user (bare test mount, legacy page) the base key stays in use.
+ */
+export function prefsStorageKey(): string {
+  try {
+    if (typeof document === 'undefined') return PREFS_STORAGE_KEY
+    const el = document.getElementById('app') ?? document.getElementById('mv-home')
+    const username = (el?.getAttribute('data-username') ?? '').trim()
+    return username === ''
+      ? PREFS_STORAGE_KEY
+      : `${PREFS_STORAGE_KEY}:${encodeURIComponent(username)}`
+  } catch {
+    return PREFS_STORAGE_KEY
+  }
+}
+
 /** The one stored object, for a direct unit test of the envelope. */
 export function writePrefs(prefs: GalleryPrefs): void {
   try {
     const envelope = { v: PREFS_VERSION, ...prefs }
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(envelope))
+    localStorage.setItem(prefsStorageKey(), JSON.stringify(envelope))
   } catch {
     /* private mode / quota — settings simply do not survive this session */
   }
@@ -176,7 +198,7 @@ export function writePrefs(prefs: GalleryPrefs): void {
  */
 export function readPrefs(): GalleryPrefs {
   try {
-    const stored = localStorage.getItem(PREFS_STORAGE_KEY)
+    const stored = localStorage.getItem(prefsStorageKey())
     if (stored === null) return defaultPrefs()
     const parsed: unknown = JSON.parse(stored)
     if (!isRecord(parsed)) return defaultPrefs()

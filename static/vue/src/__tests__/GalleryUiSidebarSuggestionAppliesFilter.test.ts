@@ -130,9 +130,9 @@ function gallery() {
   return useGalleryStore()
 }
 
-function input(): HTMLInputElement {
+function input(): HTMLTextAreaElement {
   const el = wrapper?.element.querySelector('[data-testid="sidebar-search"]')
-  if (!(el instanceof HTMLInputElement)) throw new Error('the search input is not an <input>')
+  if (!(el instanceof HTMLTextAreaElement)) throw new Error('the search field is not a <textarea>')
   return el
 }
 
@@ -160,11 +160,9 @@ function optionAt(index: number) {
   return wrapper?.findAll('[data-testid="sidebar-suggestion"]')[index]
 }
 
-/** The rendered chip row's identities, in render order. */
-function chipTags(): string[] {
-  return (wrapper?.findAll('[data-testid="sidebar-filter-chip"]') ?? []).map(
-    (node) => node.attributes('data-tag') ?? '',
-  )
+/** The visible tags in the field text, split the way the field writes them. */
+function fieldTags(): string[] {
+  return input().value.split(/[\s,]+/).filter(Boolean)
 }
 
 /** Choose the suggestion at `index` with the pointer, and settle the render. */
@@ -194,7 +192,7 @@ afterEach(() => {
  * 1 · THE BUG — a chosen suggestion never reached the filter
  * ═══════════════════════════════════════════════════════════════════ */
 describe('a chosen suggestion applies as a tag filter', () => {
-  it('puts the RAW tag in `selectedTags` and the chip appears under the field', async () => {
+  it('puts the RAW tag in `selectedTags` and in the field text', async () => {
     mountSearch()
     // Count-descending, so index 0 is `reiko_kaneko` (3 rows) over `keiko_tanaka`.
     await type('k')
@@ -203,69 +201,63 @@ describe('a chosen suggestion applies as a tag filter', () => {
     await pick()
 
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
-    expect(chipTags()).toEqual(['reiko_kaneko'])
+    expect(gallery().query).toBe('')
+    expect(input().value).toBe('reiko_kaneko')
   })
 
-  it('empties the field AND the applied query: the box is a picker, the basket is the truth', async () => {
+  it('replaces the typed needle with the chosen tag and leaves no query behind', async () => {
     mountSearch()
     await type('k')
-    await settleDebounce()
-    // The hard case: the needle is not merely pending, it is ALREADY the applied
-    // query. Leaving it behind would filter on `k` while the chip said otherwise.
-    expect(gallery().query).toBe('k')
+    expect(gallery().query).toBe('')
 
     await pick()
 
     expect(gallery().query).toBe('')
-    expect(input().value).toBe('')
-    // …and the store's own ⨯ is the only way a text query comes back.
+    expect(input().value).toBe('reiko_kaneko')
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
   })
 
-  it('cancels the pending debounce, so no stale needle is written 300ms later', async () => {
+  it('typing never schedules a debounce write; only Enter/pick commits tags', async () => {
     mountSearch()
     await type('k')
-    expect(vi.getTimerCount()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
 
     await pick()
-    expect(vi.getTimerCount(), 'the trailing debounce must not outlive the pick').toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
 
+    // Let any stray timer run out: nothing may revive the old needle.
     await settleDebounce()
-    expect(gallery().query, 'a fired-after-the-fact debounce would re-apply `k`').toBe('')
+    expect(gallery().query).toBe('')
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
   })
 
-  it('the displayed label is decoded and the RAW key is what filters', async () => {
+  it('the field text is decoded while the RAW key is what filters', async () => {
     mountSearch()
     await type('frieren')
     expect(optionTags()).toEqual([FRIEREN])
 
     await pick()
 
-    // Stored and filtered on byte-identical identity: `frieren beyond journey's
-    // end` matches nothing, which is the split `GallerySidebar.vue` documents.
     expect(gallery().selectedTags).toEqual([FRIEREN])
-    expect(chipTags()).toEqual([FRIEREN])
+    expect(fieldTags()).toEqual(["frieren_beyond_journey's_end"])
+    expect(input().value).not.toContain('&#039;')
     expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor(FRIEREN))
-
-    const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-    expect(chip.text()).toContain("frieren_beyond_journey's_end")
-    expect(chip.attributes('data-tag')).toBe(FRIEREN)
   })
 
-  it('the wall shows exactly the rows the basket names', async () => {
+  it('the wall shows exactly the rows the field names', async () => {
     mountSearch([], TWO_TAGS)
     await type('k')
     await pick(0)
     expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('reiko_kaneko', TWO_TAGS))
 
-    // The filtered page still carries `keiko_tanaka` on `both.jpg`, so the
-    // page-scoped menu offers it (ranked below `reiko_kaneko`).
-    await type('k')
+    // Append a second partial token after the first tag's text and pick the
+    // coexisting `keiko_tanaka` (ranked below `reiko_kaneko` on this page).
+    await type('reiko_kaneko k')
     expect(optionTags()).toEqual(['reiko_kaneko', 'keiko_tanaka'])
     await pick(1)
     // Both tags now: the predicate is AND, so the set is the intersection.
     expect(gallery().selectedTags).toEqual(['reiko_kaneko', 'keiko_tanaka'])
+    expect(input().value).toBe('reiko_kaneko keiko_tanaka')
     expect(gallery().filtered.map((file) => file.name)).toEqual(['both.jpg'])
   })
 })
@@ -274,41 +266,37 @@ describe('a chosen suggestion applies as a tag filter', () => {
  * 2 · THE REPEAT — choosing the same suggestion twice
  * ═══════════════════════════════════════════════════════════════════ */
 describe('choosing the same suggestion twice', () => {
-  it('REMOVES the tag, because `toggleTag` means that and the group chip means it too', async () => {
+  it('REMOVES the tag, because it toggles the applied set', async () => {
     mountSearch()
     await type('rei')
     await pick()
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
-    expect(chipTags()).toEqual(['reiko_kaneko'])
+    expect(input().value).toBe('reiko_kaneko')
 
     // Second round, same needle, same option.
     await type('rei')
     await pick()
 
     expect(gallery().selectedTags).toEqual([])
-    expect(wrapper?.find('[data-testid="sidebar-filters"]').exists()).toBe(false)
+    expect(input().value).toBe('')
     expect(gallery().query, 'the removal leaves no text query behind either').toBe('')
-    // …and the wall is back to the whole collection, not "filtered by nothing".
     expect(gallery().filtered).toHaveLength(CORPUS.length)
   })
 
   it('removes a tag that was selected from the GROUP LIST, not just one picked here', async () => {
     mountSearch(['reiko_kaneko'])
-    expect(chipTags()).toEqual(['reiko_kaneko'])
+    expect(fieldTags()).toEqual(['reiko_kaneko'])
 
-    // Filtering to `reiko_kaneko` leaves a page whose rows carry only that tag,
-    // so the page-scoped menu offers just it — and it is already filtering.
     await type('k')
     expect(optionTags()).toEqual(['reiko_kaneko'])
     await pick(0)
 
     expect(gallery().selectedTags).toEqual([])
+    expect(input().value).toBe('')
     expect(gallery().filtered).toHaveLength(CORPUS.length)
   })
 
   it('says so before the click: an already-filtering option is marked for eye and reader', async () => {
-    // Both tags tie at 2 on this filtered page, so alphabetical order puts the
-    // already-selected `keiko_tanaka` first and `reiko_kaneko` second.
     const tied = [
       row('shared-1.jpg', 'keiko_tanaka,reiko_kaneko'),
       row('shared-2.jpg', 'keiko_tanaka,reiko_kaneko'),
@@ -319,10 +307,7 @@ describe('choosing the same suggestion twice', () => {
 
     const marked = optionAt(0)
     expect(marked?.attributes('data-filtered')).toBe('true')
-    // `aria-label` names the row and then its STATE, because `aria-selected` on
-    // this listbox already means "pointed at" and cannot be overloaded.
     expect(marked?.attributes('aria-label')).toContain('already filtering')
-    // Decorative glyph, so the name above stays the control's description.
     expect(marked?.find('svg').attributes('aria-hidden')).toBe('true')
 
     const untouched = optionAt(1)
@@ -335,74 +320,58 @@ describe('choosing the same suggestion twice', () => {
  * 3 · VISIBLE STATE == APPLIED STATE, and cannot drift
  * ═══════════════════════════════════════════════════════════════════ */
 describe('the visible state and the applied state cannot diverge', () => {
-  it('the chip row IS `selectedTags` — same order, same keys, after add and after remove', async () => {
+  it('the field text IS `selectedTags` — same order, same keys, after add and remove', async () => {
     const view = mountSearch([], TWO_TAGS)
     await type('k')
     await pick(0)
-    await type('k')
+    await type('reiko_kaneko k')
     await pick(1)
 
     expect(gallery().selectedTags).toEqual(['reiko_kaneko', 'keiko_tanaka'])
-    expect(chipTags()).toEqual([...gallery().selectedTags])
+    expect(fieldTags()).toEqual([...gallery().selectedTags])
+    expect(input().value).toBe('reiko_kaneko keiko_tanaka')
 
-    // The ✕ is the same store action the group chip calls, and the projection
-    // follows with nothing local to reconcile.
-    const removes = wrapper?.findAll('[data-testid="sidebar-filter-remove"]') ?? []
-    await removes[0]?.trigger('click')
+    // Editing the text to one tag and pressing Enter removes the other through
+    // the same store write.
+    await type('keiko_tanaka')
+    await press('Enter')
     await view.vm.$nextTick()
 
     expect(gallery().selectedTags).toEqual(['keiko_tanaka'])
-    expect(chipTags()).toEqual([...gallery().selectedTags])
+    expect(input().value).toBe('keiko_tanaka')
     expect(gallery().filtered.map((file) => file.name)).toEqual(rowsFor('keiko_tanaka', TWO_TAGS))
   })
 
-  it('a pick, a committed needle and the wall settle on ONE answer', async () => {
-    // The sequence that used to leave the panel lying: type, pick, type again so
-    // the needle is genuinely COMMITTED, then pick — and let every pending timer
-    // run out afterwards. Suggestions are page-scoped, so the second tag is one
-    // that coexists with the first on the filtered page (`both.jpg`).
+  it('a pick, an edited field text and the wall settle on ONE answer', async () => {
     mountSearch([], TWO_TAGS)
     await type('rei')
     await pick()
-    await type('k')
-    await settleDebounce()
-    expect(gallery().query).toBe('k')
+    expect(input().value).toBe('reiko_kaneko')
 
+    await type('reiko_kaneko k')
     await pick(1)
-    await settleDebounce()
 
     expect(gallery().query, 'nothing may resurrect the needle').toBe('')
-    expect(input().value).toBe('')
+    expect(input().value).toBe('reiko_kaneko keiko_tanaka')
     expect(gallery().selectedTags).toEqual(['reiko_kaneko', 'keiko_tanaka'])
-    expect(chipTags()).toEqual([...gallery().selectedTags])
-    // Two tags, ANDed: only the row carrying both remains, not the `k` needle.
+    expect(fieldTags()).toEqual([...gallery().selectedTags])
     expect(gallery().filtered.map((file) => file.name)).toEqual(['both.jpg'])
   })
 
-  it('holds no local holder of chosen tags — the projection is the only list', () => {
-    // The structural half of "cannot diverge": there is no second list to drift,
-    // and the basket is only ever written through the store's own action.
+  it('holds no pill tokens — applied tags are plain text in the field', () => {
     const source = stripSfcComments(readUi('GallerySidebarSearch.vue'))
-
-    expect(source, 'a ref initialised from an array would be a second basket').not.toMatch(
-      /ref\s*(?:<[^>]*\[\][^>]*>)?\s*\(\s*\[/,
-    )
-    expect(source, 'the component must not copy the store list into a ref').not.toMatch(
-      /ref\s*\(\s*store\.selectedTags/,
-    )
-    expect(source, 'selectedTags is read-only from here').not.toMatch(/selectedTags\s*\.\s*value\s*=/)
-    // The chips are a computed over the store's list, labelled by the shared
-    // `tagDisplayName` — the same function `GallerySidebar.vue`'s chip uses, so
-    // the two surfaces can never spell one tag differently.
-    expect(source).toMatch(/store\.selectedTags\.map\(/)
-    expect(source).toMatch(/label:\s*decodeTagEntities\(tag\)/)
+    expect(source).not.toMatch(/selectedChips|sidebar-filter-chip|gsb-chip/)
+    expect(source).not.toMatch(/ref\s*\(\s*store\.selectedTags/)
+    expect(source).toMatch(/store\.setTags\(/)
+    expect(source).toMatch(/tokensOf\(/)
   })
 
   it('every basket mutation in the block goes through the store, never a local write', () => {
     const source = stripSfcComments(readUi('GallerySidebarSearch.vue'))
-    const actions = new Set(source.match(/store\.(?:toggleTag|clearTags)\b/g) ?? [])
-    // The same action the sidebar itself uses — there is no fifth way in.
-    expect([...actions].sort()).toEqual(['store.toggleTag'])
+    const actions = new Set(source.match(/store\.(?:toggleTag|clearTags|setTags|setQuery)\b/g) ?? [])
+    // The field applies the whole text through `setTags`, and clears any legacy
+    // substring `query`; no parallel local basket exists.
+    expect([...actions].sort()).toEqual(['store.setQuery', 'store.setTags'])
   })
 })
 
@@ -429,11 +398,10 @@ describe('the combobox contract survives the filter change', () => {
     expect(el.getAttribute('aria-activedescendant')).toBe('gsb-suggestion-0')
 
     await press('Enter')
-    // Enter PICKS the pointed-at option, so the menu goes away and the attribute
-    // with it — one keypress, one write.
     expect(wrapper?.find('#gsb-suggestions').exists()).toBe(false)
     expect(input().hasAttribute('aria-activedescendant')).toBe(false)
     expect(gallery().selectedTags).toEqual(['reiko_kaneko'])
+    expect(input().value).toBe('reiko_kaneko')
   })
 
   it('Enter with nothing pointed at applies the typed word as a tag token', async () => {
@@ -443,10 +411,10 @@ describe('the combobox contract survives the filter change', () => {
     await press('Enter')
 
     // The owner's rule (2026-12-26): Enter in the tag field is a TAG query, not
-    // a substring search; the token in the field is the visible filter.
+    // a substring search; the field text is the visible filter.
     expect(gallery().query).toBe('')
     expect(gallery().selectedTags).toEqual(['studio'])
-    expect(chipTags()).toEqual(['studio'])
+    expect(input().value).toBe('studio')
   })
 
   it('Escape still closes only the menu and keeps the needle', async () => {

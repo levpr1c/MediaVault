@@ -134,9 +134,9 @@ function gallery() {
   return useGalleryStore()
 }
 
-function input(): HTMLInputElement {
+function input(): HTMLTextAreaElement {
   const el = wrapper?.element.querySelector('[data-testid="sidebar-search"]')
-  if (!(el instanceof HTMLInputElement)) throw new Error('the search input is not an <input>')
+  if (!(el instanceof HTMLTextAreaElement)) throw new Error('the search field is not a <textarea>')
   return el
 }
 
@@ -155,9 +155,7 @@ function tagOptions(): string[] {
 }
 
 function chipTags(): string[] {
-  return (wrapper?.findAll('[data-testid="sidebar-filter-chip"]') ?? []).map(
-    (node) => node.attributes('data-tag') ?? '',
-  )
+  return input().value.split(/[\s,]+/).filter(Boolean)
 }
 
 async function pickMeta(): Promise<void> {
@@ -416,53 +414,35 @@ describe('selecting a META word filters the wall', () => {
     }
   })
 
-  it('appears as a chip, marked as NOT a tag for the eye and for the reader', async () => {
+  it('appears as plain field text — no detached pill or label', async () => {
     mountSearch()
     await type('video')
     await pickMeta()
 
     expect(chipTags()).toEqual(['video'])
-    const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-    expect(chip.attributes('data-meta')).toBe('true')
-    expect(chip.attributes('title')).toBe('all video files')
-    // Three marks, and none of them is a colour the reader has to learn: its own
-    // glyph, the panel's word for the kind, and an `aria-label` that says it too
-    // (the glyph and the kind are `aria-hidden`/text, so the label is what a
-    // screen reader gets when it lands on the chip).
-    expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(true)
-    expect(chip.find('svg.gsb-chip-meta-icon').attributes('aria-hidden')).toBe('true')
-    // The old visible «Meta tag» qualifier is gone (owner: raw tags in the
-    // search field); the token keeps its tooltip + accessible name instead.
-    expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
-    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBe('video — meta tag')
-    expect(chip.find('.gsb-chip-label').text()).toBe('video')
-    // The basket is the one visible statement of what is filtering, so the box is
-    // left empty by the pick — same contract as a tag suggestion.
-    expect(input().value).toBe('')
+    expect(input().value).toBe('video')
+    expect(wrapper?.find('[data-testid="sidebar-filter-chip"]').exists()).toBe(false)
+    expect(wrapper?.find('.gsb-chip').exists()).toBe(false)
   })
 
-  it('a TAG chip carries none of the META marks — and no source-family text', async () => {
+  it('a TAG selected from the menu appears as plain field text, no family label', async () => {
     mountSearch()
     await type('landscape')
     await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
     await wrapper?.vm.$nextTick()
 
-    const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-    expect(chip.attributes('data-meta')).toBeUndefined()
-    expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
-    expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
-    expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
-    expect(chip.attributes('title')).toBeUndefined()
-    expect(chip.text()).toBe('landscape')
+    expect(input().value).toBe('landscape')
+    expect(gallery().selectedTags).toEqual(['landscape'])
+    expect(wrapper?.find('[data-testid="sidebar-filter-chip"]').exists()).toBe(false)
   })
 
   /*
-   * ── THE TOKEN SHOWS THE TAG, NOT ITS CATEGORY (owner, 2026-12-26) ─────────
+   * ── THE FIELD SHOWS THE TAG, NOT ITS CATEGORY (owner, 2026-12-26) ─────────
    * The old «General» / family qualifier made a two-word tag read «big breasts
-   * General»; the owner rejected that and asked for booru-style tokens in the
-   * search box. A known taxonomy family therefore changes nothing visible.
+   * General»; the owner rejected detached chips and asked for a booru-style text
+   * query. A known taxonomy family therefore changes nothing visible.
    */
-  it('a known taxonomy family does not add a visible qualifier to the token', async () => {
+  it('a known taxonomy family does not add a visible qualifier to the field', async () => {
     resetCategoryMap(new Map<string, TagFamily>([['landscape', 'copyright']]))
     try {
       mountSearch()
@@ -470,27 +450,24 @@ describe('selecting a META word filters the wall', () => {
       await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
       await wrapper?.vm.$nextTick()
 
-      const chip = wrapper!.get('[data-testid="sidebar-filter-chip"]')
-      expect(chip.find('.gsb-chip-kind').exists()).toBe(false)
-      expect(chip.attributes('data-meta')).toBeUndefined()
-      expect(chip.find('svg.gsb-chip-meta-icon').exists()).toBe(false)
-      expect(chip.find('.gsb-chip-label').attributes('aria-label')).toBeUndefined()
-      expect(chip.attributes('title')).toBeUndefined()
-      expect(chip.text()).toBe('landscape')
+      expect(input().value).toBe('landscape')
+      expect(input().value).not.toContain('copyright')
+      expect(wrapper?.find('.gsb-chip-kind').exists()).toBe(false)
     } finally {
       resetCategoryMap()
     }
   })
 
-  it('the chip clears it the way a tag chip does', async () => {
+  it('clears the field text through the clear button', async () => {
     mountSearch()
     await type('video')
     await pickMeta()
 
-    await wrapper!.get('[data-testid="sidebar-filter-remove"]').trigger('click')
+    await wrapper!.get('[data-testid="sidebar-search-clear"]').trigger('click')
     await wrapper?.vm.$nextTick()
 
     expect(gallery().selectedTags).toEqual([])
+    expect(input().value).toBe('')
     expect(gallery().filtered).toHaveLength(CORPUS.length)
   })
 
@@ -499,13 +476,14 @@ describe('selecting a META word filters the wall', () => {
     await type('video')
     await pickMeta()
 
-    await type('landscape')
+    await type('video landscape')
     expect(tagOptions()).toEqual(['landscape'])
     await wrapper!.findAll('[data-testid="sidebar-suggestion"]')[0]!.trigger('click')
     await wrapper?.vm.$nextTick()
 
     expect(gallery().selectedTags).toEqual(['video', 'landscape'])
     expect(chipTags()).toEqual(['video', 'landscape'])
+    expect(input().value).toBe('video landscape')
     // Only the row that is BOTH — the intersection, not a union and not a
     // second filter that replaced the first.
     expect(wallNames()).toEqual(['clip_a.mp4'])

@@ -75,7 +75,7 @@
 //   already reads the store directly; so does this.
 
 import { computed, onMounted, ref, watch } from 'vue'
-import { useReducedMotion, vMotion } from 'motion-v'
+import { useReducedMotion } from 'motion-v'
 
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useMediaQuery } from '../../../../composables/useMediaQuery'
@@ -144,7 +144,6 @@ watch(
   },
 )
 
-const MOTION_ORDER_SLOTS = 64
 /** Last chip's combined group*3+chip slot, so its delay lands on the flight tail. */
 const maxChipOrder = computed<number>(() => {
   const groupsList = groups.value
@@ -155,19 +154,30 @@ const maxChipOrder = computed<number>(() => {
   })
   return max
 })
-const chipMotionList = computed<readonly SidebarChipMotionOptions[]>(() =>
-  Array.from({ length: MOTION_ORDER_SLOTS }, (_, order) =>
-    sidebarChipMotion(
-      Boolean(reduceMotion.value),
-      order,
-      galleryPageFlightMs.value,
-      maxChipOrder.value,
-    ),
-  ),
-)
-function chipMotion(order: number): SidebarChipMotionOptions {
-  const list = chipMotionList.value
-  return list[Math.min(Math.max(order, 0), list.length - 1)] ?? sidebarChipMotion(Boolean(reduceMotion.value), 0)
+
+/**
+ * Per-chip CSS animation timing, read into custom properties and played by the
+ * `.gv-chip--enter` keyframes in `GallerySidebar.css`.
+ *
+ * WHY CSS ANIMATION NOW, NOT `v-motion`: the directive's `beforeUpdate` hook
+ * re-ran `animateChanges()` on every component update and with a freshly
+ * allocated options object the entrance played a SECOND time mid-flight (owner:
+ * «сначала первая анимация, потом блюр и вторая анимация»). A keyed CSS
+ * animation is bound to the DOM node: a parent re-render / phase change cannot
+ * restart it, and re-keying on `animationEpoch` is the one and only trigger.
+ */
+function chipEnterStyle(order: number): Record<string, string> {
+  const motion: SidebarChipMotionOptions = sidebarChipMotion(
+    Boolean(reduceMotion.value),
+    order,
+    galleryPageFlightMs.value,
+    maxChipOrder.value,
+  )
+  if (motion.initial === false) return {}
+  return {
+    '--gv-chip-duration': `${motion.transition.duration}s`,
+    '--gv-chip-delay': `${motion.transition.delay ?? 0}s`,
+  }
 }
 function chipKey(tag: string): string {
   return `${animationEpoch.value}:${tag}`
@@ -341,13 +351,16 @@ function onChipClick(tag: string): void {
             v-for="(chip, chipIndex) in group.chips"
             :key="chipKey(chip.tag)"
             class="gv-chip"
+            data-enter="true"
             type="button"
             data-testid="sidebar-chip"
             :data-tag="chip.tag"
             :title="chip.tag"
             :aria-pressed="isSelected(chip.tag)"
-            :style="sidebarChipPaint(chip, isSelected(chip.tag))"
-            v-motion="chipMotion(groupIndex * 3 + chipIndex)"
+            :style="{
+              ...sidebarChipPaint(chip, isSelected(chip.tag)),
+              ...chipEnterStyle(groupIndex * 3 + chipIndex),
+            }"
             @click="onChipClick(chip.tag)"
           >{{ chip.label }} <span class="gv-chip-count">({{ chip.count }})</span></button>
         </div>

@@ -511,6 +511,27 @@
   opacity: 0.75;
 }
 
+/* Tag-chip entrance on a page switch. Keyed by the page epoch in the SFC, with
+   the delay/duration read from `galleryPageFlightMs` so the last chip lands on
+   the exact frame the photo flight finishes. `both` holds the initial frame
+   during the delay and the final state after it; a parent re-render never
+   restarts a CSS animation, unlike motion-v's directive update path. */
+.gv-chip[data-enter='true'] {
+  animation: gv-chip-enter var(--gv-chip-duration, 0.32s) cubic-bezier(0.22, 1, 0.36, 1)
+    var(--gv-chip-delay, 0s) both;
+}
+
+@keyframes gv-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* The reference has no focus ring on a chip because it has no focusable chip. Here
    a chip IS a button, so it carries the panel's ring like every other control. */
 .gv-chip:focus-visible {
@@ -673,5 +694,9 @@
      block rather than adding a second gate — the per-file gate count is asserted. */
   .gv-sidebar .gv-chip {
     transition: none;
+  }
+
+  .gv-sidebar .gv-chip[data-enter='true'] {
+    animation: none;
   }
 }

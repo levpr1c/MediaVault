@@ -151,12 +151,17 @@ describe('sidebar motion wiring · source', () => {
     expect(source).toContain('galleryPageFlightMs.value')
   })
 
-  it('uses motion-v useReducedMotion + v-motion and publishes data-motion', () => {
+  it('uses reduced-motion gate + keyed CSS animation (no directive update restart)', () => {
     expect(source).toContain("from 'motion-v'")
     expect(source).toContain('useReducedMotion')
-    expect(source).toContain('vMotion')
-    expect(template).toContain('v-motion="chipMotion(')
-    expect(source).toContain(':data-motion="reduceMotion ? \'reduce\' : undefined"')
+    // The v-motion directive used to re-run animateChanges on updates and played
+    // the entrance twice; the keyed CSS animation cannot be restarted by a render.
+    expect(template).not.toContain('v-motion=')
+    expect(template).toContain('data-enter="true"')
+    expect(template).toContain(':data-motion="reduceMotion ? \'reduce\' : undefined"')
+    const css = readUi('GallerySidebar.css')
+    expect(css).toContain('@keyframes gv-chip-enter')
+    expect(css).toContain('animation: gv-chip-enter')
     // No local reduced-motion media block is added to this SFC.
     expect(stripSfcComments(source)).not.toMatch(/@media\s*\(prefers-reduced-motion/)
   })

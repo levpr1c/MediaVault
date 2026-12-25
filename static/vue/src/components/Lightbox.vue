@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { PhX } from '@phosphor-icons/vue'
+import { PhXCircle } from '@phosphor-icons/vue'
+import { animate, useReducedMotion } from 'motion-v'
 import { provideMediaUrl, provideShellState } from '../composables/useMediaUrl'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { useViewportSize } from '../composables/useViewportSize'
@@ -499,16 +500,95 @@ function cancelHideTimer() {
  *  with vertical scroll instead of height-fitting (which degrades into an
  *  unreadable strip). Pinned by tests on both sides of the boundary. */
 const TALL_FIT_RATIO = 3
+/** Loading placeholder aspect (default mode with unknown dimensions). */
+const PLACEHOLDER_W = 16
+const PLACEHOLDER_H = 9
+/** Frame morph: calm/fast, matching the lightbox FLIP language. Motion-v
+ *  durations are in seconds. */
+const BOX_MORPH_DURATION = 0.24
+const BOX_MORPH_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
 /** True while the open default-mode file uses the tall width-fit layout. */
 const tallFit = ref(false)
+const reduceMotion = useReducedMotion()
+let boxMorph: { stop?: () => void; cancel?: () => void } | null = null
+let lastBoxSize: { w: number; h: number } | null = null
+
+function stopBoxMorph(): void {
+  const current = boxMorph
+  boxMorph = null
+  if (!current) return
+  try { current.stop?.() } catch { /* already stopped */ }
+  try { current.cancel?.() } catch { /* already cancelled */ }
+}
+
+function readVisualBoxSize(box: HTMLElement): { w: number; h: number } | null {
+  const rect = box.getBoundingClientRect?.()
+  if (rect && Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0) {
+    return { w: rect.width, h: rect.height }
+  }
+  const w = parseFloat(box.style.width)
+  const h = parseFloat(box.style.height)
+  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) return { w, h }
+  return null
+}
+
+/** Write the target box and morph the FRAME visually with motion-v. Inline
+ *  width/height always hold the target from the first frame (tests and layout
+ *  read them); the animation only interpolates the visual size and cancels any
+ *  in-flight morph, starting from the current interpolated size. */
+function commitContentBox(box: HTMLElement, boxW: number, boxH: number): void {
+  if (!Number.isFinite(boxW) || !Number.isFinite(boxH) || boxW <= 0 || boxH <= 0) return
+  const sameTarget = !!lastBoxSize
+    && Math.abs(lastBoxSize.w - boxW) <= 0.5
+    && Math.abs(lastBoxSize.h - boxH) <= 0.5
+  if (sameTarget) return
+
+  // Capture the CURRENT visual size (mid-morph if an animation is running)
+  // before stopping/cancelling it, so a rapid switch retargets from where the
+  // frame actually is instead of snapping or accumulating an oversized box.
+  const visual = readVisualBoxSize(box) ?? lastBoxSize
+  stopBoxMorph()
+  box.style.width = boxW + 'px'
+  box.style.height = boxH + 'px'
+  lastBoxSize = { w: boxW, h: boxH }
+  if (reduceMotion.value || !visual) return
+  const dx = Math.abs(visual.w - boxW)
+  const dy = Math.abs(visual.h - boxH)
+  if (dx <= 0.5 && dy <= 0.5) return
+  try {
+    boxMorph = animate(
+      box,
+      {
+        width: [`${visual.w}px`, `${boxW}px`],
+        height: [`${visual.h}px`, `${boxH}px`],
+      },
+      { duration: BOX_MORPH_DURATION, ease: BOX_MORPH_EASE },
+    ) as unknown as { stop?: () => void; cancel?: () => void }
+  } catch {
+    boxMorph = null
+  }
+}
+
+/** Stable 16:9 placeholder size that fills the stage like a real photo. */
+function placeholderDimensions(): { w: number; h: number } {
+  const maxH = Math.max(1, viewport.height.value * 0.9)
+  const maxW = Math.max(1, viewport.width.value * 0.95 - (props.tagPanel ? 320 : 0))
+  const pad = 1.28
+  const k = Math.max(1, Math.min(maxH / (PLACEHOLDER_H * pad), maxW / (PLACEHOLDER_W * pad)))
+  return { w: PLACEHOLDER_W * k, h: PLACEHOLDER_H * k }
+}
+function applyPlaceholderSize(): void {
+  const ph = placeholderDimensions()
+  sizeLb(ph.w, ph.h)
+}
+
 function initSizeBox() {
   if (mode.value === 'manga' || mode.value === 'gallery') {
     const box = contentRef.value
     if (!box) return
     const maxW = viewport.width.value * 0.95
     const maxH = viewport.height.value * 0.9
-    box.style.width = maxW + 'px'
-    box.style.height = maxH + 'px'
+    commitContentBox(box, maxW, maxH)
   }
 }
 function sizeLb(iw: number, ih: number) {
@@ -548,14 +628,13 @@ function sizeLb(iw: number, ih: number) {
     const panel = box.querySelector('.lb-metadata') as HTMLElement | null
     if (panel) boxH = Math.min(maxH, boxH + panel.offsetHeight)
   }
-  const oldW = box.offsetWidth; const oldH = box.offsetHeight
-  const same = Math.abs(oldW - boxW) <= 2 && Math.abs(oldH - boxH) <= 2
-  if (!same) { box.style.width = boxW + 'px'; box.style.height = boxH + 'px' }
+  commitContentBox(box, boxW, boxH)
   scheduleToolbarPos()
 }
-/** Pre-size the container to the content aspect immediately (no 16:9 box):
- *  manga/gallery → spread aspect (sum of two page widths / max height),
- *  fallback to initSizeBox when page sizes are unknown. */
+/** Pre-size the container to the content aspect immediately:
+ *  - data dimensions present → use them directly;
+ *  - manga/gallery → spread aspect (sum of two page widths / max height);
+ *  - default mode with unknown dimensions → stable 16:9 loading frame. */
 function applyPreSize() {
   if (mode.value === 'manga' || mode.value === 'gallery') {
     const f = currentFile.value as (LightboxFile & { _pageSizes?: PageSize[] }) | null
@@ -566,13 +645,24 @@ function applyPreSize() {
     else initSizeBox()
   } else {
     const f = currentFile.value
-    if (f && f.width && f.height) sizeLb(f.width, f.height)
+    if (!f) return
+    if (f.width && f.height) {
+      sizeLb(f.width, f.height)
+      return
+    }
+    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLImageElement | null
+    if (img && img.naturalWidth && img.naturalHeight) {
+      sizeLb(img.naturalWidth, img.naturalHeight)
+      return
+    }
+    applyPlaceholderSize()
   }
 }
 function sizeAuto() {
   if (isZoomed.value) return
   const img = mediaRef.value?.querySelector('img') as HTMLImageElement | null
-  if (img && img.naturalWidth) sizeLb(img.naturalWidth, img.naturalHeight)
+  if (img && img.naturalWidth && img.naturalHeight) sizeLb(img.naturalWidth, img.naturalHeight)
+  else if (mode.value === 'default') applyPreSize()
 }
 
 function onMediaLoad(e: Event) {
@@ -1054,7 +1144,8 @@ function doOpen(_index: number) {
   const firstVideoOfSession = isVideo.value && !muteHintShown
   if (firstVideoOfSession) muteHintShown = true
   nextTick(() => {
-    initSizeBox()
+    if (mode.value === 'manga' || mode.value === 'gallery') initSizeBox()
+    else applyPreSize()
     preloadImages()
     // Bell the element up with the reset state even if `loadeddata` is late
     // (autoplay can start before the ref is populated).
@@ -1443,11 +1534,15 @@ watch(() => props.isOpen, (open) => {
   if (!open) {
     stopVideoPlayback()
     navDir.value = 0
+    stopBoxMorph()
+    lastBoxSize = null
     // A new session gets the one-time explanation again.
     muteHintShown = false
     return
   }
   navDir.value = 0
+  stopBoxMorph()
+  lastBoxSize = null
   mediaLoaded.value = false
   imgLoadedSet.clear()
   if (props.currentIndex >= 0) doOpen(props.currentIndex)
@@ -1636,8 +1731,15 @@ onUnmounted(() => {
       <div class="sl-overlay-bg"></div>
 
       <!-- Close button -->
-      <button :id="p + 'Close'" class="lightbox-close" @click="doClose" aria-label="Close lightbox">
-        <PhX :size="20" weight="bold" />
+      <button
+        :id="p + 'Close'"
+        type="button"
+        class="lightbox-close"
+        @click="doClose"
+        aria-label="Close lightbox"
+        title="Close (Esc)"
+      >
+        <PhXCircle :size="28" weight="regular" />
       </button>
 
       <!--
@@ -2063,13 +2165,14 @@ onUnmounted(() => {
 .shared-lightbox:focus{outline:none}
 .shared-lightbox button,.shared-lightbox input,.shared-lightbox select,.shared-lightbox textarea{font-family:var(--ob-lb-ui-font,initial)}
 .shared-lightbox.initial-open{transform:none!important;transition:opacity .18s ease!important}
-.shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;background:var(--ob-raise,rgba(0,0,0,.3));border:none;color:var(--ob-ink,#fff);width:36px;height:36px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(4px));backdrop-filter:var(--ob-lb-backdrop,blur(4px))}
-.shared-lightbox .lightbox-close:hover{background:var(--ob-rule,rgba(255,255,255,.2))}
+.shared-lightbox .lightbox-close{position:absolute;top:16px;right:16px;z-index:20;width:40px;height:40px;padding:0;border-radius:50%;border:1px solid var(--ob-lb-toolbar-border,rgba(255,255,255,.14));background:var(--ob-well,rgba(0,0,0,.5));color:var(--ob-muted,rgba(255,255,255,.82));cursor:pointer;display:flex;align-items:center;justify-content:center;-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(8px));backdrop-filter:var(--ob-lb-backdrop,blur(8px));transition:background .16s ease,color .16s ease,border-color .16s ease,transform .16s ease}
+.shared-lightbox .lightbox-close:hover{background:var(--ob-raise,rgba(255,255,255,.14));color:var(--ob-ink-bright,#fff);border-color:var(--ob-rule,rgba(255,255,255,.28));transform:scale(1.04)}
+.shared-lightbox .lightbox-close:active{transform:scale(.96)}
+.shared-lightbox .lightbox-close:focus-visible{outline:2px solid var(--ob-accent,#6366f1);outline-offset:2px}
 .shared-lightbox .sl-overlay-bg{position:absolute;top:0;left:0;width:100%;height:100%;background:var(--ob-scrim,rgba(0,0,0,.55));backdrop-filter:var(--ob-lb-backdrop,blur(10px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(10px));pointer-events:none}
 .shared-lightbox .lightbox-content{flex-shrink:0;display:flex;flex-direction:row;position:relative;max-width:95vw;overflow:hidden;border-radius:12px;border:var(--ob-lb-border,none);background:var(--ob-well,rgba(32,32,32,0.85));backdrop-filter:var(--ob-lb-backdrop,blur(16px));-webkit-backdrop-filter:var(--ob-lb-backdrop,blur(16px));box-shadow:var(--ob-lb-shadow,0 8px 40px rgba(0,0,0,.5))}
 .shared-lightbox .lightbox-content.lb-flex-col{flex-direction:column}
-.shared-lightbox .lightbox-content{transition:width .25s ease,height .25s ease}
-.shared-lightbox.initial-open .lightbox-content{transition:none}
+/* Frame size is morphed with motion-v (commitContentBox); no CSS width/height transition to double-ease it. */
 .shared-lightbox .lightbox-media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;position:relative;min-height:200px;touch-action:pan-y}
 .shared-lightbox .lightbox-media video{max-width:100%;max-height:100%;display:block;color-scheme:dark}
 .shared-lightbox .lightbox-media img{display:block;user-select:none;-webkit-user-drag:none}
@@ -2153,7 +2256,7 @@ onUnmounted(() => {
 .shared-lightbox .lightbox-content{max-width:100vw;border-radius:0;border:none;flex-direction:column}
 .shared-lightbox .lightbox-toolbar{font-size:12px;padding:4px 8px}
 .shared-lightbox .lightbox-toolbar button{font-size:13px;padding:4px 8px}
-.shared-lightbox .lightbox-close{top:8px;right:8px;width:36px;height:36px}
+.shared-lightbox .lightbox-close{top:8px;right:8px;width:40px;height:40px}
 .lb-nav-zone{display:block}
 }
 
@@ -2282,6 +2385,9 @@ onUnmounted(() => {
   /* The type-ahead retires by itself after 3 s; with no motion asked for, it goes
      in one frame rather than fading. */
   .lb-typeahead{transition:none}
+  .shared-lightbox .lightbox-close{transition:none}
+  .shared-lightbox .lightbox-close:hover,.shared-lightbox .lightbox-close:active{transform:none}
+  .shared-lightbox .lightbox-content{transition:none}
   .shared-lightbox .lightbox-media{transition:background .4s ease,box-shadow .4s ease}
   .shared-lightbox .lightbox-media.nav-fading{opacity:0}
   .shared-lightbox .lightbox-media.nav-fading .zoom-canvas,

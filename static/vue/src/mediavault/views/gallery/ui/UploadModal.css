@@ -69,22 +69,22 @@
 
 .up__icon {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  color: var(--v2c-on-surface-variant);
+  color: var(--ob-muted, var(--v2c-on-surface-variant));
   background: transparent;
-  border: 1px solid color-mix(in srgb, var(--v2c-on-surface) 12%, transparent);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 50%;
   cursor: pointer;
 }
 
 .up__icon:hover {
-  border-color: color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
-  color: var(--v2c-on-surface);
+  color: var(--ob-ink-bright, var(--v2c-on-surface));
+  background: color-mix(in srgb, var(--v2c-on-surface) 8%, transparent);
 }
 
 /* ---------- body ---------- */

@@ -62,6 +62,14 @@ export interface ModalSurfaceOptions {
   panel?: ElementRef
   /** Focus target on open. Falls back to `[autofocus]`, then the first focusable. */
   initialFocus?: () => HTMLElement | null
+  /**
+   * Read live. `true` means a nested modal (e.g. an inline Lightbox rendered
+   * inside this surface) currently owns Escape/Tab, so this surface's keydown
+   * handler must stay out of the way. Open/inert/dialog behaviour is unchanged;
+   * focusin still accepts anything inside `panel` because the nested surface
+   * lives in this subtree.
+   */
+  keysSuspended?: () => boolean
 }
 
 export function useModalSurface(options: ModalSurfaceOptions): void {
@@ -118,6 +126,11 @@ export function useModalSurface(options: ModalSurfaceOptions): void {
 
   function onKeydown(event: KeyboardEvent): void {
     if (!options.open()) return
+    // A nested modal owns Escape and Tab while it is open: closing BOTH the
+    // Lightbox and this dialog on one Escape press is the bug this gate fixes.
+    // The listener stays attached (and the nested surface still never lets
+    // focus leave its own boundary), we only stop handling the keys here.
+    if (options.keysSuspended?.() === true) return
     if (event.key === 'Escape') {
       // Prevents the native `cancel` that would close the dialog behind the
       // owner's back, so the state and the element always land together.

@@ -51,7 +51,7 @@ vi.mock('../mediavault/hooks/useSearch', () => {
  * suite stubs it to assert the integration contract: inline prop, isOpen, data,
  * mediaUrlFn/nameFn/category fns and the close callback. */
 vi.mock('../components/Lightbox.vue', async () => {
-  const { defineComponent, h } = await import('vue')
+  const { defineComponent, h, onMounted, onBeforeUnmount } = await import('vue')
   return {
     default: defineComponent({
       name: 'LightboxStub',
@@ -70,11 +70,22 @@ vi.mock('../components/Lightbox.vue', async () => {
         getTagCategoryNameFn: Function,
         onClose: Function,
       },
-      emits: ['update:isOpen', 'close'],
+      emits: ['update:isOpen', 'update:currentIndex', 'close'],
       setup(props, { emit }) {
+        // Mirror LightboxShell: Escape is consumed by the Lightbox when open.
+        const onKey = (event: KeyboardEvent): void => {
+          if (!props.isOpen || event.key !== 'Escape') return
+          event.preventDefault()
+          emit('update:isOpen', false)
+          emit('close')
+          ;(props.onClose as (() => void) | undefined)?.()
+        }
+        onMounted(() => document.addEventListener('keydown', onKey))
+        onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         return () => {
           const data = (props.data ?? []) as Record<string, any>[]
-          const first = (data[0] ?? null) as Record<string, any> | null
+          const index = typeof props.currentIndex === 'number' ? props.currentIndex : 0
+          const first = (data[index] ?? null) as Record<string, any> | null
           const url = props.mediaUrlFn as ((p: string) => string) | undefined
           const cats = props.getCatListFn as (() => unknown[]) | undefined
           const tagCat = props.getTagCategoryNameFn as ((t: string) => string) | undefined
@@ -89,17 +100,29 @@ vi.mock('../components/Lightbox.vue', async () => {
               'data-inline': props.inline ? 'true' : 'false',
               'data-prefix': props.prefix ?? '',
               'data-count': data.length,
+              'data-index': index,
               'data-path': first?.['path'] ?? '',
               'data-src': first && url ? url(String(first['path'])) : '',
               'data-tags': tags,
               'data-tbc': JSON.stringify(first?.['_tagsByCategory'] ?? {}),
               'data-cats': JSON.stringify(cats ? cats() : []),
               'data-tagcat': firstTag && tagCat ? tagCat(firstTag) : '',
+              'data-width': first?.['width'] ?? '',
+              'data-height': first?.['height'] ?? '',
               'data-tag-panel': props.tagPanel ? 'true' : 'false',
               'data-readonly': props.readonly ? 'true' : 'false',
               'data-arrow-nav': props.arrowNav ? 'true' : 'false',
             },
             [
+              h(
+                'button',
+                {
+                  class: 'lb-stub-next',
+                  type: 'button',
+                  onClick: () => emit('update:currentIndex', index + 1),
+                },
+                'next',
+              ),
               h(
                 'button',
                 {
@@ -144,6 +167,7 @@ const originalFetch = globalThis.fetch
 const originalCreate = URL.createObjectURL
 const originalRevoke = URL.revokeObjectURL
 const originalFileReader = globalThis.FileReader
+const originalImage = globalThis.Image
 
 /** Deterministic `FileReader` double: images become a `data:` URL synchronously. */
 class MockFileReader {
@@ -228,6 +252,7 @@ afterEach(() => {
   URL.createObjectURL = originalCreate
   URL.revokeObjectURL = originalRevoke
   globalThis.FileReader = originalFileReader
+  globalThis.Image = originalImage
   document.body.innerHTML = ''
 })
 
@@ -259,6 +284,17 @@ describe('upload dialog · structure', () => {
     const view = mountModal()
     // No file, no row: the button exists only once a row is picked.
     expect(view.find('[data-testid="upload-copy-tags"]').exists()).toBe(false)
+  })
+
+  it('uses the circular PhXCircle close icon inside a ghost round button', () => {
+    const view = mountModal()
+    const close = view.find('[data-testid="upload-close"]')
+    expect(close.exists()).toBe(true)
+    expect(close.attributes('aria-label')).toBeTruthy()
+    expect(close.find('svg').exists()).toBe(true)
+    const vue = readFileSync(join(UI_DIR, 'UploadModal.vue'), 'utf8')
+    expect(vue).toContain('PhXCircle')
+    expect(vue).not.toMatch(/\bPhX\b/)
   })
 })
 
@@ -399,7 +435,18 @@ describe('upload dialog · wiring', () => {
     expect(body.tags).toBe('alpha,beta')
   })
 
-  it('opens the local preview through the inline real Lightbox with the picked tags', async () => {
+  it('opens the local preview through the inline real Lightbox with the picked tags and dims', async () => {
+    class MockImage {
+      naturalWidth = 640
+      naturalHeight = 480
+      width = 640
+      height = 480
+      onload: (() => void) | null = null
+      set src(_value: string) {
+        this.onload?.()
+      }
+    }
+    globalThis.Image = MockImage as unknown as typeof Image
     const view = mountModal()
     await pickFile(view)
 
@@ -432,6 +479,8 @@ describe('upload dialog · wiring', () => {
     expect(lb.attributes('data-arrow-nav')).toBe('false')
     expect(lb.attributes('data-path')).toContain('__upload_local__/pic.png')
     expect(lb.attributes('data-src')).toBe('data:image/png;base64,eA==')
+    expect(lb.attributes('data-width')).toBe('640')
+    expect(lb.attributes('data-height')).toBe('480')
     expect(lb.attributes('data-tags')).toBe('alpha,beta')
     expect(JSON.parse(lb.attributes('data-tbc') ?? '{}')).toEqual({
       artist: ['alpha'],
@@ -481,6 +530,7 @@ describe('upload dialog · wiring', () => {
     expect(lb.attributes('data-open')).toBe('true')
     expect(lb.attributes('data-inline')).toBe('true')
     expect(lb.attributes('data-prefix')).toBe('up')
+    expect(lb.attributes('data-arrow-nav')).toBe('true')
     expect(lb.attributes('data-path')).toBe('/api/cdn?url=' + encodeURIComponent('https://cdn.donmai.us/original/x.jpg'))
     expect(lb.attributes('data-src')).toBe(lb.attributes('data-path'))
     expect(JSON.parse(lb.attributes('data-tbc') ?? '{}')).toEqual({
@@ -501,6 +551,103 @@ describe('upload dialog · wiring', () => {
     expect(lb.attributes('data-open')).toBe('false')
     expect(row.attributes('aria-pressed')).toBe('true')
     expect(view.find('.up__left [data-testid="upload-handoff"]').exists()).toBe(true)
+  })
+
+  it('moves through all current-page results inside the result Lightbox and updates picked', async () => {
+    const view = mountModal()
+    const s = useSearch() as unknown as {
+      query: { value: string }
+      pageItems: { value: unknown[] }
+    }
+    s.query.value = 'alpha'
+    s.pageItems.value = [
+      {
+        id: 10,
+        _source: 'r34',
+        preview_url: 'https://api-cdn.rule34.xxx/a.jpg',
+        tags: ['one'],
+        tags_by_category: { general: ['one'] },
+        width: 1200,
+        height: 800,
+      },
+      {
+        id: 11,
+        _source: 'r34',
+        preview_url: 'https://api-cdn.rule34.xxx/b.jpg',
+        tags: ['two'],
+        tags_by_category: { artist: ['two'] },
+        width: 900,
+        height: 600,
+      },
+    ]
+    await view.vm.$nextTick()
+
+    const rows = view.findAll('.up__result')
+    expect(rows).toHaveLength(2)
+    await rows[0]!.trigger('click')
+    await flushPromises()
+
+    const lb = view.find('.lb-stub')
+    // All page results are passed; index points at the picked row.
+    expect(lb.attributes('data-count')).toBe('2')
+    expect(lb.attributes('data-index')).toBe('0')
+    expect(lb.attributes('data-path')).toBe('https://api-cdn.rule34.xxx/a.jpg')
+    expect(lb.attributes('data-width')).toBe('1200')
+    expect(lb.attributes('data-height')).toBe('800')
+    expect(lb.attributes('data-arrow-nav')).toBe('true')
+
+    // The Lightbox arrow emits update:currentIndex -> selection and left tags follow.
+    await view.find('.lb-stub-next').trigger('click')
+    await flushPromises()
+    expect(lb.attributes('data-index')).toBe('1')
+    expect(lb.attributes('data-path')).toBe('https://api-cdn.rule34.xxx/b.jpg')
+    expect(view.find('.up__left .up__tags').text()).toContain('two')
+    expect(view.find('.up__left .up__tags').text()).not.toContain('one')
+    const updated = view.findAll('.up__result')
+    expect(updated[0]!.attributes('aria-pressed')).toBe('false')
+    expect(updated[1]!.attributes('aria-pressed')).toBe('true')
+
+    // Closing keeps the last navigated selection.
+    await view.find('.lb-stub-close').trigger('click')
+    await flushPromises()
+    expect(view.findAll('.up__result')[1]!.attributes('aria-pressed')).toBe('true')
+  })
+
+  it('Escape closes ONLY the inline Lightbox first, then the upload modal', async () => {
+    // Open through the real path (closed -> open) so `useModalSurface` binds
+    // its document listeners against an already-mounted dialog.
+    const view = mountModal(false)
+    await view.setProps({ open: true })
+    await flushPromises()
+    await pickFile(view)
+    await view.find('[data-testid="upload-preview"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.lb-stub').attributes('data-open')).toBe('true')
+
+    // Focus inside the inline Lightbox must be accepted by the outer focusin guard.
+    const lbClose = view.find('.lb-stub-close')
+    ;(lbClose.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(lbClose.element)
+
+    // Tab is left to the nested surface while it is open.
+    const tabEv = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(tabEv)
+    expect(tabEv.defaultPrevented).toBe(false)
+
+    // Escape while Lightbox open: ONLY the Lightbox closes, the modal stays open.
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(esc)
+    await flushPromises()
+    expect(esc.defaultPrevented).toBe(true)
+    expect(view.find('.lb-stub').attributes('data-open')).toBe('false')
+    expect(view.emitted('close')).toBeUndefined()
+    expect(view.find('dialog.up').exists()).toBe(true)
+
+    // Escape again, with the Lightbox closed, closes the upload modal.
+    const esc2 = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(esc2)
+    await flushPromises()
+    expect(view.emitted('close')).toHaveLength(1)
   })
 
   it('renders the AI filter as a real checkbox toggle switch and passes it to useSearch', async () => {

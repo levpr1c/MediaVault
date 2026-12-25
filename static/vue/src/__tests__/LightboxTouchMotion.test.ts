@@ -66,6 +66,7 @@ const FILES = [
 
 const iconStubs = {
   PhX: true,
+  PhXCircle: true,
   PhCaretLeft: true,
   PhCaretRight: true,
   PhDownload: true,
@@ -842,6 +843,69 @@ describe('inline mode · renders in place and does not touch history', () => {
     vi.advanceTimersByTime(250)
     await nextTick()
     expect(backSpy).toHaveBeenCalled()
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+})
+
+
+/* ═══════════════════════════════════════════════════════════════
+ * 8 · CLOSE BUTTON (PhXCircle, ghost circle) + INLINE ESCAPE
+ * ═══════════════════════════════════════════════════════════════ */
+describe('close button · circular ghost PhXCircle', () => {
+  it('keeps id/aria and closes; uses PhXCircle with a circular 40px ghost target', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountLb()
+    await nextTick()
+    const btn = wrapper.find('#lbClose')
+    expect(btn.exists()).toBe(true)
+    expect(btn.classes()).toContain('lightbox-close')
+    expect(btn.attributes('aria-label')).toBe('Close lightbox')
+    // Template uses PhXCircle (not the old square PhX).
+    expect(LIGHTBOX_SRC).toMatch(/import\s*\{[^}]*\bPhXCircle\b[^}]*\}\s*from\s*'@phosphor-icons\/vue'/)
+    expect(LIGHTBOX_SRC).toContain('<PhXCircle')
+    expect(LIGHTBOX_SRC).not.toContain('<PhX ')
+    const css = cssBlock('.shared-lightbox .lightbox-close')
+    expect(css).toContain('border-radius:50%')
+    expect(css).toContain('width:40px')
+    expect(css).toContain('height:40px')
+    expect(LIGHTBOX_SRC).toMatch(/\.shared-lightbox \.lightbox-close:hover\{[^}]*transform:scale\(1\.04\)/)
+    expect(LIGHTBOX_SRC).toMatch(/\.shared-lightbox \.lightbox-close:focus-visible\{[^}]*outline:2px solid/)
+
+    await btn.trigger('click')
+    vi.advanceTimersByTime(250)
+    await nextTick()
+    expect(wrapper.emitted('close')).toBeTruthy()
+    expect(wrapper.emitted('update:isOpen')?.[0]).toEqual([false])
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+})
+
+describe('inline Escape · closes only the lightbox and prevents default', () => {
+  it('Shell keydown runs when inline Teleport is disabled, prevents default and closes once', async () => {
+    vi.useFakeTimers()
+    const host = document.createElement('div')
+    host.id = 'inline-esc-host'
+    document.body.appendChild(host)
+    const wrapper = mount(Lightbox, {
+      props: { isOpen: true, currentIndex: 0, data: FILES, inline: true },
+      attachTo: host,
+    })
+    await nextTick()
+    expect(wrapper.find('.shared-lightbox').exists()).toBe(true)
+
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(ev)
+    expect(ev.defaultPrevented, 'Shell Escape preventDefault must work in inline mode').toBe(true)
+    expect(wrapper.emitted('close'), 'close is delayed by the 200ms exit').toBeFalsy()
+
+    vi.advanceTimersByTime(250)
+    await nextTick()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(wrapper.emitted('update:isOpen')?.[0]).toEqual([false])
+    // The outer host (dialog stand-in) is untouched.
+    expect(host.isConnected).toBe(true)
     wrapper.unmount()
     vi.useRealTimers()
   })

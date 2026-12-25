@@ -1873,7 +1873,10 @@ onBeforeUnmount(() => {
   min-height: 24px;
   padding: 0 8px;
   border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 30%, transparent);
-  border-radius: 999px;
+  /* Owner (2026-12-26): the count frame must be the SAME rounded square as the
+     toolbar's `Все` button, not a capsule — one radius (`--radius-sm` / 8px) for
+     every control in the strip. */
+  border-radius: var(--radius-sm, 8px);
   background: color-mix(in srgb, var(--v2c-primary, #6366f1) 8%, transparent);
   color: var(--v2c-on-surface);
   font-size: 11px;

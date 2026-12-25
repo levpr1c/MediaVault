@@ -47,7 +47,7 @@ import {
   PhImageBroken,
   PhMagnifyingGlass,
   PhUploadSimple,
-  PhX,
+  PhXCircle,
 } from '@phosphor-icons/vue'
 
 import i18n from '@/i18n'
@@ -93,6 +93,9 @@ const panelEl = useTemplateRef<HTMLElement>('panel')
 const file = ref<File | null>(null)
 const previewUrl = ref<string>('')
 const previewFailed = ref(false)
+/** Natural dimensions of the staged image, read when the data URL loads. */
+const previewWidth = ref<number>(0)
+const previewHeight = ref<number>(0)
 const uploaded = ref<UploadedFile | null>(null)
 const phase = ref<Phase>('idle')
 const failure = ref<string>('')
@@ -315,6 +318,23 @@ function releasePreview(): void {
   previewIsObjectUrl = false
   previewUrl.value = ''
   previewFailed.value = false
+  previewWidth.value = 0
+  previewHeight.value = 0
+}
+
+function probeImageSize(src: string, token: number): void {
+  if (typeof Image === 'undefined') return
+  const probe = new Image()
+  probe.onload = () => {
+    if (token !== previewToken) return
+    const w = probe.naturalWidth || probe.width
+    const h = probe.naturalHeight || probe.height
+    if (w > 0 && h > 0) {
+      previewWidth.value = w
+      previewHeight.value = h
+    }
+  }
+  probe.src = src
 }
 
 const previewKind = computed<'image' | 'video' | 'other'>(() => {
@@ -354,6 +374,7 @@ function stageFile(chosen: File): void {
     if (token !== previewToken) return
     if (typeof reader.result === 'string') {
       previewUrl.value = reader.result
+      probeImageSize(reader.result, token)
     } else {
       previewFailed.value = true
     }
@@ -439,16 +460,47 @@ interface LightboxUploadFile extends LightboxFile {
   _tagsByCategory?: Record<string, string[]>
 }
 
+/** Map one search result to the LightboxFile the viewer consumes. */
+function resultToLightboxItem(row: CsResultWithSource): LightboxUploadFile {
+  const path = proxiedCdnUrl(
+    row.file_url || row.sample_url || row.preview_url || row.thumbnail || '',
+  )
+  return {
+    path,
+    name: labelOf(row),
+    _displayName: labelOf(row),
+    _source: row._source,
+    _sourceSite: sourceLabelOf(row),
+    tags: tagsOf(row).join(','),
+    _tagsByCategory: row.tags_by_category ?? {},
+    width: typeof row.width === 'number' ? row.width : undefined,
+    height: typeof row.height === 'number' ? row.height : undefined,
+  }
+}
+
 /** Category → tags currently previewed in the Lightbox. */
 const lightboxTagsByCategory = computed<Record<string, string[]>>(() => {
   if (lightboxKind.value === 'local') return pickedTagsByCategory() ?? {}
   return picked.value?.tags_by_category ?? {}
 })
 
+/** Index of the picked row inside the current page's Lightbox data. */
+const lightboxIndex = computed<number>(() => {
+  if (lightboxKind.value !== 'result') return 0
+  const row = picked.value
+  if (row === null) return 0
+  const idx = pageItems.value.findIndex(
+    (item) => item._source === row._source && item.id === row.id,
+  )
+  return idx >= 0 ? idx : 0
+})
+
 const lightboxData = computed<LightboxUploadFile[]>(() => {
   if (lightboxKind.value === 'local') {
     if (!file.value && !uploaded.value) return []
     const tbc = pickedTagsByCategory() ?? {}
+    const width = previewWidth.value || uploaded.value?.width || undefined
+    const height = previewHeight.value || uploaded.value?.height || undefined
     return [
       {
         path: `${LOCAL_UPLOAD_PATH}/${displayName.value || 'file'}`,
@@ -456,28 +508,19 @@ const lightboxData = computed<LightboxUploadFile[]>(() => {
         _displayName: displayName.value,
         tags: pickedTags.value.join(','),
         _tagsByCategory: tbc,
+        width,
+        height,
         // A file the owner staged themselves opens uncovered (only explicit
         // library rows get the SFW plate).
         rating: 'general',
       },
     ]
   }
-  const row = picked.value
-  if (row === null) return []
-  const path = proxiedCdnUrl(
-    row.file_url || row.sample_url || row.preview_url || row.thumbnail || '',
-  )
-  return [
-    {
-      path,
-      name: labelOf(row),
-      _displayName: labelOf(row),
-      _source: row._source,
-      _sourceSite: sourceLabelOf(row),
-      tags: tagsOf(row).join(','),
-      _tagsByCategory: row.tags_by_category ?? {},
-    },
-  ]
+  // Results: the WHOLE current page is the Lightbox dataset so arrows move
+  // between result cards; at least one item exists once a row is picked.
+  const items = pageItems.value.map(resultToLightboxItem)
+  if (items.length > 0) return items
+  return picked.value !== null ? [resultToLightboxItem(picked.value)] : []
 })
 
 function lightboxMediaUrl(path: string): string {
@@ -512,9 +555,19 @@ function openPreview(): void {
 
 function onResultClick(row: CsResultWithSource): void {
   if (isPicked(row) && lightboxOpen.value) return
+  if (!isPicked(row)) copied.value = false
   picked.value = row
   lightboxKind.value = 'result'
   lightboxOpen.value = true
+}
+
+/** Arrow navigation inside the result Lightbox updates the selection. */
+function onLightboxIndexUpdate(index: number): void {
+  if (lightboxKind.value !== 'result') return
+  const row = pageItems.value[index]
+  if (!row) return
+  if (!isPicked(row)) copied.value = false
+  picked.value = row
 }
 
 function closeLightbox(): void {
@@ -580,6 +633,15 @@ function onDialogClose(): void {
   if (props.open) emit('close')
 }
 
+/** Native `<dialog>` Esc cancel: never let it close past the Lightbox. */
+function onDialogCancel(): void {
+  if (lightboxOpen.value) {
+    closeLightbox()
+    return
+  }
+  closeModal()
+}
+
 function onBackdrop(event: MouseEvent): void {
   if (event.target === rootEl.value) closeModal()
 }
@@ -589,6 +651,9 @@ useModalSurface({
   close: closeModal,
   root: rootEl,
   panel: panelEl,
+  // The inline Lightbox is a nested modal: while it is open it owns Escape and
+  // Tab, so one Esc closes only the Lightbox and a second closes this dialog.
+  keysSuspended: () => lightboxOpen.value,
 })
 
 watch(
@@ -614,6 +679,7 @@ onBeforeUnmount(() => {
     class="up"
     aria-labelledby="up-title"
     :data-motion="reduceMotion ? 'reduce' : undefined"
+    @cancel.prevent="onDialogCancel"
     @close="onDialogClose"
     @click="onBackdrop"
   >
@@ -627,7 +693,7 @@ onBeforeUnmount(() => {
           :aria-label="t('mv.gallery.sidebarClose')"
           @click="closeModal"
         >
-          <PhX :size="18" aria-hidden="true" focusable="false" />
+          <PhXCircle :size="24" aria-hidden="true" focusable="false" />
         </button>
       </div>
 
@@ -855,20 +921,21 @@ onBeforeUnmount(() => {
            history), so the overlay paints above the top-layer dialog. -->
       <Lightbox
         v-if="open"
-        v-bind="{ inline: true }"
+        :inline="true"
         :is-open="lightboxOpen"
-        :current-index="0"
+        :current-index="lightboxIndex"
         :data="lightboxData"
         prefix="up"
         :tag-panel="true"
         :readonly="true"
-        :arrow-nav="false"
+        :arrow-nav="lightboxKind === 'result'"
         :media-url-fn="lightboxMediaUrl"
         :name-fn="lightboxName"
         :get-cat-list-fn="lightboxCatList"
         :get-tag-category-name-fn="lightboxTagCategory"
         :on-close="closeLightbox"
         @update:is-open="onLightboxOpenUpdate"
+        @update:current-index="onLightboxIndexUpdate"
         @close="closeLightbox"
       />
     </div>

@@ -35,6 +35,7 @@ const mockFiles = [
 /* ───── Phosphor icon stubs (exact names from template) ───── */
 const iconStubs = {
   PhX: true,
+  PhXCircle: true,
   PhCaretLeft: true,
   PhCaretRight: true,
   PhDownload: true,

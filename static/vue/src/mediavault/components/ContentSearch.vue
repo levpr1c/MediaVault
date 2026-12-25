@@ -1104,9 +1104,13 @@ watch(pageItems, (next) => {
   max-width: 1200px;
   margin: 0 auto;
   padding: 16px;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+  /* DIAGNOSIS (2026-12-26): this used to be its own `overflow-y: auto` box.
+     Its height is content-driven, so an absolutely positioned autocomplete
+     dropdown was CLIPPED at the box's bottom edge whenever a search had no
+     result cards yet — and magically unclipped once results made the box taller.
+     `.mv-main` is the one desktop scroll container (the phone block below already
+     relied on that), so the search container must stay `overflow: visible`. */
+  overflow: visible;
 }
 
 /* ── NHentai Warning ── */
@@ -1242,7 +1246,6 @@ watch(pageItems, (next) => {
 @media (max-width: 599.98px) {
   .cs-container {
     padding: 10px 12px 24px;
-    overflow-y: visible;
   }
 
   .cs-empty {

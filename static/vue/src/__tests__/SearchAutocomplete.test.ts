@@ -152,3 +152,18 @@ describe('ContentSearchSearchBar autocomplete dropdown', () => {
     expect(SEARCH_CSS).toContain('var(--ob-raise)')
   })
 })
+
+
+describe('Search autocomplete — clipping diagnosis', () => {
+  it('the search container never clips the absolute dropdown (overflow visible)', () => {
+    const src = readFileSync(
+      join(process.cwd(), 'src/mediavault/components/ContentSearch.vue'),
+      'utf8',
+    )
+    const container = cssBlock(src, '.cs-container')
+    // Previously `overflow-y: auto` on this content-height box clipped the
+    // dropdown until result cards made it tall. `.mv-main` is the scroller.
+    expect(declaration(container, 'overflow')).toBe('visible')
+    expect(container).not.toContain('overflow-y: auto')
+  })
+})

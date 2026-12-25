@@ -69,7 +69,7 @@
  * `ContentSearch.test.ts`, which mounts bare.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { PhArrowClockwise, PhX } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhXCircle } from '@phosphor-icons/vue'
 import i18n from '@/i18n'
 import { hasPerm } from '@/shared/perms'
 import { isSfwMasked, revealFile } from '@/shared/sfw'
@@ -344,6 +344,21 @@ function stateTitle(state: string): string {
   return key ? tOr(key, stateLabel(state)) : stateLabel(state)
 }
 
+/** Open the clicked sample in the app's one Lightbox, paging across this pile. */
+function openItem(index: number, item: SampleItem | UntaggedItem): void {
+  const items = shown.value.map((entry) => ({
+    path: entry.path,
+    name: entry.name,
+    tags: 'tags' in entry ? entry.tags : '',
+    width: entry.width,
+    height: entry.height,
+  }))
+  const at = Math.max(0, Math.min(index, items.length - 1))
+  if (at !== index) return
+  void item
+  window.Lb?.open(at, items, { prefix: 'ss', tagPanel: false, arrowNav: true })
+}
+
 function thumbUrl(path: string): string {
   return `/api/thumbnail?path=${encodeURIComponent(path)}`
 }
@@ -499,7 +514,7 @@ onUnmounted(() => {
         data-testid="samples-close"
         @click="close"
       >
-        <PhX :size="16" weight="bold" />
+        <PhXCircle :size="20" weight="regular" aria-hidden="true" focusable="false" />
       </button>
     </header>
 
@@ -546,7 +561,7 @@ onUnmounted(() => {
       @wheel="onStripWheel"
     >
       <li
-        v-for="item in shown"
+        v-for="(item, index) in shown"
         :key="item.path"
         class="ss-item"
         :data-path="item.path"
@@ -555,15 +570,24 @@ onUnmounted(() => {
         :style="itemAspectStyle(item)"
       >
         <div :class="itemAspectClass(item)">
-          <img
-            :src="thumbUrl(item.path)"
-            :width="naturalWidth(item)"
-            :height="naturalHeight(item)"
-            :alt="''"
-            loading="lazy"
-            decoding="async"
-            @error="hideBroken"
-          />
+          <button
+            type="button"
+            class="ss-open"
+            data-testid="samples-open-item"
+            :aria-label="item.name"
+            :title="item.name"
+            @click="openItem(index, item)"
+          >
+            <img
+              :src="thumbUrl(item.path)"
+              :width="naturalWidth(item)"
+              :height="naturalHeight(item)"
+              :alt="''"
+              loading="lazy"
+              decoding="async"
+              @error="hideBroken"
+            />
+          </button>
           <!--
             The reveal is a REAL button over the picture, and it only exists
             while the picture is masked — no dead control once it is lifted.
@@ -717,22 +741,22 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  border: 1px solid var(--ob-rule, var(--border, #333));
-  border-radius: var(--radius-sm, 8px);
+  border: 1px solid transparent;
+  border-radius: 50%;
   background: transparent;
   color: var(--ob-muted, var(--text2, #999));
   cursor: pointer;
   transition:
     color 140ms ease-out,
-    border-color 140ms ease-out;
+    background-color 140ms ease-out;
 }
 
 .ss-close:hover {
-  color: var(--ob-ink, var(--text, #e0e0e0));
-  border-color: var(--ob-muted, var(--border-light, #555));
+  color: var(--ob-ink-bright, var(--text, #e0e0e0));
+  background: var(--ob-raise, var(--surface2, #2a2a2a));
 }
 
 .ss-close:focus-visible {
@@ -812,6 +836,22 @@ onUnmounted(() => {
   height: 100%;
 }
 
+.ss-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  color: inherit;
+}
+
+.ss-open:focus-visible {
+  outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
+  outline-offset: -2px;
+}
+
 .ss-reveal {
   position: absolute;
   inset: 0;
@@ -841,10 +881,12 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 }
 
 .ss-caption {
+  /* Name on its own line on the LEFT, badge beneath it on the LEFT (owner's
+     footnote-style fallback) so the filename keeps the full image width. */
   display: flex;
+  flex-direction: column;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   width: 100%;
   margin-top: 8px;
 }
@@ -852,8 +894,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 .ss-name {
   /* Owner: file names must be clear/crisp, in the app's own body face (Medeo
      Sans) — not a dim 11px ellipsis. Two wrapped lines, high-contrast ink. */
-  flex: 1 1 auto;
-  min-width: 0;
+  width: 100%;
   margin: 0;
   font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 12px;
@@ -875,6 +916,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   flex: 0 0 auto;
   display: inline-block;
   align-self: flex-start;
+  margin: 0;
   padding: 1px 6px;
   border-radius: var(--radius-chip, 4px);
   background: var(--ob-raise, var(--surface2, #2a2a2a));

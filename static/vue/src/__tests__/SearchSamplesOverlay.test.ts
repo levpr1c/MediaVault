@@ -786,3 +786,28 @@ describe('SearchSamplesOverlay — natural aspect strip cards', () => {
     wrapper.unmount()
   })
 })
+
+
+describe('SearchSamplesOverlay — click opens the app Lightbox', () => {
+  it('opens the clicked preview at its index with the pile as navigation data', async () => {
+    stubApi({ [SAMPLES_URL]: () => json(SAMPLES_PAYLOAD) })
+    const open = vi.fn()
+    ;(window as unknown as { Lb?: unknown }).Lb = { open, close: vi.fn() }
+    const wrapper = mountOverlay()
+    await flushPromises()
+
+    const thumbs = wrapper.findAll('[data-testid="samples-open-item"]')
+    expect(thumbs).toHaveLength(2)
+    await thumbs[1]!.trigger('click')
+
+    expect(open).toHaveBeenCalledTimes(1)
+    const [index, items, opts] = open.mock.calls[0]! as [number, Array<{ path: string; name: string }>, Record<string, unknown>]
+    expect(index).toBe(1)
+    expect(items.map((i) => i.path)).toEqual(SAMPLE_ITEMS.map((i) => i.path))
+    expect(items[1]!.name).toBe(SAMPLE_ITEMS[1]!.name)
+    expect(opts).toMatchObject({ prefix: 'ss', tagPanel: false, arrowNav: true })
+
+    wrapper.unmount()
+    delete (window as unknown as { Lb?: unknown }).Lb
+  })
+})

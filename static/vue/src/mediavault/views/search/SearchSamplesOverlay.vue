@@ -891,9 +891,9 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  flex: 1 1 140px;
+  flex: 1 1 130px;
   min-width: 0;
-  max-width: 220px;
+  max-width: 160px;
   margin-top: 0;
 }
 
@@ -910,9 +910,9 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   color: var(--ob-ink-bright, var(--text, #f2f4f6));
   overflow-wrap: anywhere;
   display: -webkit-box;
-  /* Long sample names wrap up to 4 lines instead of truncating at 2, so the
-     text column can stay narrow and the card saves horizontal room. */
-  -webkit-line-clamp: 4;
+  /* Long sample names wrap up to 6 lines in a narrow column so the card saves
+     horizontal room; only absurdly long names get clamped. */
+  -webkit-line-clamp: 6;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }

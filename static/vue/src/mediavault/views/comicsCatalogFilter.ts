@@ -46,16 +46,42 @@ export const CATALOG_SORTS: readonly CatalogSort[] = ['newest', 'oldest', 'title
 export const CATALOG_LANGUAGES: readonly CatalogLanguage[] = ['all', 'russian', 'english', 'other']
 
 /**
- * How many covers one page holds.
+ * Rows one page holds. The page size is `rows × active columns`, so every page
+ * BEFORE the last is made of complete rows — the owner's rule: «если имеется
+ * первая страница, значит, есть и вторая… предыдущая страница должна
+ * полностью забита быть». Only the true last page may end with a short row
+ * (cards keep their fixed column width and are NOT stretched).
  *
  * The old 24 was chosen for a 180px auto-fill grid and left wide monitors with a
- * half-empty screen (owner: «показывает только 24 файла — неправильно»). 60 is
- * six full rows on the widest 21:9 target (10 columns) and still 7–12 rows on
- * 16:9 / 4:3, so the grid fills the viewport while the pager stays meaningful.
- * Column counts themselves are purely CSS (`--cc-cols` media queries), so this
- * fixed page size does not need a viewport read in JS.
+ * half-empty screen. 10 rows keeps 60 on a 6-column wall and 70 on 16:9's 7.
  */
-export const CATALOG_PAGE_SIZE = 60
+export const CATALOG_ROWS_PER_PAGE = 10
+
+/** Column queries mirrored from the CSS media queries in `ComicsCatalogView.vue`. */
+export const CATALOG_COLUMN_QUERIES: readonly { readonly cols: number; readonly query: string }[] = [
+  { cols: 10, query: '(min-width: 1100px) and (min-aspect-ratio: 21/9)' },
+  { cols: 8, query: '(min-width: 1100px) and (min-aspect-ratio: 18/9)' },
+  { cols: 7, query: '(min-width: 1100px) and (min-aspect-ratio: 16/9)' },
+  { cols: 6, query: '(min-width: 1100px) and (min-aspect-ratio: 16/10)' },
+  { cols: 5, query: '(min-width: 1100px)' },
+  { cols: 4, query: '(min-width: 768px)' },
+  { cols: 3, query: '(min-width: 600px)' },
+]
+
+export const CATALOG_BASE_COLUMNS = 2
+
+/** Target columns for the current viewport, using the CSS queries above. */
+export function columnsForMedia(matches: (query: string) => boolean): number {
+  for (const entry of CATALOG_COLUMN_QUERIES) {
+    if (matches(entry.query)) return entry.cols
+  }
+  return CATALOG_BASE_COLUMNS
+}
+
+/** Covers on one full page at `columns` (always a whole number of rows). */
+export function catalogPageSize(columns: number): number {
+  return Math.max(1, Math.trunc(columns)) * CATALOG_ROWS_PER_PAGE
+}
 
 export function isCatalogSort(value: unknown): value is CatalogSort {
   return CATALOG_SORTS.includes(value as CatalogSort)

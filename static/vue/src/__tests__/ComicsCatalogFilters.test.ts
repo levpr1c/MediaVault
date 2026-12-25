@@ -7,7 +7,10 @@ import i18n from '../i18n'
 import ComicsCatalogView from '../mediavault/views/ComicsCatalogView.vue'
 import { createMediaVaultRouter } from '../mediavault/router'
 import {
-  CATALOG_PAGE_SIZE,
+  CATALOG_COLUMN_QUERIES,
+  CATALOG_ROWS_PER_PAGE,
+  catalogPageSize,
+  columnsForMedia,
   CATALOG_PREFS_KEY,
   comicLanguage,
   defaultCatalogPrefs,
@@ -266,7 +269,11 @@ describe('ComicsCatalogView — the title filter', () => {
 
   it('narrows the grid and the pager describes the FILTERED set', async () => {
     const wrapper = await mountCatalog(fetchMock(many(180)))
-    expect(wrapper.findAll('.cc-card')).toHaveLength(CATALOG_PAGE_SIZE)
+    // happy-dom reports a 1024px-wide viewport → 4 columns × 10 rows = 40.
+    expect(wrapper.findAll('.cc-card')).toHaveLength(catalogPageSize(4))
+    // The grid's columns stay fixed at the breakpoint's target (4) — no ragged
+    // page gets its own narrow column count.
+    expect((wrapper.find('.cc-grid').element as HTMLElement).style.getPropertyValue('--cc-cols')).toBe('4')
     expect(wrapper.findAll('.cc-pagination')).toHaveLength(2)
 
     await wrapper.find('.cc-search-input').setValue('Comic 15')
@@ -481,8 +488,8 @@ describe('ComicsCatalogView — the jump field', () => {
     await flushPromises()
 
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('4')
-    // 60 per page: page 4 starts at Comic 181.
-    expect(wrapper.findAll('.cc-card-title')[0]!.text()).toBe('Comic 181')
+    // 40 per page at 4 columns: page 4 starts at Comic 121.
+    expect(wrapper.findAll('.cc-card-title')[0]!.text()).toBe('Comic 121')
     wrapper.unmount()
   })
 
@@ -493,14 +500,14 @@ describe('ComicsCatalogView — the jump field', () => {
     await typeInto(field, '999')
     await field.trigger('change')
     await flushPromises()
-    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('2')
-    expect((field.element as HTMLInputElement).value).toBe('2')
+    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('3')
+    expect((field.element as HTMLInputElement).value).toBe('3')
 
     await typeInto(field, '0')
     await field.trigger('change')
     await flushPromises()
-    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('2')
-    expect((field.element as HTMLInputElement).value).toBe('2')
+    expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('3')
+    expect((field.element as HTMLInputElement).value).toBe('3')
     wrapper.unmount()
   })
 
@@ -519,7 +526,8 @@ describe('ComicsCatalogView — the jump field', () => {
   })
 
   it('the double chevrons step ten pages and clamp at the ends', async () => {
-    const wrapper = await mountCatalog(fetchMock(many(900)))
+    // 600 / 40 = 15 pages — the same clamp target the test was written around.
+    const wrapper = await mountCatalog(fetchMock(many(600)))
     await open(wrapper)
 
     await wrapper.find('[data-testid="catalog-pager-below"] [data-testid="catalog-page-jump-forward"]').trigger('click')
@@ -549,8 +557,8 @@ describe('ComicsCatalogView — one rule for both pagers', () => {
     await flushPromises()
     expect(wrapper.find('.cc-pagination__num[aria-current="page"]').text()).toBe('3')
 
-    // 90 rows left (2 pages of 60), so the pager still exists — the reset is not
-    // the clamp in disguise.
+    // 90 rows left (3 pages of 40 at this viewport), so the pager still exists —
+    // the reset is not the clamp in disguise.
     await wrapper.find('.cc-search-input').setValue('Alpha')
     await flushPromises()
 
@@ -598,13 +606,27 @@ describe('ComicsCatalogView — responsive columns contract', () => {
     return match ? Number(match[1]) : null
   }
 
-  it('wall uses flex columns sized from --cc-cols, never auto-fill or a JS viewport read', () => {
-    // Flex (not grid) + flex-grow: an incomplete last row stretches to the
-    // full width instead of leaving an empty hole on the right.
-    expect(css).toMatch(/\.cc-grid\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/)
-    expect(css).toMatch(/\.cc-card\s*\{[^}]*flex:\s*1\s+1\s+calc\(\(100% - \(var\(--cc-cols\) - 1\) \* var\(--cc-gap\)\) \/ var\(--cc-cols\)\)/)
+  it('wall uses grid columns sized from --cc-cols, never auto-fill or a JS viewport read', () => {
+    expect(css).toContain('grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr))')
     expect(css).not.toContain('auto-fill')
     expect(css).not.toMatch(/innerWidth|innerHeight/)
+    // The JS page-size helper mirrors every CSS column query verbatim.
+    const filterSource = readFileSync('src/mediavault/views/comicsCatalogFilter.ts', 'utf8')
+    for (const entry of CATALOG_COLUMN_QUERIES) {
+      expect(filterSource).toContain(`'${entry.query}'`)
+      expect(css).toContain(entry.query)
+    }
+  })
+
+  it('sizes pages as rows × columns so pages before the last are fully packed', () => {
+    expect(catalogPageSize(7)).toBe(7 * CATALOG_ROWS_PER_PAGE)
+    expect(columnsForMedia(() => false)).toBe(2)
+    expect(columnsForMedia((q) => q.includes('21/9'))).toBe(10)
+    expect(columnsForMedia((q) => q.includes('16/9'))).toBe(7)
+    // Every non-final page size is an exact multiple of the fixed columns.
+    for (const cols of [2, 3, 4, 5, 6, 7, 8, 10]) {
+      expect(catalogPageSize(cols) % cols).toBe(0)
+    }
   })
 
   it('gives 7 columns on 16:9, 8 on 18:9, 10 on 21:9 and 4–5 on 4:3', () => {

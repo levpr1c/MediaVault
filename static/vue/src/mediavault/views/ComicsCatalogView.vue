@@ -27,13 +27,16 @@
  * Filtering and ordering are client-side over the whole array the endpoint
  * already returns; the pager counts the FILTERED set (`comicsCatalogFilter.ts`).
  *
- * ── 60 PER PAGE + RESPONSIVE COLUMNS ────────────────────────────────────────
- * The owner reported that 24 covers per page was wrong on a wide monitor. The
- * page size is now 60 (`CATALOG_PAGE_SIZE`) and the grid's column count is
- * deterministic CSS (`--cc-cols`):
+ * ── ROWS × COLUMNS + FIXED RESPONSIVE COLUMNS ───────────────────────────────
+ * The owner reported that 24 covers per page was wrong on a wide monitor and
+ * fixed the page rule: every page before the last must be completely packed
+ * with full rows; only the last page may end with a short row (never stretched).
+ * A page is therefore 10 rows × the viewport's FIXED columns
+ * (`catalogPageSize`). Columns:
  *   2 (phone) → 3 (small tablet) → 4 (tablet/4:3 1024) → 5 (4:3 ≥1100 /
  *   16:10) → 6 (16:10) → 7 (16:9) → 8 (18:9) → 10 (21:9), using width +
- *   min-aspect-ratio media queries. No JS viewport-width read anywhere.
+ *   min-aspect-ratio media queries mirrored in `CATALOG_COLUMN_QUERIES`. No JS
+ *   viewport-width (`innerWidth`) read anywhere.
  *
  * ── THE WALL'S LANGUAGE, NOT A SECOND PRODUCT ──────────────────────────────
  * Chrome, cards, pager and empty states follow the gallery's Obsidian branch:
@@ -70,7 +73,9 @@ import { scrollSourceOf } from '../views/gallery/ui/scroll-container'
 import ComicsCatalogPager from './ComicsCatalogPager.vue'
 import CatalogDropdown from './CatalogDropdown.vue'
 import {
-  CATALOG_PAGE_SIZE,
+  CATALOG_COLUMN_QUERIES,
+  catalogPageSize,
+  columnsForMedia,
   comicLanguage,
   filterComics,
   isCatalogLanguage,
@@ -223,7 +228,18 @@ onUnmounted(() => {
  * `{v: 1, sort, language}` — version guard wholesale, field guard per field —
  * and it lives in the pure module, never in the gallery's store.
  */
-const PER_PAGE = CATALOG_PAGE_SIZE
+/* Target columns mirror the CSS media queries so the page slice is rows × cols:
+   every non-final page is fully packed with complete rows. Columns themselves
+   stay FIXED per breakpoint; the last page may end with a short row and its
+   cards keep the same width (no stretching). */
+const targetColumns = ref<number>(
+  columnsForMedia((q) =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(q).matches
+      : false,
+  ),
+)
+const pageSize = computed(() => catalogPageSize(targetColumns.value))
 const page = ref(1)
 
 const storedPrefs = readCatalogPrefs()
@@ -257,10 +273,14 @@ const filteredComics = computed(() =>
   filterComics(store.comics, titleQuery.value, languageFilter.value),
 )
 const orderedComics = computed(() => sortComics(filteredComics.value, sortMode.value))
-const pageCount = computed(() => Math.max(1, Math.ceil(orderedComics.value.length / PER_PAGE)))
-const pagedComics = computed(() =>
-  orderedComics.value.slice((page.value - 1) * PER_PAGE, page.value * PER_PAGE),
+const pageCount = computed(() =>
+  Math.max(1, Math.ceil(orderedComics.value.length / pageSize.value)),
 )
+const pagedComics = computed(() =>
+  orderedComics.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+)
+const gridColumns = computed(() => targetColumns.value)
+const skeletonColumns = computed(() => targetColumns.value)
 
 /**
  * The heading's readout. Unfiltered it is the collection's own size, because that is
@@ -350,6 +370,22 @@ watch(pageCount, (total) => {
   if (page.value > total) page.value = total
 })
 
+/* The viewport's column count can change (resize / monitor switch): the page
+   size follows, so start over rather than land halfway through a different
+   slice of the catalogue. */
+watch(targetColumns, () => {
+  page.value = 1
+})
+
+let columnMedia: MediaQueryList[] = []
+
+function syncTargetColumns(): void {
+  targetColumns.value = columnsForMedia((q) => {
+    const list = columnMedia.find((mql) => mql.media === q)
+    return list?.matches === true
+  })
+}
+
 /* The two persisted settings, written through the same guarded envelope they are read
    with — a private-mode browser simply loses them for the session. */
 watch([languageFilter, sortMode], () => {
@@ -415,6 +451,11 @@ async function load(): Promise<void> {
    cascade in `mediavault/style.css` repaints the pager too. */
 onMounted(() => {
   document.documentElement.dataset.gvTheme = 'obsidian'
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    columnMedia = CATALOG_COLUMN_QUERIES.map((entry) => window.matchMedia(entry.query))
+    for (const list of columnMedia) list.addEventListener?.('change', syncTargetColumns)
+    syncTargetColumns()
+  }
   void ensureCardStyle()
   if (store.comics.length === 0 && !store.loading && !store.error) {
     void load()
@@ -422,6 +463,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  for (const list of columnMedia) list.removeEventListener?.('change', syncTargetColumns)
+  columnMedia = []
   delete document.documentElement.dataset.gvTheme
 })
 </script>
@@ -544,7 +587,7 @@ onBeforeUnmount(() => {
 
       <!-- ── Загрузка: a skeleton on the cards' own geometry ── -->
       <div v-if="store.loading && store.comics.length === 0" class="cc-state" aria-busy="true">
-        <div class="cc-grid cc-grid--skeleton">
+        <div class="cc-grid cc-grid--skeleton" :style="{ '--cc-cols': skeletonColumns }">
           <div v-for="i in 12" :key="i" class="cc-card cc-card--skeleton">
             <div class="cc-cover cc-cover--skeleton" />
             <div class="cc-card-body">
@@ -595,7 +638,7 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <div class="cc-grid">
+        <div class="cc-grid" :style="{ '--cc-cols': gridColumns }">
           <article
             v-for="comic in pagedComics"
             :key="comic.id"
@@ -915,22 +958,20 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-/* ─── The row-filling wall ───
-   Deterministic columns from the viewport's WIDTH + ASPECT RATIO, never
+/* ─── The wall ───
+   Deterministic FIXED columns from the viewport's WIDTH + ASPECT RATIO, never
    auto-fill and never a JS viewport-width read. Base is the phone; the media
    queries below widen: 16:9 → 7, 18:9 → 8, 21:9 → 10, 4:3 → 4–5.
 
-   Flex rather than Grid so an incomplete last row (e.g. 11 comics in a
-   7-column wall) STRETCHES to the full width instead of leaving an empty
-   hole on the right. Every card's basis is exactly one column; a full row
-   fills 100% on its own, and whichever row is short has its cards grow
-   equally. */
+   The same queries live in `comicsCatalogFilter.ts` (`CATALOG_COLUMN_QUERIES`)
+   only to size a page as rows × columns, so every page before the last is
+   completely packed with full rows; the last page keeps these same fixed
+   columns and cards (its final row is intentionally short, not stretched). */
 .cc-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--cc-gap);
+  display: grid;
   --cc-cols: 2;
-  --cc-gap: 12px;
+  grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr));
+  gap: 12px;
 }
 
 @media (min-width: 600px) {
@@ -989,8 +1030,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* One column exactly; flex-grow fills an incomplete last row. */
-  flex: 1 1 calc((100% - (var(--cc-cols) - 1) * var(--cc-gap)) / var(--cc-cols));
   border: none;
   outline: 1px solid var(--ob-rule, #3b3f46);
   outline-offset: -1px;
@@ -1337,7 +1376,7 @@ onBeforeUnmount(() => {
   }
 
   .cc-grid {
-    --cc-gap: 8px;
+    gap: 8px;
   }
 
   .cc-empty__action {

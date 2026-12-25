@@ -598,8 +598,11 @@ describe('ComicsCatalogView — responsive columns contract', () => {
     return match ? Number(match[1]) : null
   }
 
-  it('grid uses a CSS-variable repeat, never auto-fill or a JS viewport read', () => {
-    expect(css).toContain('grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr))')
+  it('wall uses flex columns sized from --cc-cols, never auto-fill or a JS viewport read', () => {
+    // Flex (not grid) + flex-grow: an incomplete last row stretches to the
+    // full width instead of leaving an empty hole on the right.
+    expect(css).toMatch(/\.cc-grid\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/)
+    expect(css).toMatch(/\.cc-card\s*\{[^}]*flex:\s*1\s+1\s+calc\(\(100% - \(var\(--cc-cols\) - 1\) \* var\(--cc-gap\)\) \/ var\(--cc-cols\)\)/)
     expect(css).not.toContain('auto-fill')
     expect(css).not.toMatch(/innerWidth|innerHeight/)
   })

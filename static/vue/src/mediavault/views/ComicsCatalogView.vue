@@ -915,15 +915,22 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-/* ─── The grid ───
+/* ─── The row-filling wall ───
    Deterministic columns from the viewport's WIDTH + ASPECT RATIO, never
    auto-fill and never a JS viewport-width read. Base is the phone; the media
-   queries below widen: 16:9 → 7, 18:9 → 8, 21:9 → 10, 4:3 → 4–5. */
+   queries below widen: 16:9 → 7, 18:9 → 8, 21:9 → 10, 4:3 → 4–5.
+
+   Flex rather than Grid so an incomplete last row (e.g. 11 comics in a
+   7-column wall) STRETCHES to the full width instead of leaving an empty
+   hole on the right. Every card's basis is exactly one column; a full row
+   fills 100% on its own, and whichever row is short has its cards grow
+   equally. */
 .cc-grid {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cc-gap);
   --cc-cols: 2;
-  grid-template-columns: repeat(var(--cc-cols), minmax(0, 1fr));
-  gap: 12px;
+  --cc-gap: 12px;
 }
 
 @media (min-width: 600px) {
@@ -982,6 +989,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* One column exactly; flex-grow fills an incomplete last row. */
+  flex: 1 1 calc((100% - (var(--cc-cols) - 1) * var(--cc-gap)) / var(--cc-cols));
   border: none;
   outline: 1px solid var(--ob-rule, #3b3f46);
   outline-offset: -1px;
@@ -1328,7 +1337,7 @@ onBeforeUnmount(() => {
   }
 
   .cc-grid {
-    gap: 8px;
+    --cc-gap: 8px;
   }
 
   .cc-empty__action {

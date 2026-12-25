@@ -793,11 +793,16 @@ onUnmounted(() => {
   position: relative;
   flex: 0 0 auto;
   width: auto;
-  max-width: 340px;
+  max-width: 540px;
   margin: 0;
+  padding: 12px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row-reverse;
   align-items: center;
+  gap: 12px;
+  border: 1px solid var(--ob-rule, var(--border, #333));
+  border-radius: var(--radius-md, 12px);
+  background: var(--ob-well, var(--surface, #1e1e1e));
 }
 
 /* Natural aspect on both piles: fixed 176px strip height, width from the
@@ -881,14 +886,15 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 }
 
 .ss-caption {
-  /* Name on its own line on the LEFT, badge beneath it on the LEFT (owner's
-     footnote-style fallback) so the filename keeps the full image width. */
+  /* Horizontal card: text column on the LEFT — filename first, badge under it. */
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  width: 100%;
-  margin-top: 8px;
+  gap: 8px;
+  flex: 1 1 150px;
+  min-width: 0;
+  max-width: 240px;
+  margin-top: 0;
 }
 
 .ss-name {
@@ -897,7 +903,7 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   width: 100%;
   margin: 0;
   font-family: var(--font, 'Medeo Sans', sans-serif);
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: 0.01em;
@@ -907,7 +913,6 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  min-height: calc(12px * 1.35 * 2);
 }
 
 /* The state badge sits beside the filename (owner: «поставь этот badge рядом
@@ -917,8 +922,8 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
   display: inline-block;
   align-self: flex-start;
   margin: 0;
-  padding: 1px 6px;
-  border-radius: var(--radius-chip, 4px);
+  padding: 3px 10px;
+  border-radius: 999px;
   background: var(--ob-raise, var(--surface2, #2a2a2a));
   color: var(--ob-ink, var(--text2, #b8bdc6));
   font-family: var(--font, 'Medeo Sans', sans-serif);
@@ -978,11 +983,14 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 /* ── Loading bones: flat boxes. No shimmer, so there is nothing to gate and
       nothing arriving late behind the real previews. ── */
 .ss-item--bone {
-  width: 132px;
+  width: 176px;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .ss-item--bone .ss-thumb {
-  width: 132px;
+  width: 176px;
   background: var(--ob-raise, var(--surface2, #2a2a2a));
 }
 

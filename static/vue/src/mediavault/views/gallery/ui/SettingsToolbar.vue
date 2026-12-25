@@ -717,6 +717,14 @@ const expandedKey = ref<CollapsibleKey | null>(null)
 const pinnedKey = ref<CollapsibleKey | null>(null)
 /** Natural width of each unfolding cell, in px — the `max-width` target. */
 const expandWidths = ref<Readonly<Record<string, number>>>({})
+/** The side each set last opened on — `[data-side]` drives the absolute anchor and slide. */
+const expandSides = ref<Readonly<Record<string, 'right' | 'left'>>>({})
+/** Which side the currently open set is unfolding on. */
+const expandedSide = ref<'right' | 'left'>('right')
+/** How far the row's neighbours travel to open room — the measured cell width. */
+const expandShift = ref(0)
+/** The strip's own gap (`SettingsToolbar.css`: `.gv-group { gap: 4px }`). */
+const GROUP_GAP = 4
 /** `(hover: hover) and (pointer: fine)` — half of the hover gate; the other half
  * is the event's `pointerType`, argued above. */
 const hoverCapable = ref(false)
@@ -748,49 +756,74 @@ function firstPill(key: string): HTMLButtonElement | null {
 function openGroup(key: string, pin: boolean): void {
   const target = key as CollapsibleKey
   if (expandedKey.value !== target) {
+    placeExpanded(target)
     expandedKey.value = target
     // Hovering a NEW group drops the previous group's pin with it: only one
     // group is open, so a pin that outlived its own expansion would be a trap
     // for the next pointerleave.
     pinnedKey.value = pin ? target : null
-    if (pin) void nextTick(() => revealCell(target))
     return
   }
   if (pin && pinnedKey.value !== target) {
     pinnedKey.value = target
-    void nextTick(() => revealCell(target))
   }
 }
 
 /**
- * Scroll the strip so the unfolded pills are ON SCREEN, and only on a PRESS.
+ * ── ANCHORED, BIDIRECTIONAL EXPANSION (owner, 2026-12-26) ───────────────────
+ * The old interaction expanded to the right and then SCROLLED the strip so the
+ * pills could be seen (`revealCell`). That moved the trigger out from under the
+ * pointer — the owner's complaint on a 16:9 laptop — and the wheel scroll was a
+ * crutch for the same defect. This replaces it: the trigger never moves.
  *
- * Measured at 1440x900: the resting row already overflows by 411px, so `SORT Name`
- * sits at the right edge and its two alternatives unfold entirely past the cue —
- * a disclosure whose content appears somewhere the reader cannot see is a control
- * that does nothing. The delta is computed from the trigger's own right edge plus
- * the MEASURED cell width (`expandWidths`), not from the DOM's current state, so
- * the row starts sliding in the same frame as the animation rather than after it.
+ * Both sides use the SAME mechanism: the cell is taken out of the row's flow
+ * (`position: absolute` anchored to the group's left or right edge), so opening it
+ * changes no layout width and cannot reflow a centred row. The room is opened with
+ * a transform on the neighbours:
+ *   · `right` — the cell starts after the group's own 4px padding; every sibling
+ *     to the right shifts right by the cell width;
+ *   · `left`  — the cell is anchored to the group's left edge; every sibling to
+ *     the left shifts left by the cell width.
+ * The trigger, the strip's centring and the opposite side's geometry are untouched.
  *
- * NOT ON HOVER, and that is a safety rule rather than a preference: hover-opening a
- * control at the right edge would slide the row under a pointer that is standing
- * still, and the control the reader is pointing at would move out from under it. A
- * press is a commitment; a hover is not.
- *
- * The sticky cue's width is subtracted because the cue is pinned to the visible
- * right edge and would otherwise cover the last pill it just revealed.
+ * The side is chosen from measured space: right if the whole cell fits before the
+ * visible right edge (the sticky cue's width is reserved), else left if it fits
+ * there, else whichever side has more room — the trigger still never moves and the
+ * overflow is clipped at the strip's edge.
  */
-function revealCell(key: string): void {
+function placeExpanded(key: CollapsibleKey): void {
+  measureExpandWidths()
   const strip = stripEl.value
   const trigger = triggerNode(key)
-  if (strip === null || trigger === null) return
-  const cue = strip.querySelector('.gv-scroll-cue')
-  const cueWidth = cue === null ? 0 : cue.getBoundingClientRect().width
-  const box = strip.getBoundingClientRect()
-  const visibleRight = box.left + strip.clientLeft + strip.clientWidth - cueWidth
-  const wantedRight = trigger.getBoundingClientRect().right + (expandWidths.value[key] ?? 0)
-  const missing = wantedRight - visibleRight
-  if (missing > 0) strip.scrollLeft += missing + 8
+  const width = expandWidths.value[key] ?? 0
+  let side: 'right' | 'left' = 'right'
+  if (strip !== null && trigger !== null && width > 0 && strip.clientWidth > 0) {
+    const stripRect = strip.getBoundingClientRect()
+    const cue = strip.querySelector<HTMLElement>('.gv-scroll-cue')
+    const cueWidth = cue === null ? 0 : cue.getBoundingClientRect().width
+    const visibleLeft = stripRect.left + strip.clientLeft
+    const visibleRight = visibleLeft + strip.clientWidth - cueWidth
+    const rect = trigger.getBoundingClientRect()
+    // Right: 4px group padding + the measured cell. Left: the cell ends at the
+    // group's left edge, so there is no external gap to account for.
+    const rightSpace = visibleRight - (rect.right + GROUP_GAP)
+    const leftSpace = rect.left - visibleLeft
+    if (rightSpace >= width) {
+      side = 'right'
+    } else if (leftSpace >= width) {
+      side = 'left'
+    } else {
+      side = rightSpace >= leftSpace ? 'right' : 'left'
+    }
+  }
+  expandedSide.value = side
+  expandShift.value = width
+  expandSides.value = { ...expandSides.value, [key]: side }
+}
+
+/** The side a group's cell is positioned on; defaults to the resting right side. */
+function sideOf(key: string): 'right' | 'left' {
+  return expandSides.value[key] ?? 'right'
 }
 
 /**
@@ -805,6 +838,7 @@ function collapseGroup(key: string, returnFocus: boolean): void {
   if (expandedKey.value !== key) return
   expandedKey.value = null
   pinnedKey.value = null
+  expandShift.value = 0
   if (returnFocus) triggerNode(key)?.focus({ preventScroll: true })
 }
 
@@ -1457,7 +1491,9 @@ onBeforeUnmount(() => {
     :data-overflow="stripOverflow"
     :data-clipped="stripClipped"
     :data-expanded-group="expandedGroupKey ?? undefined"
+    :data-expand-side="expandedKey === null ? undefined : expandedSide"
     :data-inline-tier="inlineTier"
+    :style="{ '--gv-expand-shift': `${expandShift}px` }"
     @keydown="onStripKeydown"
     @transitionend="onStripTransitionEnd"
     @wheel="onStripWheel"
@@ -1514,6 +1550,8 @@ onBeforeUnmount(() => {
         :aria-label="group.label"
         :data-group="group.key"
         :data-collapsible="group.collapsible === true ? 'true' : 'false'"
+        :data-disclosure="isDisclosure(group) ? 'true' : 'false'"
+        :data-side="sideOf(group.key)"
         :data-expanded="expandedGroupKey === group.key ? 'true' : 'false'"
         @focusout="onGroupFocusOut($event, group.key)"
         @pointerenter="isDisclosure(group) && onGroupPointerEnter($event, group.key)"
@@ -1646,6 +1684,7 @@ onBeforeUnmount(() => {
           :id="expandId(group.key)"
           class="gv-expand"
           :data-open="isExpanded(group.key) ? 'true' : 'false'"
+          :data-side="sideOf(group.key)"
           :style="{ '--gv-expand-w': expandWidth(group.key) }"
         >
           <div class="gv-expand__inner">

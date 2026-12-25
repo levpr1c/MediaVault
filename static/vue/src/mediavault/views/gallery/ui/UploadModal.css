@@ -11,8 +11,8 @@
 
    ── SPACING IS THE LADDER ───────────────────────────────────────────────────
    4 / 8 / 12 / 16 / 20 / 24 — no 14, 18 or 34 (the project's unbreakable ladder).
-   The one non-ladder number is the dialog's 1120px max width, which is a
-   container cap and not a rhythm value.
+   The only non-ladder numbers are the dialog's container caps (1480px wide,
+   1100px tall), which are geometry and not rhythm values.
 
    ── TWO PANES, ONE COLUMN ON A PHONE ────────────────────────────────────────
    The two halves exist to be seen together, so a phone stacks them rather than
@@ -22,11 +22,12 @@
 
 .up {
   /* A <dialog> in the top layer is its own containing block; `margin: auto`
-     centres it in both axes, and the two caps keep it off the screen edges. */
+     centres it in both axes, and the two caps keep it off the screen edges
+     while giving BOTH panes real room. */
   margin: auto;
-  width: min(1120px, 96vw);
+  width: min(1480px, 96vw);
   max-width: none;
-  max-height: min(92dvh, 900px);
+  max-height: min(94dvh, 1100px);
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 14%, transparent);
   border-radius: 16px;
@@ -44,7 +45,7 @@
 .up__panel {
   display: flex;
   flex-direction: column;
-  height: min(92dvh, 900px);
+  height: min(94dvh, 1100px);
   min-height: 0;
 }
 
@@ -90,7 +91,7 @@
 
 .up__body {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -188,18 +189,24 @@
   opacity: 0.55;
 }
 
+/* Both actions share ONE geometry (width, height, padding, radius, type):
+   only the paint differs — primary accent vs secondary wash. */
 .up__actions {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
 }
 
-.up__replace {
-  align-self: flex-start;
-  min-height: 36px;
+.up__actions .up__add,
+.up__actions .up__replace {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .up__hint {
@@ -515,6 +522,25 @@
   border-color: var(--ob-accent, var(--v2c-primary, #6366f1));
 }
 
+/* Source badge: a small high-contrast chip over the bottom-left corner of
+   each result thumbnail, so R34 / Dan / … stays readable on any image. */
+.up__result-badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 2px 6px;
+  color: #fff;
+  background: rgb(0 0 0 / 78%);
+  border: 1px solid rgb(255 255 255 / 26%);
+  border-radius: 4px;
+  font-family: var(--font, 'Medeo Sans', sans-serif);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
 /* ---------- pagination ---------- */
 
 .up__pager {
@@ -583,73 +609,6 @@
   font-size: 12px;
 }
 
-/* ---------- the in-modal preview (nested top-layer dialog) ---------- */
-
-.up__viewer {
-  margin: auto;
-  width: min(1200px, 96vw);
-  max-width: 96vw;
-  max-height: 92dvh;
-  padding: 0;
-  border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 16%, transparent);
-  border-radius: 12px;
-  background: rgb(0 0 0 / 88%);
-  color: #fff;
-  overflow: hidden;
-}
-
-.up__viewer::backdrop {
-  background: rgb(0 0 0 / 78%);
-}
-
-.up__viewer[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-.up__viewer-head {
-  display: flex;
-  justify-content: flex-end;
-  padding: 8px;
-}
-
-.up__viewer-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  color: #fff;
-  background: rgb(255 255 255 / 10%);
-  border: 1px solid rgb(255 255 255 / 24%);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.up__viewer-close:hover {
-  background: rgb(255 255 255 / 18%);
-}
-
-.up__viewer-stage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
-  max-height: 82dvh;
-  padding: 0 12px 12px;
-  overflow: auto;
-}
-
-.up__viewer-media {
-  display: block;
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 80dvh;
-  object-fit: contain;
-}
-
 /* ---------- focus, the one ring ---------- */
 
 .up__icon:focus-visible,
@@ -661,8 +620,7 @@
 .up__preview:focus-visible,
 .up__result:focus-visible,
 .up__input:focus-visible,
-.up__pager-btn:focus-visible,
-.up__viewer-close:focus-visible {
+.up__pager-btn:focus-visible {
   outline: 2px solid var(--ob-focus, var(--v2c-primary, #6366f1));
   outline-offset: 2px;
 }
@@ -729,18 +687,5 @@
 
   .up__pager-btn {
     min-height: 44px;
-  }
-
-  .up__viewer {
-    width: 100vw;
-    max-width: 100vw;
-    max-height: 100dvh;
-    border: 0;
-    border-radius: 0;
-  }
-
-  .up__viewer-close {
-    width: 44px;
-    height: 44px;
   }
 }

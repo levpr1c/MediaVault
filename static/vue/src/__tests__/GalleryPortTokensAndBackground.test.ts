@@ -226,6 +226,12 @@ const RUNTIME_WRITTEN = new Set([
   // would be wrong on the first library it met; the `0px` fallback means a cell
   // that was never measured stays closed rather than jumping open at full width.
   '--gv-expand-w',
+  // ── ANCHORED EXPANSION'S NEIGHBOUR TRAVEL (2026-12-26) ─────────────────────
+  // `--gv-expand-shift` is written ONCE on `.gv-toolbar` by the inline style
+  // binding in `ui/SettingsToolbar.vue` and read by the two neighbour-shift rules
+  // in `SettingsToolbar.css`; it carries the measured cell width in px. A new name
+  // rather than reusing the retired `--gv-shift` (which described a sidebar clock).
+  '--gv-expand-shift',
   // ── THE LONG-PAGE PAN (2026-11-23) ─────────────────────────────────────────
   // `--gv-pan-distance` / `--gv-pan-duration` are written PER TILE by
   // `ui/GalleryTile.vue`'s `originalStyle` from `planLongPagePan()`

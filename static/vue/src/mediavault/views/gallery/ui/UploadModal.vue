@@ -26,19 +26,20 @@
  * second definition of what a search answer is (per-source failure buckets,
  * `_source` tokens, CDN proxying), and the first one is already written.
  *
- * ── THE PREVIEW IS AN IN-MODAL TOP-LAYER VIEWER ────────────────────────────
+ * ── THE PREVIEW IS THE REAL LIGHTBOX, INLINE ───────────────────────────────
  * The left pane shows the local preview: images are read through `FileReader`
  * as a `data:` URL (the CSP's `img-src` allows `data:`), videos keep an object
  * URL (allowed by `media-src`, revoked on replace/reset/unmount). A broken image
  * falls back to a bordered frame with an icon + filename instead of the browser's
- * black-box alt text. Pressing it opens a nested `<dialog>` (`showModal()`), which the
- * browser places in the top layer above this dialog. The global lightbox is a
- * body overlay and therefore paints BEHIND an open `<dialog>`; reusing it here
- * showed nothing at all, so the preview keeps its own top-layer surface and the
- * upload/tag state is untouched while it is open.
+ * black-box alt text. Pressing it — or clicking a search result tile — opens the
+ * REAL `<Lightbox :inline="true">` mounted inside this dialog subtree: inline
+ * mode renders in place (no Teleport, no history), so its fixed overlay paints
+ * above the top-layer `<dialog>` instead of behind it. The local preview carries
+ * the picked tags as `_tagsByCategory` so the lightbox tag panel previews exactly
+ * what will be copied to the file.
  */
 
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import {
   PhArrowRight,
   PhCaretLeft,
@@ -55,7 +56,9 @@ import { proxiedCdnUrl } from '@/shared/cdnProxy'
 import { useModalSurface } from '@/shared/modal/useModalSurface'
 import { can, readShellPerms } from '@/shared/perms'
 import { useMediaQuery } from '@/composables/useMediaQuery'
-import { SITE_LABELS } from '../../../hooks/sourceLabels'
+import { FALLBACK_CAT_COLORS } from '@/shared/color'
+import Lightbox, { type CatItem, type LightboxFile } from '@/components/Lightbox.vue'
+import { SITE_LABELS, SOURCE_LABELS } from '../../../hooks/sourceLabels'
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useSearch, type CsResultWithSource } from '../../../hooks/useSearch'
 import { countTags, tagSuggestions, tagDisplayName } from './use-gallery-sidebar-groups'
@@ -86,8 +89,6 @@ type Phase = 'idle' | 'staged' | 'uploading' | 'done' | 'error'
 
 const rootEl = useTemplateRef<HTMLDialogElement>('root')
 const panelEl = useTemplateRef<HTMLElement>('panel')
-const viewerEl = useTemplateRef<HTMLDialogElement>('viewer')
-const viewerCloseEl = useTemplateRef<HTMLButtonElement>('viewerClose')
 
 const file = ref<File | null>(null)
 const previewUrl = ref<string>('')
@@ -102,9 +103,10 @@ const localQuery = ref('')
 /** Server-side AI filter, passed to `useSearch(q, filterAi)`. */
 const aiOnly = ref(false)
 
-/** The nested top-layer preview's view state. */
-const viewerOpen = ref(false)
-let viewerTrigger: HTMLElement | null = null
+/** Which Lightbox session is open: the local staged file or a search result. */
+const lightboxOpen = ref(false)
+const lightboxKind = ref<'local' | 'result'>('local')
+const LOCAL_UPLOAD_PATH = '__upload_local__'
 
 const canUpload = computed<boolean>(() => can(readShellPerms(), 'download'))
 
@@ -233,7 +235,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
 }
 
 function reset(): void {
-  closePreview()
+  closeLightbox()
   releasePreview()
   file.value = null
   uploaded.value = null
@@ -288,6 +290,11 @@ function sourceLabelOf(row: CsResultWithSource): string {
   return SITE_LABELS[row._source] ?? row._source
 }
 
+/** Short badge label (R34 / Dan / …) — the tile's visible source marker. */
+function sourceShortOf(row: CsResultWithSource): string {
+  return SOURCE_LABELS[row._source] ?? row._source.toUpperCase()
+}
+
 function titleOf(row: CsResultWithSource): string {
   return `${labelOf(row)} · ${sourceLabelOf(row)}`
 }
@@ -322,7 +329,7 @@ const previewKind = computed<'image' | 'video' | 'other'>(() => {
 })
 
 function stageFile(chosen: File): void {
-  closePreview()
+  closeLightbox()
   releasePreview()
   file.value = chosen
   uploaded.value = null
@@ -371,8 +378,7 @@ function onDrop(event: DragEvent): void {
 }
 
 function onPreviewError(): void {
-  previewFailed.value = true
-  closePreview()
+  closeLightbox()
   releasePreview()
   previewFailed.value = true
 }
@@ -427,89 +433,96 @@ const failureText = computed<string>(() => {
   return `${t('mv.gallery.uploadFailed')} · ${failure.value}`
 })
 
-function restoreViewerFocus(): void {
-  const trigger = viewerTrigger
-  viewerTrigger = null
-  if (trigger !== null && trigger.isConnected) trigger.focus({ preventScroll: true })
+// ── The inline Lightbox preview ────────────────────────────────────────────
+
+interface LightboxUploadFile extends LightboxFile {
+  _tagsByCategory?: Record<string, string[]>
+}
+
+/** Category → tags currently previewed in the Lightbox. */
+const lightboxTagsByCategory = computed<Record<string, string[]>>(() => {
+  if (lightboxKind.value === 'local') return pickedTagsByCategory() ?? {}
+  return picked.value?.tags_by_category ?? {}
+})
+
+const lightboxData = computed<LightboxUploadFile[]>(() => {
+  if (lightboxKind.value === 'local') {
+    if (!file.value && !uploaded.value) return []
+    const tbc = pickedTagsByCategory() ?? {}
+    return [
+      {
+        path: `${LOCAL_UPLOAD_PATH}/${displayName.value || 'file'}`,
+        name: displayName.value,
+        _displayName: displayName.value,
+        tags: pickedTags.value.join(','),
+        _tagsByCategory: tbc,
+        // A file the owner staged themselves opens uncovered (only explicit
+        // library rows get the SFW plate).
+        rating: 'general',
+      },
+    ]
+  }
+  const row = picked.value
+  if (row === null) return []
+  const path = proxiedCdnUrl(
+    row.file_url || row.sample_url || row.preview_url || row.thumbnail || '',
+  )
+  return [
+    {
+      path,
+      name: labelOf(row),
+      _displayName: labelOf(row),
+      _source: row._source,
+      _sourceSite: sourceLabelOf(row),
+      tags: tagsOf(row).join(','),
+      _tagsByCategory: row.tags_by_category ?? {},
+    },
+  ]
+})
+
+function lightboxMediaUrl(path: string): string {
+  if (path.startsWith(LOCAL_UPLOAD_PATH)) return previewUrl.value
+  return path
+}
+
+function lightboxName(item: LightboxFile): string {
+  const name = item.name || item._displayName
+  return typeof name === 'string' && name !== '' ? name : displayName.value
+}
+
+function lightboxCatList(): CatItem[] {
+  return Object.keys(lightboxTagsByCategory.value).map((name) => ({
+    name,
+    color: FALLBACK_CAT_COLORS[name] ?? '#888888',
+  }))
+}
+
+function lightboxTagCategory(tag: string): string {
+  for (const [cat, list] of Object.entries(lightboxTagsByCategory.value)) {
+    if (list.includes(tag)) return cat
+  }
+  return ''
 }
 
 function openPreview(): void {
   if (!previewUrl.value || previewFailed.value) return
-  viewerTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  viewerOpen.value = true
-  const el = viewerEl.value
-  if (el !== null && !el.open) {
-    if (typeof el.showModal === 'function') {
-      try {
-        el.showModal()
-      } catch {
-        el.setAttribute('open', '')
-      }
-    } else {
-      el.setAttribute('open', '')
-    }
-  }
-  void nextTick(() => {
-    viewerCloseEl.value?.focus({ preventScroll: true })
-  })
+  lightboxKind.value = 'local'
+  lightboxOpen.value = true
 }
 
-function closePreview(): void {
-  const el = viewerEl.value
-  const wasOpen = viewerOpen.value || el?.open === true
-  viewerOpen.value = false
-  if (el !== null && el.open) {
-    if (typeof el.close === 'function') {
-      try {
-        el.close()
-      } catch {
-        el.removeAttribute('open')
-      }
-    } else {
-      el.removeAttribute('open')
-    }
-  }
-  if (wasOpen) restoreViewerFocus()
+function onResultClick(row: CsResultWithSource): void {
+  if (isPicked(row) && lightboxOpen.value) return
+  picked.value = row
+  lightboxKind.value = 'result'
+  lightboxOpen.value = true
 }
 
-function onViewerClosed(): void {
-  viewerOpen.value = false
-  restoreViewerFocus()
+function closeLightbox(): void {
+  lightboxOpen.value = false
 }
 
-function onViewerBackdrop(event: MouseEvent): void {
-  if (event.target === viewerEl.value) closePreview()
-}
-
-function onViewerKeydown(event: KeyboardEvent): void {
-  // The outer modal's useModalSurface listens on document for Tab/Escape; the
-  // nested top-layer dialog owns those keys while it is open.
-  event.stopPropagation()
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    closePreview()
-    return
-  }
-  if (event.key !== 'Tab') return
-  const el = viewerEl.value
-  if (el === null) return
-  const items = Array.from(
-    el.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ),
-  ).filter((item) => item.getAttribute('aria-hidden') !== 'true' && !item.hasAttribute('hidden'))
-  event.preventDefault()
-  if (items.length === 0) return
-  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  const current = active === null ? -1 : items.indexOf(active)
-  const next = event.shiftKey
-    ? current <= 0
-      ? items.length - 1
-      : current - 1
-    : current === -1 || current === items.length - 1
-      ? 0
-      : current + 1
-  items[next]?.focus({ preventScroll: true })
+function onLightboxOpenUpdate(open: boolean): void {
+  lightboxOpen.value = open
 }
 
 // ── The tag copy ───────────────────────────────────────────────────────────
@@ -583,14 +596,14 @@ watch(
   (open) => {
     if (open) reset()
     else {
-      closePreview()
+      closeLightbox()
       releasePreview()
     }
   },
 )
 
 onBeforeUnmount(() => {
-  closePreview()
+  closeLightbox()
   releasePreview()
 })
 </script>
@@ -619,7 +632,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="up__body">
-        <!-- ── LEFT: the file, its bytes, and the in-modal top-layer viewer ── -->
+        <!-- ── LEFT: the staged file, its tags, and the hand-off ─────────── -->
         <section class="up__left" :aria-label="t('mv.gallery.uploadPreview')">
           <input
             id="up-file"
@@ -692,9 +705,26 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="failure" class="up__error" role="alert">{{ failureText }}</p>
           </template>
+
+          <div v-if="picked" class="up__handoff" data-testid="upload-handoff">
+            <p class="up__tags">
+              <span v-for="tag in pickedTags" :key="tag" class="up__tag">{{ tag }}</span>
+            </p>
+            <button
+              class="up__copy"
+              type="button"
+              data-testid="upload-copy-tags"
+              :disabled="uploaded === null || pickedTags.length === 0 || copied"
+              @click="copyTags"
+            >
+              <PhArrowRight :size="18" aria-hidden="true" focusable="false" />
+              <span>{{ copied ? t('mv.gallery.uploadTagsSaved') : t('mv.gallery.uploadCopyTags') }}</span>
+            </button>
+            <p v-if="uploaded === null" class="up__hint">{{ t('mv.gallery.uploadNeedFile') }}</p>
+          </div>
         </section>
 
-        <!-- ── RIGHT: the source search, and the tag hand-off ─────────────── -->
+        <!-- ── RIGHT: the source search and results ───────────────────────── -->
         <section class="up__right" :aria-label="t('mv.gallery.uploadSearchTitle')">
           <form class="up__search" @submit.prevent="runSearch">
             <div class="up__field">
@@ -776,9 +806,12 @@ onBeforeUnmount(() => {
                 :aria-pressed="isPicked(row)"
                 :aria-label="titleOf(row)"
                 :title="titleOf(row)"
-                @click="picked = row"
+                @click="onResultClick(row)"
               >
                 <img :src="thumbOf(row)" :alt="titleOf(row)" loading="lazy" />
+                <span class="up__result-badge" data-testid="upload-result-badge" aria-hidden="true">
+                  {{ sourceShortOf(row) }}
+                </span>
               </button>
             </li>
           </ul>
@@ -814,69 +847,30 @@ onBeforeUnmount(() => {
             </button>
           </nav>
 
-          <div v-if="picked" class="up__handoff">
-            <p class="up__tags">
-              <span v-for="tag in pickedTags" :key="tag" class="up__tag">{{ tag }}</span>
-            </p>
-            <button
-              class="up__copy"
-              type="button"
-              data-testid="upload-copy-tags"
-              :disabled="uploaded === null || pickedTags.length === 0 || copied"
-              @click="copyTags"
-            >
-              <PhArrowRight :size="18" aria-hidden="true" focusable="false" />
-              <span>{{ copied ? t('mv.gallery.uploadTagsSaved') : t('mv.gallery.uploadCopyTags') }}</span>
-            </button>
-            <p v-if="uploaded === null" class="up__hint">{{ t('mv.gallery.uploadNeedFile') }}</p>
-          </div>
         </section>
       </div>
 
-      <!-- The preview's own top layer: a nested <dialog> opened with
-           showModal(), so it paints ABOVE the upload dialog instead of behind
-           it. It lives inside `.up__panel` so the outer modal's focus trap
-           still recognises it as part of its own surface. -->
-      <dialog
-        ref="viewer"
-        class="up__viewer"
-        data-testid="upload-viewer"
-        :aria-label="t('mv.gallery.uploadPreview')"
-        @cancel.prevent="closePreview"
-        @close="onViewerClosed"
-        @click="onViewerBackdrop"
-        @keydown="onViewerKeydown"
-      >
-        <template v-if="viewerOpen">
-          <div class="up__viewer-head">
-            <button
-              ref="viewerClose"
-              class="up__viewer-close"
-              type="button"
-              data-testid="upload-viewer-close"
-              :aria-label="t('mv.modal.close')"
-              @click="closePreview"
-            >
-              <PhX :size="20" aria-hidden="true" focusable="false" />
-            </button>
-          </div>
-          <div class="up__viewer-stage">
-            <video
-              v-if="previewIsVideo"
-              class="up__viewer-media"
-              :src="previewUrl"
-              controls
-              playsinline
-            />
-            <img
-              v-else-if="previewUrl"
-              class="up__viewer-media"
-              :src="previewUrl"
-              alt=""
-            />
-          </div>
-        </template>
-      </dialog>
+      <!-- THE REAL LIGHTBOX, INLINE: it lives inside this <dialog>'s subtree
+           and its `inline` mode renders fixed in place (no Teleport, no
+           history), so the overlay paints above the top-layer dialog. -->
+      <Lightbox
+        v-if="open"
+        v-bind="{ inline: true }"
+        :is-open="lightboxOpen"
+        :current-index="0"
+        :data="lightboxData"
+        prefix="up"
+        :tag-panel="true"
+        :readonly="true"
+        :arrow-nav="false"
+        :media-url-fn="lightboxMediaUrl"
+        :name-fn="lightboxName"
+        :get-cat-list-fn="lightboxCatList"
+        :get-tag-category-name-fn="lightboxTagCategory"
+        :on-close="closeLightbox"
+        @update:is-open="onLightboxOpenUpdate"
+        @close="closeLightbox"
+      />
     </div>
   </dialog>
 </template>

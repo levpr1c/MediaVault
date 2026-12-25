@@ -9,9 +9,16 @@ import { esc, parseTags } from '../shared/tags'
 import { shellIsAdmin } from '../shared/perms'
 import { safeExternalUrl } from '../shared/url'
 import { holdViewerReveal, isSfwMasked, releaseViewerReveal, revealFile } from '../shared/sfw'
-import { useLightboxZoom } from '../composables/useLightboxZoom'
+import {
+  useLightboxZoom,
+  clampOverlayScale,
+  mapSourceRectToOverlay,
+  zoomContentUnder,
+  zoomPinchTo,
+  zoomPanAroundFocal,
+  type ZoomPoint,
+} from '../composables/useLightboxZoom'
 import { useSlideshow } from '../composables/useSlideshow'
-import { contentUnder, pinchTo } from '../shared/viewer/mobileFocal'
 import { rememberToolbarRect } from '../shared/viewer/toolbarFlip'
 
 import LightboxShell from './LightboxShell.vue'
@@ -84,6 +91,9 @@ const props = defineProps<{
   onMangaZoom?: ((pages: string[], curSpread: number, totalSpreads: number) => void) | null
   slideshowInterval?: number
   zoomMode?: boolean
+  /** Render in place instead of teleporting to body; skips history push/back.
+   *  Used when mounted inside another top-layer dialog (UploadModal preview). */
+  inline?: boolean
   isOpen?: boolean
   currentIndex: number
   data: LightboxFile[]
@@ -338,11 +348,18 @@ let overlayPinchAnchor = { x: 0, y: 0 }
 /** Timestamp of the last touch event on the overlay, for suppressing the
  *  synthetic mouse events browsers emit after a touch gesture. */
 let overlayLastTouchAt = -Infinity
+/** Last pointer position over the overlay, relative to viewport centre. Used
+ *  by +/- buttons and keyboard zoom to zoom around the reader's cursor. */
+const lastOverlayFocal = ref<ZoomPoint | null>(null)
 
 /* ─── Normal-mode (unzoomed) pinch state ─── */
 let mediaPinchStartDist = 0
 let mediaPinchEntered = false
-let mediaPinchAnchor = { x: 0, y: 0 }
+let mediaPinchStartMid: ZoomPoint = { x: 0, y: 0 }
+let mediaPinchSourceRect: DOMRect | null = null
+let mediaPinchNaturalWidth = 0
+let mediaPinchNaturalHeight = 0
+let mediaPinchAnchor: ZoomPoint = { x: 0, y: 0 }
 
 /* ─── Timer state ─── */
 let hideTimer: ReturnType<typeof setTimeout> | null = null
@@ -370,6 +387,10 @@ const hasVideoExt = (path: string) => {
 const mediaUrl = computed(() => currentFile.value ? _mediaUrlFn(currentFile.value.path) : '')
 const isVideo = computed(() => currentFile.value ? hasVideoExt(currentFile.value.path) : false)
 
+/* Волна F1: reactive viewport size (ResizeObserver на documentElement) —
+   заменяет innerWidth/innerHeight в sizeLb/initSizeBox. */
+const viewport = useViewportSize()
+
 /* ───────── Zoom state + methods (useLightboxZoom) ───────── */
 const {
   isZoomed, overlayScale, overlayX, overlayY, isDragging, isPinching,
@@ -377,7 +398,10 @@ const {
   toolbarPos, pulseActive, zoomPercent, overlayTransform,
   resetZoom, exitZoom, toggleZoom, zoomIn, zoomOut, resetZoomToOriginal,
   enterZoomAt, setOverlayTransform, setOverlayPinching,
-} = useLightboxZoom({ mediaRef, isVideo, sizeLb, scheduleToolbarPos })
+} = useLightboxZoom({
+  mediaRef, isVideo, sizeLb, scheduleToolbarPos,
+  getViewport: () => ({ width: viewport.width.value, height: viewport.height.value }),
+})
 const { slideshowActive, stopSlideshow, toggleSlideshow, scheduleSlideshowNext } =
   useSlideshow({ isOpen: () => props.isOpen, navigateNext, intervalMs: props.slideshowInterval || 3000 })
 /* Волна B: постер JR видео-поста (ContentSearch кладёт его в _poster —
@@ -419,9 +443,6 @@ const isMobileViewer = useMediaQuery(
     ? window.matchMedia(MOBILE_VIEWER_QUERY).matches
     : false,
 )
-/* Волна F1: reactive viewport size (ResizeObserver на documentElement) —
-   заменяет innerWidth/innerHeight в sizeLb/initSizeBox. */
-const viewport = useViewportSize()
 const multiItems = computed<LightboxFile[]>(() => {
   if (!currentFile.value) return []
   if (!isMultiPage.value) return [currentFile.value]
@@ -661,10 +682,16 @@ function onShellNavigateNext() {
   }
 }
 function onShellZoomIn() {
-  zoomIn()
+  zoomIn(lastOverlayFocal.value)
 }
 function onShellZoomOut() {
-  zoomOut()
+  zoomOut(lastOverlayFocal.value)
+}
+function onToolbarZoomIn() {
+  zoomIn(lastOverlayFocal.value)
+}
+function onToolbarZoomOut() {
+  zoomOut(lastOverlayFocal.value)
 }
 /**
  * Keyboard panning while zoomed — the recovered arrow/WASD map.
@@ -1014,7 +1041,7 @@ function doOpen(_index: number) {
   resetVideoAudio()
   if (!isOpenReady.value) { isOpenReady.value = false; nextTick(() => { isOpenReady.value = true }) }
   cancelHideTimer()
-  try { history.pushState({ lightbox: true }, '') } catch { /* noop */ }
+  if (!props.inline) { try { history.pushState({ lightbox: true }, '') } catch { /* noop */ } }
   const overlay = overlayRef.value
   if (overlay) {
     overlay.classList.add('initial-open')
@@ -1060,7 +1087,7 @@ function doClose() {
   if (overlay) {
     overlay.classList.add('closing')
     setTimeout(() => {
-      try { history.back() } catch { /* noop */ }
+      if (!props.inline) { try { history.back() } catch { /* noop */ } }
       emit('update:isOpen', false)
       emit('close')
       if (props.onClose) props.onClose()
@@ -1074,7 +1101,7 @@ function doClose() {
 
 /* ───────── Toolbar position ───────── */
 function updateToolbarPos() {
-  toolbarPos.value = { bottom: '8px', left: '50%', transform: 'translateX(-50%)' }
+  toolbarPos.value = { bottom: '8px', left: '50%', translate: '-50% 0' }
 }
 function scheduleToolbarPos() { updateToolbarPos() }
 
@@ -1107,23 +1134,15 @@ function onOverlayClick(e: MouseEvent) {
 function fingerDistance(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): number {
   return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
 }
-function fingerMid(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): { x: number; y: number } {
+function fingerMid(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): ZoomPoint {
   return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 }
 }
-function clampOverlayScale(scale: number): number {
-  if (!Number.isFinite(scale)) return 1
-  return Math.max(0.3, Math.min(10, scale))
-}
-function viewportCenter(): { x: number; y: number } {
+function viewportCenter(): ZoomPoint {
   return { x: viewport.width.value / 2, y: viewport.height.value / 2 }
 }
-function overlayCenter(e: Event): { x: number; y: number } {
-  const el = (e.currentTarget as HTMLElement | null) ?? overlayRef.value
-  const rect = el?.getBoundingClientRect?.()
-  if (rect && rect.width > 0 && rect.height > 0) {
-    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-  }
-  return viewportCenter()
+function focalFromClient(clientX: number, clientY: number): ZoomPoint {
+  const center = viewportCenter()
+  return { x: clientX - center.x, y: clientY - center.y }
 }
 function touchPair(e: TouchEvent): { a: { clientX: number; clientY: number }; b: { clientX: number; clientY: number } } | null {
   if (!e.touches || e.touches.length < 2) return null
@@ -1138,9 +1157,11 @@ function touchRecently(): boolean {
 
 /* ───────── Normal-mode pinch (touchscreen laptop) ─────────
  * Two fingers on an UNZOOMED photo open the zoom overlay and scale around the
- * pinch focal point instead of letting the browser zoom the page. `touch-action:
- * pan-y` on the media + `preventDefault()` on multi-touch keeps the page from
- * zooming; the vertical axis stays available for tall images. */
+ * fingers' midpoint instead of letting the browser zoom the page. The entry
+ * transform is mapped from the photo's actual screen rect (including the tag
+ * panel / media-column offset) into the viewport-centred overlay canvas, so the
+ * photo does not jump to the viewport centre and the point under the fingers
+ * stays under them. */
 function onMediaTouchStart(e: TouchEvent) {
   if (isZoomed.value) return
   if (e.touches.length !== 2) return
@@ -1152,7 +1173,13 @@ function onMediaTouchStart(e: TouchEvent) {
   if (isVideo.value) { e.preventDefault(); return }
   const dist = fingerDistance(pair.a, pair.b)
   if (!(dist > 0)) return
+  const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLImageElement | null
   mediaPinchStartDist = dist
+  mediaPinchStartMid = fingerMid(pair.a, pair.b)
+  mediaPinchSourceRect = img ? img.getBoundingClientRect() : null
+  mediaPinchNaturalWidth = img?.naturalWidth ?? 0
+  mediaPinchNaturalHeight = img?.naturalHeight ?? 0
+  mediaPinchAnchor = { x: 0, y: 0 }
   mediaPinchEntered = false
   e.preventDefault()
 }
@@ -1162,29 +1189,48 @@ function onMediaTouchMove(e: TouchEvent) {
   if (!pair) return
   const dist = fingerDistance(pair.a, pair.b)
   if (!(dist > 0)) return
-  const ratio = clampOverlayScale(dist / mediaPinchStartDist)
+  const rawRatio = dist / mediaPinchStartDist
+  const currentMid = fingerMid(pair.a, pair.b)
   if (!mediaPinchEntered && !isZoomed.value) {
-    if (Math.abs(ratio - 1) < 0.03) return
-    const mid = fingerMid(pair.a, pair.b)
-    const center = viewportCenter()
-    const focal = { x: mid.x - center.x, y: mid.y - center.y }
-    mediaPinchAnchor = focal
-    mediaPinchEntered = true
-    const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-    const sourceRect = img ? img.getBoundingClientRect() : null
-    const pan = pinchTo(mediaPinchAnchor, focal, ratio)
+    if (Math.abs(rawRatio - 1) < 0.03) return
     e.preventDefault()
-    enterZoomAt({ sourceRect, scale: ratio, x: pan.tx, y: pan.ty })
+    const mapped = mapSourceRectToOverlay({
+      sourceRect: mediaPinchSourceRect,
+      naturalWidth: mediaPinchNaturalWidth,
+      naturalHeight: mediaPinchNaturalHeight,
+      viewport: { width: viewport.width.value, height: viewport.height.value },
+      anchorScreen: mediaPinchStartMid,
+      currentScreen: currentMid,
+      ratio: rawRatio,
+    })
+    if (mapped) {
+      mediaPinchAnchor = mapped.anchor
+      mediaPinchEntered = true
+      lastOverlayFocal.value = focalFromClient(currentMid.x, currentMid.y)
+      enterZoomAt({ sourceRect: mediaPinchSourceRect, scale: mapped.scale, x: mapped.x, y: mapped.y })
+      setOverlayPinching(true)
+      return
+    }
+    // Layout-less DOM fallback: treat the photo as centred fit in the overlay.
+    const center = viewportCenter()
+    mediaPinchAnchor = { x: mediaPinchStartMid.x - center.x, y: mediaPinchStartMid.y - center.y }
+    mediaPinchEntered = true
+    const focal = { x: currentMid.x - center.x, y: currentMid.y - center.y }
+    const scale = clampOverlayScale(rawRatio)
+    const pan = zoomPinchTo(mediaPinchAnchor, focal, scale)
+    lastOverlayFocal.value = focal
+    enterZoomAt({ sourceRect: mediaPinchSourceRect, scale, x: pan.x, y: pan.y })
+    setOverlayPinching(true)
     return
   }
   if (!mediaPinchEntered) return
   e.preventDefault()
-  const mid = fingerMid(pair.a, pair.b)
-  const center = viewportCenter()
-  const focal = { x: mid.x - center.x, y: mid.y - center.y }
-  const pan = pinchTo(mediaPinchAnchor, focal, ratio)
+  const focal = focalFromClient(currentMid.x, currentMid.y)
+  const scale = clampOverlayScale(rawRatio)
+  const pan = zoomPinchTo(mediaPinchAnchor, focal, scale)
+  lastOverlayFocal.value = focal
   setOverlayPinching(true)
-  setOverlayTransform(ratio, pan.tx, pan.ty)
+  setOverlayTransform(scale, pan.x, pan.y)
 }
 function onMediaTouchEnd(e: TouchEvent) {
   if (e.touches.length >= 2) return
@@ -1209,10 +1255,26 @@ function onMediaWheel(e: WheelEvent) {
   const center = viewportCenter()
   const px = Number.isFinite(e.clientX) ? e.clientX : center.x
   const py = Number.isFinite(e.clientY) ? e.clientY : center.y
-  const focal = { x: px - center.x, y: py - center.y }
-  const pan = pinchTo(focal, focal, factor)
-  const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLElement | null
-  enterZoomAt({ sourceRect: img ? img.getBoundingClientRect() : null, scale: factor, x: pan.tx, y: pan.ty })
+  const focal = focalFromClient(px, py)
+  lastOverlayFocal.value = focal
+  const img = mediaRef.value?.querySelector('img.zoom-fit') as HTMLImageElement | null
+  const sourceRect = img ? img.getBoundingClientRect() : null
+  const mapped = mapSourceRectToOverlay({
+    sourceRect,
+    naturalWidth: img?.naturalWidth ?? 0,
+    naturalHeight: img?.naturalHeight ?? 0,
+    viewport: { width: viewport.width.value, height: viewport.height.value },
+    anchorScreen: { x: px, y: py },
+    currentScreen: { x: px, y: py },
+    ratio: factor,
+  })
+  if (mapped) {
+    enterZoomAt({ sourceRect, scale: mapped.scale, x: mapped.x, y: mapped.y })
+    return
+  }
+  const scale = clampOverlayScale(factor)
+  const pan = zoomPinchTo(focal, focal, scale)
+  enterZoomAt({ sourceRect, scale, x: pan.x, y: pan.y })
 }
 
 /* ───────── Overlay drag & wheel (zoom mode) ───────── */
@@ -1228,6 +1290,9 @@ function onOverlayMouseDown(e: MouseEvent) {
 function onOverlayMouseMove(e: MouseEvent) {
   if (touchRecently()) return
   resetHideTimer()
+  if (Number.isFinite(e.clientX) && Number.isFinite(e.clientY)) {
+    lastOverlayFocal.value = focalFromClient(e.clientX, e.clientY)
+  }
   if (!isDragging.value) return
   const dx = e.clientX - dragStartX
   const dy = e.clientY - dragStartY
@@ -1247,27 +1312,25 @@ function onOverlayMouseUp() {
 function onOverlayWheel(e: WheelEvent) {
   e.preventDefault()
   const factor = e.deltaY > 0 ? 0.9 : 1.1
-  const newScale = clampOverlayScale(overlayScale.value * factor)
-  const img = (e.currentTarget as HTMLElement).querySelector('.zoom-overlay-img') as HTMLElement | null
-  if (img) {
-    const rect = img.getBoundingClientRect()
-    // Zoom to cursor: skip when coordinates are unavailable (headless/layout-less DOM)
-    if (Number.isFinite(e.clientX) && Number.isFinite(rect.width)) {
-      const mouseX = e.clientX - rect.left - rect.width / 2
-      const mouseY = e.clientY - rect.top - rect.height / 2
-      overlayX.value = mouseX - (mouseX - overlayX.value) * (newScale / overlayScale.value)
-      overlayY.value = mouseY - (mouseY - overlayY.value) * (newScale / overlayScale.value)
-    }
-  }
+  const oldScale = overlayScale.value
+  const newScale = clampOverlayScale(oldScale * factor)
+  const center = viewportCenter()
+  const clientX = Number.isFinite(e.clientX) ? e.clientX : center.x
+  const clientY = Number.isFinite(e.clientY) ? e.clientY : center.y
+  const focal = focalFromClient(clientX, clientY)
+  lastOverlayFocal.value = focal
+  const pan = zoomPanAroundFocal(overlayX.value, overlayY.value, oldScale, focal, newScale)
+  overlayX.value = pan.x
+  overlayY.value = pan.y
   overlayScale.value = newScale
 }
 
 /* ───────── Overlay touch (zoom mode) ─────────
- * Pinch and single-finger pan are handled as one gesture: the content point
- * under the starting midpoint is anchored (`shared/viewer/mobileFocal`), the
- * midpoint is taken relative to the overlay centre, and a finger lifted from a
- * pinch hands the remaining finger over to pan. Mouse handlers ignore synthetic
- * events emitted shortly after a touch. */
+ * Pinch and single-finger pan are handled as one gesture. Focal coordinates
+ * are always relative to the VIEWPORT CENTRE (the transform-origin of
+ * `.zoom-overlay-canvas`), never an element rect centre: the canvas' current
+ * screen centre already includes the pan. A finger lifted from a pinch hands
+ * over to panning with the remaining finger. */
 function onOverlayTouchStart(e: TouchEvent) {
   overlayLastTouchAt = Date.now()
   const pair = touchPair(e)
@@ -1277,10 +1340,9 @@ function onOverlayTouchStart(e: TouchEvent) {
     if (!(dist > 0)) return
     overlayPinchStartDist = dist
     overlayPinchStartScale = overlayScale.value
-    const center = overlayCenter(e)
     const mid = fingerMid(pair.a, pair.b)
-    const focal = { x: mid.x - center.x, y: mid.y - center.y }
-    overlayPinchAnchor = contentUnder(overlayX.value, overlayY.value, overlayScale.value, focal)
+    const focal = focalFromClient(mid.x, mid.y)
+    overlayPinchAnchor = zoomContentUnder(overlayX.value, overlayY.value, overlayScale.value, focal)
     overlayTouchMoved = true
     isDragging.value = false
     dragStarted = false
@@ -1291,6 +1353,7 @@ function onOverlayTouchStart(e: TouchEvent) {
     dragStarted = false
     dragStartX = e.touches[0]!.clientX
     dragStartY = e.touches[0]!.clientY
+    lastOverlayFocal.value = focalFromClient(dragStartX, dragStartY)
   }
 }
 function onOverlayTouchMove(e: TouchEvent) {
@@ -1301,12 +1364,12 @@ function onOverlayTouchMove(e: TouchEvent) {
     const dist = fingerDistance(pair.a, pair.b)
     if (!(dist > 0)) return
     const scale = clampOverlayScale(overlayPinchStartScale * (dist / overlayPinchStartDist))
-    const center = overlayCenter(e)
     const mid = fingerMid(pair.a, pair.b)
-    const focal = { x: mid.x - center.x, y: mid.y - center.y }
-    const pan = pinchTo(overlayPinchAnchor, focal, scale)
+    const focal = focalFromClient(mid.x, mid.y)
+    const pan = zoomPinchTo(overlayPinchAnchor, focal, scale)
+    lastOverlayFocal.value = focal
     setOverlayPinching(true)
-    setOverlayTransform(scale, pan.tx, pan.ty)
+    setOverlayTransform(scale, pan.x, pan.y)
     overlayTouchMoved = true
   } else if (e.touches.length === 1 && isDragging.value) {
     const t = e.touches[0]!
@@ -1319,6 +1382,7 @@ function onOverlayTouchMove(e: TouchEvent) {
       overlayY.value += dy / (overlayScale.value || 1)
       dragStartX = t.clientX
       dragStartY = t.clientY
+      lastOverlayFocal.value = focalFromClient(t.clientX, t.clientY)
       overlayTouchMoved = true
     }
   }
@@ -1439,12 +1503,15 @@ watch(() => props.tagPanel, () => { nextTick(scheduleToolbarPos) })
  */
 watch(isZoomed, (zoomedNow) => {
   if (zoomedNow) onTypeClear()
-  // Capture the outgoing toolbar's box BEFORE Vue patches the v-if branch:
-  // the incoming toolbar consumes it in onMounted for its FLIP (both directions
-  // — on exit the new normal toolbar mounts before the zoom one unmounts).
+  else lastOverlayFocal.value = null
+  // `sync`: capture the outgoing toolbar's box at the exact moment zoom state
+  // flips, BEFORE Vue patches the v-if branches (on exit the new normal
+  // toolbar mounts before the zoom one unmounts, so a pre/post watcher can
+  // miss the old DOM ordering). The incoming toolbar consumes the rect in
+  // onMounted for its FLIP in BOTH directions.
   const el = document.getElementById(p.value + 'Toolbar')
   if (el) rememberToolbarRect(p.value, el.getBoundingClientRect())
-})
+}, { flush: 'sync' })
 watch(() => props.zoomMode, (val) => {
   if (val && props.isOpen && !isZoomed.value) {
     nextTick(() => {
@@ -1520,7 +1587,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport to="body" :disabled="inline">
     <!-- Renderless keyboard + fullscreenchange handler -->
     <LightboxShell
       :isOpen="!!(isOpen && !!currentFile)"
@@ -1556,7 +1623,7 @@ onUnmounted(() => {
       :id="p + 'Overlay'"
       ref="overlayRef"
       class="shared-lightbox"
-      :class="{ open: isOpenReady, 'lb-mobile': isMobileViewer, 'lb-zoomed': isZoomed }"
+      :class="{ open: isOpenReady, 'lb-mobile': isMobileViewer, 'lb-zoomed': isZoomed, 'lb-inline': inline }"
       :data-sfw-mask="sfwMasked ? 'true' : 'false'"
       role="dialog"
       aria-modal="true"
@@ -1701,8 +1768,8 @@ onUnmounted(() => {
             :currentFile
             :downloadLabelFn="toolbarDownloadLabelFn"
             @zoom-toggle="toggleZoom"
-            @zoom-in="zoomIn"
-            @zoom-out="zoomOut"
+            @zoom-in="onToolbarZoomIn"
+            @zoom-out="onToolbarZoomOut"
             @zoom-reset="resetZoomToOriginal"
             @slideshow-toggle="toggleSlideshow"
             @fullscreen-toggle="toggleDocFullscreen"
@@ -1908,8 +1975,8 @@ onUnmounted(() => {
         :currentFile
         :downloadLabelFn="toolbarDownloadLabelFn"
         @zoom-toggle="toggleZoom"
-        @zoom-in="zoomIn"
-        @zoom-out="zoomOut"
+        @zoom-in="onToolbarZoomIn"
+        @zoom-out="onToolbarZoomOut"
         @zoom-reset="resetZoomToOriginal"
         @slideshow-toggle="toggleSlideshow"
         @fullscreen-toggle="toggleDocFullscreen"

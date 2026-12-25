@@ -122,9 +122,12 @@ function onSearchKeydown(e: KeyboardEvent): void {
     }
     // Keep the highlighted option inside the 320px scroll window.
     void nextTick(() => {
-      autocompleteList.value
-        ?.querySelector<HTMLElement>('.cs-autocomplete-highlight')
-        ?.scrollIntoView?.({ block: 'nearest' })
+      const list = autocompleteList.value
+      const item = list?.querySelector<HTMLElement>('.cs-autocomplete-highlight')
+      item?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      // Never let reveal-on-keyboard pan the list sideways: the highlighted row
+      // must keep its left padding flush with the rest of the list.
+      if (list) list.scrollLeft = 0
     })
   }
 }
@@ -331,15 +334,23 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  right: 0;
+  right: auto;
+  /* Content-sized, not stretched across an entire desktop input: a handful of
+     short tag suggestions should read as a compact list, not a 1500px sheet of
+     empty rows. Grows with long tags up to 560px, then ellipsis + title. */
+  width: max-content;
+  min-width: min(100%, 320px);
+  max-width: min(100%, 560px);
   z-index: 100;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 4px;
+  padding: 6px;
   max-height: 320px;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   background: var(--ob-well, var(--surface, #1a1a1a));
   border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-md, 12px);
@@ -350,8 +361,10 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 8px 10px;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 8px 12px;
   border-radius: var(--radius-sm, 8px);
   font-size: 14px;
   line-height: 1.35;
@@ -379,7 +392,10 @@ onUnmounted(() => {
 .cs-autocomplete-highlight:hover {
   background: var(--ob-raise, var(--surface2, #2a2a2a));
   color: var(--ob-ink-bright, var(--ob-ink, var(--text, #e0e0e0)));
+  /* Left rail drawn inside the row's own padding so the first glyph never sits
+     under it or gets clipped at the rounded corner. */
   box-shadow: inset 2px 0 0 var(--ob-accent, var(--v2c-primary, #6366f1));
+  padding-left: 14px;
 }
 
 .cs-autocomplete-item:focus-visible {

@@ -30,6 +30,7 @@ import i18n from '../i18n'
 import ContentSearch from '../mediavault/components/ContentSearch.vue'
 import SearchSamplesOverlay from '../mediavault/views/search/SearchSamplesOverlay.vue'
 import { resetSfwForTests, isSfwMasked, setSfwEnabled } from '../shared/sfw'
+import { cssBlock, declaration } from './galleryCss'
 
 /* ── fetch harness ─────────────────────────────────────────────────────────── */
 
@@ -537,6 +538,17 @@ describe('SearchSamplesOverlay — SFW', () => {
     expect(strip).toContain('overflow-x: auto')
     expect(strip).not.toContain('flex-wrap')
 
+    // Natural aspect on both piles: no square-only fit/letterbox mode.
+    expect(source).not.toContain('ss-thumb--fit')
+    expect(source).not.toContain('object-fit: contain')
+    const thumb = cssBlock(source, '.ss-thumb')
+    expect(declaration(thumb, 'height')).toBe('132px')
+    expect(declaration(thumb, 'width')).toContain('var(--ss-thumb-width, auto)')
+    const name = cssBlock(source, '.ss-name')
+    // names wrap instead of clipping on one line
+    expect(declaration(name, 'white-space')).not.toBe('nowrap')
+    expect(name).toContain('overflow-wrap: anywhere')
+
     // Every transition this file adds sits inside the one reduced-motion gate.
     const gate = source.slice(source.indexOf('@media (prefers-reduced-motion: reduce)'))
     expect(gate).toContain('.ss-thumb img')
@@ -729,6 +741,45 @@ describe('SearchSamplesOverlay — horizontal wheel + Simple pile naming', () =>
     const hint = wrapper.find('.ss-hint')
     expect(hint.exists()).toBe(true)
     expect(hint.text().length).toBeGreaterThan(0)
+
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 9. Natural-aspect thumbnails on both piles
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+describe('SearchSamplesOverlay — natural aspect strip cards', () => {
+  it('derives thumbnail width from item width/height and carries img attributes', async () => {
+    stubApi({
+      [SAMPLES_URL]: () => json(SAMPLES_PAYLOAD),
+      [UNTAGGED_URL]: () => json(UNTAGGED_PAYLOAD),
+    })
+    const wrapper = mountOverlay()
+    await flushPromises()
+
+    // samples pile: 40×40 → square 132px, no letterbox class anymore
+    const sampleItems = wrapper.findAll('[data-testid="samples-strip"] > li')
+    expect(sampleItems).toHaveLength(2)
+    expect(sampleItems[0]!.find('.ss-thumb--fit').exists()).toBe(false)
+    expect(sampleItems[0]!.find('.ss-thumb').classes()).toContain('ss-thumb--sized')
+    expect(sampleItems[0]!.find('img').attributes('width')).toBe('40')
+    expect(sampleItems[0]!.find('img').attributes('height')).toBe('40')
+    expect(sampleItems[0]!.attributes('style')).toContain('--ss-thumb-width: 132px')
+
+    // Simple pile: 800×1200 → 88px wide (clamped min), 900×900 → 132px
+    await wrapper.find('[data-testid="samples-seg-no-match"]').trigger('click')
+    await flushPromises()
+    const noMatchItems = wrapper.findAll('[data-testid="samples-strip"] > li')
+    expect(noMatchItems).toHaveLength(2)
+    expect(noMatchItems[0]!.find('img').attributes('width')).toBe('800')
+    expect(noMatchItems[0]!.find('img').attributes('height')).toBe('1200')
+    expect(noMatchItems[0]!.attributes('style')).toContain('--ss-thumb-width: 88px')
+    expect(noMatchItems[1]!.attributes('style')).toContain('--ss-thumb-width: 132px')
+    // both piles use the same aspect-preserving thumb class (no fit variant)
+    expect(noMatchItems[0]!.find('.ss-thumb').classes()).toContain('ss-thumb--sized')
+    expect(wrapper.find('.ss-thumb--fit').exists()).toBe(false)
 
     wrapper.unmount()
   })

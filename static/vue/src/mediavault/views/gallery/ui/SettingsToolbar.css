@@ -415,6 +415,9 @@
      opacity and its final width on the first frame — no overshoot, no stagger, no
      `visibility` delay. The transform's CLOSED value never paints, because the cell
      is 0 wide and clipped. */
+  .gv-group,
+  .gv-divider,
+  .gv-gap,
   .gv-expand,
   .gv-expand__inner,
   .gv-expand .gv-btn,
@@ -589,6 +592,66 @@
   max-width: 0px;
 }
 
+/* ---------- ANCHORED EXPANSION (owner, 2026-12-26) ----------
+   The trigger never moves. The cell leaves the row's flow and is anchored to the
+   group's left (`right` side) or right (`left` side), so opening changes no layout
+   width — a centred row cannot re-centre and the trigger stays under the pointer.
+   Room is opened by translating the neighbours (rules right below); the trigger and
+   the opposite side never move. A disclosure that falls back to a flat row at a
+   wide tier renders no cell, so `data-disclosure` gates both the padding and the
+   absolute positioning.
+
+   The 4px padding stands in for the trailing flex gap the out-of-flow cell used to
+   contribute while closed (`gap: 4px` + a zero-width cell), keeping the closed row
+   width byte-identical. `width: max-content` compensates for an absolute box's
+   shrink-to-fit against the trigger's narrow containing block: the measured
+   `--gv-expand-w` still owns the animated `max-width`. */
+.gv-group[data-disclosure='true'] {
+  padding-right: 4px;
+  /* The cell is absolutely anchored to this group, so the group is its containing
+     block. Non-disclosure groups (and every flat row) are left untouched. */
+  position: relative;
+}
+
+.gv-group[data-disclosure='true'] > .gv-expand {
+  position: absolute;
+  top: 50%;
+  width: max-content;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+
+.gv-group[data-disclosure='true'] > .gv-expand[data-side='right'] {
+  left: 100%;
+}
+
+.gv-group[data-disclosure='true'] > .gv-expand[data-side='left'] {
+  right: 100%;
+}
+
+/* The neighbours make the room. Left: everything before the open group moves left
+   by the cell width (the open group and everything after it stay exactly put).
+   Right: everything after it moves right; what is before stays put. The transforms
+   are layout-free, so the strip's centring and the trigger's x never change. */
+.gv-toolbar > .gv-group,
+.gv-toolbar > .gv-divider,
+.gv-toolbar > .gv-gap {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gv-toolbar[data-expand-side='left'] > :not(.gv-scroll-cue):not([data-measure-rail]) {
+  transform: translateX(calc(-1 * var(--gv-expand-shift, 0px)));
+}
+
+.gv-toolbar[data-expand-side='left'] > .gv-group[data-expanded='true'],
+.gv-toolbar[data-expand-side='left'] > .gv-group[data-expanded='true'] ~ :not(.gv-scroll-cue):not([data-measure-rail]) {
+  transform: translateX(0);
+}
+
+.gv-toolbar[data-expand-side='right'] > .gv-group[data-expanded='true'] ~ :not(.gv-scroll-cue):not([data-measure-rail]) {
+  transform: translateX(var(--gv-expand-shift, 0px));
+}
+
 /* THE INNER ROW — the pills themselves, at the group's own 4px rhythm. It carries
    no `overflow`, so its `scrollWidth` is the true content width the trigger's cell
    animates to. `width: max-content` makes that width independent of the cell's
@@ -640,6 +703,24 @@
 .gv-expand[data-open='true'] .gv-expand__inner {
   transform: none;
   opacity: 1;
+}
+
+/* The left side is the mirror of the base right animation: the row slides out from
+   under the trigger leftwards, so the closed offset points right and the origin is
+   the edge nearest the trigger. The measured `max-width` opens the box itself. */
+.gv-expand[data-side='right'] .gv-expand__inner {
+  transform-origin: left center;
+}
+
+.gv-expand[data-side='left'] .gv-expand__inner {
+  padding-left: 0;
+  padding-right: 4px;
+  transform-origin: right center;
+  transform: translateX(28px) scaleX(0.88);
+}
+
+.gv-expand[data-side='left'][data-open='true'] .gv-expand__inner {
+  transform: none;
 }
 
 /* ---------- THE PER-PILL STAGGER, SHORTENED (owner, 2026-11-14) ----------

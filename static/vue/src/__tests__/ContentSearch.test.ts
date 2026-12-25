@@ -194,9 +194,14 @@ describe('ContentSearch.vue grid card DOM behavior', () => {
     expect(imgEl.style.position).toBe('')
     expect(imgEl.style.zIndex).toBe('')
 
-    // все три бейджа рендерятся
+    // все три бейджа рендерятся; AI badge carries its degree class + label
     expect(wrapper.find('.cs-fc-badge').exists()).toBe(true)
-    expect(wrapper.find('.cs-ai-badge').exists()).toBe(true)
+    const aiBadge = wrapper.find('.cs-ai-badge')
+    expect(aiBadge.exists()).toBe(true)
+    expect(aiBadge.classes()).toContain('cs-ai-badge--generated')
+    expect(aiBadge.text()).toBe('AI gen')
+    expect(aiBadge.attributes('title')).toBe('AI-generated')
+    expect(aiBadge.attributes('aria-label')).toBe('AI-generated')
     expect(wrapper.find('.cs-vid-badge').exists()).toBe(true)
 
     // после load → скелетон получает .loaded (glow гаснет, бейджи остаются)
@@ -446,7 +451,7 @@ function strokeOf(el: Element): string {
 }
 
 describe('ContentSearch.vue accent tag chips', () => {
-  it('renders at most 3 chips total, with no category labels and no +N marker', async () => {
+  it('renders at most 5 chips total, identity first, with no category labels and no +N marker', async () => {
     const wrapper = await mountWithPayload({
       results: {
         rule34: {
@@ -469,13 +474,20 @@ describe('ContentSearch.vue accent tag chips', () => {
     })
 
     const chips = wrapper.findAll('button.cs-tag-chip')
-    expect(chips).toHaveLength(3)
+    expect(chips).toHaveLength(5)
     expect(wrapper.find('.cs-tag-group-label').exists()).toBe(false)
     expect(wrapper.find('.cs-tag-more').exists()).toBe(false)
-    // category-priority fallback (frequencies endpoint 404 here): artist leads
+    // identity first, then payload-order general tags (frequencies endpoint 404)
+    expect(chips.map(c => c.text())).toEqual([
+      'alpha_artist',
+      'beta_general',
+      'gamma_general',
+      'delta_general',
+      'epsilon_general',
+    ])
     expect(chips[0]!.attributes('data-category')).toBe('artist')
-    expect(chips[0]!.attributes('data-tag')).toBe('alpha_artist')
-    // meta is excluded from accent chips
+    expect(chips[1]!.attributes('data-category')).toBe('general')
+    // meta is excluded from chips
     expect(chips.some(c => c.text() === 'highres')).toBe(false)
 
     // chip click selects the TAG (toggles aria-pressed) and does not open the card

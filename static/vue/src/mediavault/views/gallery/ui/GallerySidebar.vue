@@ -74,7 +74,8 @@
 //   prop-driven component would need a second edit to that file. `GalleryGrid`
 //   already reads the store directly; so does this.
 
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useReducedMotion, vMotion } from 'motion-v'
 
 import { useGalleryStore } from '../../../stores/useGallery'
 import { useMediaQuery } from '../../../../composables/useMediaQuery'
@@ -85,9 +86,11 @@ import { useGalleryTagSelection } from './use-gallery-tag-selection'
 import { useGalleryTagsUrl } from './use-gallery-tags-url'
 import {
   ensureCategoryMap,
+  sidebarChipMotion,
   sidebarChipPaint,
   sidebarGroups,
   sidebarHeadingColour,
+  type SidebarChipMotionOptions,
 } from './use-gallery-sidebar-groups'
 
 const store = useGalleryStore()
@@ -108,6 +111,51 @@ const open = computed<boolean>(() => store.sidebarOpen)
  * real tag an empty page cannot show) therefore still has its remove button.
  */
 const groups = computed(() => sidebarGroups(store.paged, store.categories))
+
+/*
+ * ── TAGS ENTER WITH A SHORT STAGGER ON PAGE CHANGE (2026-12-26) ─────────────
+ * Switching pages replaces the page-scoped tag vocabulary. Each chip is a real
+ * `<button>` with `v-motion` (motion-v directive) animating ONLY `opacity` and
+ * `transform` (`y` + slight `scale`) — no layout animation, no sticky-position
+ * impact, no DOM wrapper that would change the `.gv-chips` geometry.
+ *
+ * The key includes `animationEpoch`, bumped only when `store.page` changes
+ * WITHOUT a tag/query filter change in the same tick. A pager page switch
+ * therefore remounts the chips and replays the stagger; clicking a tag chip
+ * (which filters and resets the page to 1) keeps existing chips mounted, so
+ * keyboard focus and the DOM stay put.
+ *
+ * Disappearing chips unmount immediately (no AnimatePresence exit layer), so
+ * they can never intercept clicks aimed at the new chips. `useReducedMotion()`
+ * collapses the motion to duration 0 / `initial: false` and publishes
+ * `data-motion="reduce"` on the root for CSS/tests; no `@media` block is added
+ * (the file's stylesheet gate count stays pinned by `GalleryUiFxMotionGates`).
+ */
+const reduceMotion = useReducedMotion()
+const animationEpoch = ref(0)
+watch(
+  () => [store.page, store.selectedTags.join('\u0000'), store.query] as const,
+  ([page, tags, query], previous) => {
+    if (previous === undefined) return
+    const [prevPage, prevTags, prevQuery] = previous
+    const filterChanged = tags !== prevTags || query !== prevQuery
+    if (page !== prevPage && !filterChanged) animationEpoch.value += 1
+  },
+)
+
+const MOTION_ORDER_SLOTS = 64
+const chipMotionList = computed<readonly SidebarChipMotionOptions[]>(() =>
+  Array.from({ length: MOTION_ORDER_SLOTS }, (_, order) =>
+    sidebarChipMotion(Boolean(reduceMotion.value), order),
+  ),
+)
+function chipMotion(order: number): SidebarChipMotionOptions {
+  const list = chipMotionList.value
+  return list[Math.min(Math.max(order, 0), list.length - 1)] ?? sidebarChipMotion(Boolean(reduceMotion.value), 0)
+}
+function chipKey(tag: string): string {
+  return `${animationEpoch.value}:${tag}`
+}
 
 /*
  * ── WHY THE `phone` QUERY IS STILL READ HERE ────────────────────────────────
@@ -209,6 +257,7 @@ function onChipClick(tag: string): void {
     :class="{ 'gv-sidebar--collapsed': !open }"
     data-slot="sidebar"
     :data-open="open"
+    :data-motion="reduceMotion ? 'reduce' : undefined"
   >
     <aside
       id="gv-sidebar-panel"
@@ -226,7 +275,7 @@ function onChipClick(tag: string): void {
       <p v-if="groups.length === 0" class="gv-empty" data-testid="sidebar-empty">{{ t('mv.gallery.tagsEmpty') }}</p>
 
       <section
-        v-for="group in groups"
+        v-for="(group, groupIndex) in groups"
         :key="group.key"
         class="gv-group"
         data-testid="sidebar-group"
@@ -273,8 +322,8 @@ function onChipClick(tag: string): void {
             like an empty result set.
           -->
           <button
-            v-for="chip in group.chips"
-            :key="chip.tag"
+            v-for="(chip, chipIndex) in group.chips"
+            :key="chipKey(chip.tag)"
             class="gv-chip"
             type="button"
             data-testid="sidebar-chip"
@@ -282,6 +331,7 @@ function onChipClick(tag: string): void {
             :title="chip.tag"
             :aria-pressed="isSelected(chip.tag)"
             :style="sidebarChipPaint(chip, isSelected(chip.tag))"
+            v-motion="chipMotion(groupIndex * 3 + chipIndex)"
             @click="onChipClick(chip.tag)"
           >{{ chip.label }} <span class="gv-chip-count">({{ chip.count }})</span></button>
         </div>

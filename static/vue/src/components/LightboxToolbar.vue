@@ -177,14 +177,21 @@ watch(
  * outgoing instance leaves its measured rect; the incoming one animates from
  * that rect to its own with transform only (motion-v). Reduced motion skips the
  * hand-off entirely and renders the toolbar in its final place. */
-const toolbarRoot = (): HTMLElement | null =>
-  document.getElementById(p() + 'Toolbar')
+const toolbarRef = ref<unknown>(null)
+function ownToolbarElement(): HTMLElement | null {
+  const raw: unknown = toolbarRef.value
+  if (raw instanceof HTMLElement) return raw
+  const el = (raw as { $el?: unknown } | null)?.$el
+  if (el instanceof HTMLElement) return el
+  // Fallback only when the component ref is unavailable.
+  return document.getElementById(p() + 'Toolbar')
+}
 
 const flipState = ref({ x: 0, y: 0, scaleX: 1, scaleY: 1 })
 const flipTransition = ref<Record<string, unknown>>({ duration: 0 })
 
 onMounted(() => {
-  const el = toolbarRoot()
+  const el = ownToolbarElement()
   const flip = el ? consumeToolbarFlip(p(), el.getBoundingClientRect()) : null
   if (reduceMotion.value || !flip) return
   flipState.value = { x: flip.x, y: flip.y, scaleX: flip.scaleX, scaleY: flip.scaleY }
@@ -199,7 +206,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (!reduceMotion.value) {
-    rememberToolbarRect(p(), toolbarRoot()?.getBoundingClientRect() ?? null)
+    rememberToolbarRect(p(), ownToolbarElement()?.getBoundingClientRect() ?? null)
   }
   if (volTimer) {
     clearTimeout(volTimer)
@@ -214,6 +221,7 @@ onBeforeUnmount(() => {
 
 <template>
   <motion.div
+    ref="toolbarRef"
     :id="p() + 'Toolbar'"
     class="lightbox-toolbar lb-toolbar-motion"
     :class="{

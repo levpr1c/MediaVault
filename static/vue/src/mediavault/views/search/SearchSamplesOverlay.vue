@@ -335,6 +335,52 @@ function thumbUrl(path: string): string {
   return `/api/thumbnail?path=${encodeURIComponent(path)}`
 }
 
+/* ───────── Natural-aspect strip thumbnails ─────────
+ * Both piles show the photo at its own aspect: fixed strip height (132px),
+ * width derived from item.width / item.height (clamped to a sane range), and
+ * the img attributes carry the same ratio before the file loads. No square
+ * crop and no `contain` letterbox bars. Unknown dimensions fall back to the
+ * image's intrinsic aspect via CSS (`width: auto`). */
+const STRIP_HEIGHT = 132
+const THUMB_MIN_WIDTH = 88
+const THUMB_MAX_WIDTH = 240
+
+function itemDimensions(item: SampleItem | UntaggedItem): { w: number; h: number } | null {
+  const w = Number(item.width)
+  const h = Number(item.height)
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null
+  return { w, h }
+}
+
+function thumbWidth(item: SampleItem | UntaggedItem): number | undefined {
+  const dims = itemDimensions(item)
+  if (!dims) return undefined
+  const raw = Math.round(STRIP_HEIGHT * (dims.w / dims.h))
+  return Math.min(THUMB_MAX_WIDTH, Math.max(THUMB_MIN_WIDTH, raw))
+}
+
+function itemAspectStyle(item: SampleItem | UntaggedItem): Record<string, string> | undefined {
+  const width = thumbWidth(item)
+  const dims = itemDimensions(item)
+  if (width === undefined || !dims) return undefined
+  return {
+    '--ss-aspect': `${dims.w} / ${dims.h}`,
+    '--ss-thumb-width': `${width}px`,
+  }
+}
+
+function itemAspectClass(item: SampleItem | UntaggedItem): string {
+  return itemDimensions(item) ? 'ss-thumb ss-thumb--sized' : 'ss-thumb'
+}
+
+function naturalWidth(item: SampleItem | UntaggedItem): number | undefined {
+  return itemDimensions(item)?.w
+}
+
+function naturalHeight(item: SampleItem | UntaggedItem): number | undefined {
+  return itemDimensions(item)?.h
+}
+
 /* ───────── SFW ───────── */
 
 function masked(path: string): boolean {
@@ -495,10 +541,13 @@ onUnmounted(() => {
         :data-path="item.path"
         :data-sfw-mask="masked(item.path) ? 'true' : 'false'"
         :data-state="itemState(item)"
+        :style="itemAspectStyle(item)"
       >
-        <div class="ss-thumb" :class="{ 'ss-thumb--fit': segment === 'samples' }">
+        <div :class="itemAspectClass(item)">
           <img
             :src="thumbUrl(item.path)"
+            :width="naturalWidth(item)"
+            :height="naturalHeight(item)"
             :alt="''"
             loading="lazy"
             decoding="async"
@@ -706,15 +755,25 @@ onUnmounted(() => {
 .ss-item {
   position: relative;
   flex: 0 0 auto;
-  width: 132px;
+  width: auto;
+  max-width: 240px;
   margin: 0;
   scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
+/* Natural aspect on both piles: fixed 132px strip height, width from the
+   item's own ratio (inline `--ss-thumb-width`, clamped 88–240px). Unknown
+   dimensions fall back to width:auto + the image's intrinsic ratio. */
 .ss-thumb {
   position: relative;
-  width: 132px;
+  flex: 0 0 auto;
   height: 132px;
+  width: var(--ss-thumb-width, auto);
+  min-width: 88px;
+  max-width: 240px;
   overflow: hidden;
   border: 1px solid var(--ob-rule, var(--border, #333));
   border-radius: var(--radius-sm, 8px);
@@ -722,18 +781,19 @@ onUnmounted(() => {
 }
 
 .ss-thumb img {
-  width: 100%;
-  height: 100%;
   display: block;
+  height: 132px;
+  width: auto;
+  max-width: 240px;
   object-fit: cover;
   transition: filter 180ms ease-out;
 }
 
-/* A `sample_*` file IS a low-resolution preview: cropping it would hide the very
-   thing the reader is inspecting, so this one segment letterboxes instead of
-   covering. The library pile is a normal grid surface and keeps `cover`. */
-.ss-thumb--fit img {
-  object-fit: contain;
+/* Known dimensions: the box already has the exact aspect, so fill it edge to
+   edge (no bars, no square crop; a sub-pixel rounding crop at most). */
+.ss-thumb--sized img {
+  width: 100%;
+  height: 100%;
 }
 
 .ss-reveal {
@@ -845,7 +905,12 @@ html[data-sfw='true'] .ss-strip .ss-item[data-sfw-mask='true'] .ss-thumb img {
 
 /* ── Loading bones: flat boxes. No shimmer, so there is nothing to gate and
       nothing arriving late behind the real previews. ── */
+.ss-item--bone {
+  width: 132px;
+}
+
 .ss-item--bone .ss-thumb {
+  width: 132px;
   background: var(--ob-raise, var(--surface2, #2a2a2a));
 }
 

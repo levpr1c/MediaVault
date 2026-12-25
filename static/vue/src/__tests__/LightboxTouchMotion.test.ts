@@ -4,6 +4,13 @@ import { nextTick } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import Lightbox from '../components/Lightbox.vue'
+import LightboxToolbar from '../components/LightboxToolbar.vue'
+import {
+  mapSourceRectToOverlay,
+  zoomContentUnder,
+  zoomPanAroundFocal,
+  zoomPinchTo,
+} from '../composables/useLightboxZoom'
 import {
   clearToolbarFlip,
   consumeToolbarFlip,
@@ -523,5 +530,319 @@ describe('toolbar swap motion', () => {
     expect(toolbarCss).not.toContain('padding .3s')
     expect(toolbarCss).toContain('translate:-50% 0')
     expect(toolbarCss).not.toContain('transform:translateX')
+  })
+})
+
+
+/* ═══════════════════════════════════════════════════════════════
+ * 5 · FOCAL MATH + NO CENTER JUMP ON ENTRY
+ * ═══════════════════════════════════════════════════════════════ */
+function rectObj(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    left, top, width, height,
+    x: left, y: top, right: left + width, bottom: top + height,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
+function mockImgGeometry(img: HTMLImageElement, rect: DOMRect, nw: number, nh: number): void {
+  Object.defineProperty(img, 'getBoundingClientRect', { value: () => rect, configurable: true })
+  Object.defineProperty(img, 'naturalWidth', { value: nw, configurable: true })
+  Object.defineProperty(img, 'naturalHeight', { value: nh, configurable: true })
+}
+
+describe('zoom focal math · centre-origin model', () => {
+  it('zoomPanAroundFocal preserves the content under the focal point (non-zero pan)', () => {
+    const before = { scale: 1.5, x: 30, y: -20 }
+    const focal = { x: 100, y: -50 }
+    const anchor = zoomContentUnder(before.x, before.y, before.scale, focal)
+    const pan = zoomPanAroundFocal(before.x, before.y, before.scale, focal, 2.5)
+    const afterAnchor = zoomContentUnder(pan.x, pan.y, 2.5, focal)
+    expect(afterAnchor.x).toBeCloseTo(anchor.x, 9)
+    expect(afterAnchor.y).toBeCloseTo(anchor.y, 9)
+    // Screen projection of the anchored content point is the focal itself.
+    const projected = {
+      x: 640 + pan.x + 2.5 * anchor.x,
+      y: 400 + pan.y + 2.5 * anchor.y,
+    }
+    expect(projected.x).toBeCloseTo(640 + focal.x, 9)
+    expect(projected.y).toBeCloseTo(400 + focal.y, 9)
+  })
+
+  it('mapSourceRectToOverlay anchors the photo centre at its current screen position (tag-panel offset preserved)', () => {
+    const source = rectObj(100, 200, 600, 400)
+    const viewport = { width: 1280, height: 800 }
+    const mapped = mapSourceRectToOverlay({
+      sourceRect: source,
+      naturalWidth: 1200,
+      naturalHeight: 800,
+      viewport,
+      anchorScreen: { x: 400, y: 400 }, // photo centre (left of viewport centre)
+      currentScreen: { x: 400, y: 400 },
+      ratio: 1,
+    })!
+    expect(mapped).not.toBeNull()
+    expect(mapped.scale, 'ratio is the overlay scale unit').toBe(1)
+    // Pan = photo centre - viewport centre = (400-640, 400-400)
+    expect(mapped.x).toBeCloseTo(-240, 9)
+    expect(mapped.y).toBeCloseTo(0, 9)
+    // The photo's centre (anchor local = 0) lands at the source centre.
+    expect(640 + mapped.x).toBeCloseTo(400, 6)
+    expect(400 + mapped.y).toBeCloseTo(400, 6)
+  })
+
+  it('mapSourceRectToOverlay keeps the pinch anchor under fingers at ratio > 1', () => {
+    const source = rectObj(100, 200, 600, 400)
+    const viewport = { width: 1280, height: 800 }
+    const anchorScreen = { x: 250, y: 300 }
+    const currentScreen = { x: 300, y: 330 }
+    const mapped = mapSourceRectToOverlay({
+      sourceRect: source,
+      naturalWidth: 1200,
+      naturalHeight: 800,
+      viewport,
+      anchorScreen,
+      currentScreen,
+      ratio: 2,
+    })!
+    expect(mapped).not.toBeNull()
+    expect(mapped.scale).toBeCloseTo(2, 9)
+    // Canvas-local anchored point projects to the CURRENT finger midpoint.
+    const projected = {
+      x: 640 + mapped.x + mapped.scale * mapped.anchor.x,
+      y: 400 + mapped.y + mapped.scale * mapped.anchor.y,
+    }
+    expect(projected.x).toBeCloseTo(currentScreen.x, 6)
+    expect(projected.y).toBeCloseTo(currentScreen.y, 6)
+    expect(mapped.x).not.toBe(0)
+  })
+
+  it('entering zoom via + uses the photo rect (tag-panel offset) and keeps pan on subsequent zoom-in', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    const img = wrapper.find('.lb-img-wrap img').element as HTMLImageElement
+    mockImgGeometry(img, rectObj(100, 200, 600, 400), 1200, 800)
+
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+    expect((wrapper.vm as any).overlayX).toBeCloseTo(-240, 5)
+    expect((wrapper.vm as any).overlayY).toBeCloseTo(0, 5)
+    expect((wrapper.vm as any).overlayScale).toBeCloseTo(1, 5)
+
+    // Zoom-in while already zoomed: no reset of pan (was -240,0), scale ×1.4.
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    expect((wrapper.vm as any).overlayX).toBeCloseTo(-240, 5)
+    expect((wrapper.vm as any).overlayY).toBeCloseTo(0, 5)
+    expect((wrapper.vm as any).overlayScale).toBeCloseTo(1.4, 5)
+    wrapper.unmount()
+  })
+
+  it('zoom-in around the last pointer over the overlay keeps content under the cursor', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    // Apply a known zoomed/panned state.
+    ;(wrapper.vm as any).overlayScale = 2
+    ;(wrapper.vm as any).overlayX = 40
+    ;(wrapper.vm as any).overlayY = -30
+    await nextTick()
+    const overlay = wrapper.find('.zoom-overlay').element
+    const cursor = { x: 700, y: 340 }
+    overlay.dispatchEvent(new MouseEvent('mousemove', { clientX: cursor.x, clientY: cursor.y, bubbles: true }))
+    await nextTick()
+    const before = zoomContentUnder(40, -30, 2, { x: cursor.x - 640, y: cursor.y - 400 })
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    const afterScale = (wrapper.vm as any).overlayScale as number
+    const afterX = (wrapper.vm as any).overlayX as number
+    const afterY = (wrapper.vm as any).overlayY as number
+    expect(afterScale).toBeCloseTo(2 * 1.4, 5)
+    const after = zoomContentUnder(afterX, afterY, afterScale, { x: cursor.x - 640, y: cursor.y - 400 })
+    expect(after.x).toBeCloseTo(before.x, 6)
+    expect(after.y).toBeCloseTo(before.y, 6)
+    wrapper.unmount()
+  })
+
+  it('two-finger pinch on the unzoomed photo (mocked layout) stays under fingers, not viewport centre', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    const media = wrapper.find('.lightbox-media').element
+    const img = wrapper.find('.lb-img-wrap img').element as HTMLImageElement
+    mockImgGeometry(img, rectObj(100, 200, 600, 400), 1200, 800)
+
+    const startMid = { x: 250, y: 300 }
+    const endMid = { x: 300, y: 330 }
+    dispatchTouch(media, 'touchstart', [{ x: 200, y: 300 }, { x: 300, y: 300 }])
+    const move = dispatchTouch(media, 'touchmove', [{ x: 200, y: 330 }, { x: 400, y: 330 }])
+    expect(move.defaultPrevented).toBe(true)
+    await nextTick()
+
+    const mapped = mapSourceRectToOverlay({
+      sourceRect: rectObj(100, 200, 600, 400),
+      naturalWidth: 1200,
+      naturalHeight: 800,
+      viewport: { width: 1280, height: 800 },
+      anchorScreen: startMid,
+      currentScreen: endMid,
+      ratio: 2,
+    })!
+    expect((wrapper.vm as any).overlayScale).toBeCloseTo(mapped.scale, 5)
+    expect((wrapper.vm as any).overlayX).toBeCloseTo(mapped.x, 4)
+    expect((wrapper.vm as any).overlayY).toBeCloseTo(mapped.y, 4)
+    const sx = (wrapper.vm as any).overlayX as number
+    const sy = (wrapper.vm as any).overlayY as number
+    const sc = (wrapper.vm as any).overlayScale as number
+    const projected = {
+      x: 640 + sx + sc * mapped.anchor.x,
+      y: 400 + sy + sc * mapped.anchor.y,
+    }
+    expect(projected.x).toBeCloseTo(endMid.x, 5)
+    expect(projected.y).toBeCloseTo(endMid.y, 5)
+    // Not the layout-less centre fallback.
+    expect(sx).not.toBe(0)
+
+    // Continuing the same gesture keeps using the same anchor + ratio.
+    const endMid2 = { x: 340, y: 360 }
+    dispatchTouch(media, 'touchmove', [{ x: 190, y: 360 }, { x: 490, y: 360 }])
+    await nextTick()
+    const expected3 = zoomPinchTo(mapped.anchor, { x: endMid2.x - 640, y: endMid2.y - 400 }, 3)
+    expect((wrapper.vm as any).overlayScale).toBeCloseTo(3, 5)
+    expect((wrapper.vm as any).overlayX).toBeCloseTo(expected3.x, 4)
+    expect((wrapper.vm as any).overlayY).toBeCloseTo(expected3.y, 4)
+    wrapper.unmount()
+  })
+
+  it('pinch inside the overlay (with non-zero pan) keeps content under the moving midpoint', async () => {
+    const wrapper = mountLb()
+    await nextTick()
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    ;(wrapper.vm as any).overlayScale = 1.5
+    ;(wrapper.vm as any).overlayX = 30
+    ;(wrapper.vm as any).overlayY = -20
+    await nextTick()
+    const overlay = wrapper.find('.zoom-overlay').element
+
+    const startMid = { x: 500, y: 300 }
+    const endMid = { x: 560, y: 340 }
+    const focalStart = { x: startMid.x - 640, y: startMid.y - 400 }
+    const focalEnd = { x: endMid.x - 640, y: endMid.y - 400 }
+    const anchor = zoomContentUnder(30, -20, 1.5, focalStart)
+
+    dispatchTouch(overlay, 'touchstart', [{ x: 450, y: 300 }, { x: 550, y: 300 }])
+    dispatchTouch(overlay, 'touchmove', [{ x: 410, y: 340 }, { x: 710, y: 340 }])
+    await nextTick()
+
+    const nextScale = 1.5 * 3
+    const expected = zoomPinchTo(anchor, focalEnd, nextScale)
+    expect((wrapper.vm as any).overlayScale).toBeCloseTo(nextScale, 5)
+    expect((wrapper.vm as any).overlayX).toBeCloseTo(expected.x, 4)
+    expect((wrapper.vm as any).overlayY).toBeCloseTo(expected.y, 4)
+    const projected = {
+      x: 640 + expected.x + nextScale * anchor.x,
+      y: 400 + expected.y + nextScale * anchor.y,
+    }
+    expect(projected.x).toBeCloseTo(endMid.x, 5)
+    expect(projected.y).toBeCloseTo(endMid.y, 5)
+    wrapper.unmount()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════
+ * 6 · REVERSE TOOLBAR FLIP
+ * ═══════════════════════════════════════════════════════════════ */
+describe('toolbar FLIP · reverse (zoom → normal)', () => {
+  it('captures the zoom toolbar rect synchronously on exit and consumes it on the normal toolbar mount', async () => {
+    vi.useFakeTimers()
+    const callbacks: FrameRequestCallback[] = []
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb)
+      return callbacks.length
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.id === 'lbToolbar') {
+        return this.classList.contains('lb-zoom-toolbar')
+          ? rectObj(500, 740, 300, 44)
+          : rectObj(100, 700, 300, 44)
+      }
+      return rectObj(0, 0, 0, 0)
+    })
+
+    const wrapper = mountLb()
+    await nextTick()
+
+    // Enter zoom (forward hand-off): normal rect → zoom rect.
+    await wrapper.find('#lbZoomInBtn').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(true)
+    callbacks.splice(0).forEach((cb) => cb(0))
+    await nextTick()
+
+    // Exit via the toolbar's Zoom toggle: exitZoom waits 200ms, then the sync
+    // watcher must capture the zoom toolbar rect BEFORE Vue patches v-if.
+    await wrapper.find('.lightbox-toolbar button[title="Zoom"]').trigger('click')
+    vi.advanceTimersByTime(210)
+    await nextTick()
+
+    expect(wrapper.find('.zoom-overlay').exists()).toBe(false)
+    const normalToolbar = wrapper.findComponent(LightboxToolbar)
+    const state = (normalToolbar.vm as any).flipState
+    expect(state.x, 'reverse FLIP starts at zoom toolbar x, ends at normal x').toBeCloseTo(500 - 100, 5)
+    expect(state.y).toBeCloseTo(740 - 700, 5)
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════
+ * 7 · INLINE MODE (mounted inside another top-layer dialog)
+ * ═══════════════════════════════════════════════════════════════ */
+describe('inline mode · renders in place and does not touch history', () => {
+  it('inline=true keeps the overlay in its host, skips pushState/back, and still closes', async () => {
+    vi.useFakeTimers()
+    const pushSpy = vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const host = document.createElement('div')
+    host.id = 'inline-host'
+    document.body.appendChild(host)
+
+    const wrapper = mount(Lightbox, {
+      props: { isOpen: false, currentIndex: 0, data: FILES, inline: true },
+      attachTo: host,
+    })
+    await wrapper.setProps({ isOpen: true })
+    await nextTick()
+    const overlay = wrapper.find('.shared-lightbox')
+    expect(overlay.exists()).toBe(true)
+    expect(host.contains(overlay.element), 'inline overlay stays inside the dialog host').toBe(true)
+    expect(overlay.classes()).toContain('lb-inline')
+    expect(pushSpy, 'inline preview must not alter browser history').not.toHaveBeenCalled()
+
+    await wrapper.find('.lightbox-close').trigger('click')
+    vi.advanceTimersByTime(250)
+    await nextTick()
+    expect(wrapper.emitted('close')).toBeTruthy()
+    expect(backSpy, 'closing inline must not call history.back').not.toHaveBeenCalled()
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('default inline=false still uses history for a normal open/close', async () => {
+    vi.useFakeTimers()
+    const pushSpy = vi.spyOn(window.history, 'pushState').mockImplementation(() => {})
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {})
+    const wrapper = mountLb({ isOpen: false })
+    await wrapper.setProps({ isOpen: true })
+    await nextTick()
+    expect(pushSpy).toHaveBeenCalledWith({ lightbox: true }, '')
+    await wrapper.find('.lightbox-close').trigger('click')
+    vi.advanceTimersByTime(250)
+    await nextTick()
+    expect(backSpy).toHaveBeenCalled()
+    wrapper.unmount()
+    vi.useRealTimers()
   })
 })

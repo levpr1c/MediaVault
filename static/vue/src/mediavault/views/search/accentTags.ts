@@ -1,24 +1,20 @@
 /**
  * Accent-tag selection for search result cards.
  *
- * The card used to print every category's first three tags plus a `+N` marker,
- * which led with the most generic tag in each bucket (`1girl`, `solo`,
- * `looking_at_viewer`) and buried what a post actually is about. This module
- * picks at most THREE chips across the whole `tags_by_category` map, ranked by
- * a TF-IDF-like rarity score against the local library's tag frequencies:
+ * The card shows up to FIVE compact tag chips (no category headers, no `+N`
+ * counter): identity tags first — artist, copyright, character — and then the
+ * rare/accent tags ranked by a TF-IDF-like rarity score against the local
+ * library's tag frequencies:
  *
  *   score = log((total + 1) / (count + 1)) × categoryWeight
  *
- * Identity categories (artist / copyright / character) outweigh `general`,
  * `meta` (and other non-content buckets like `language` / `category`) are
- * excluded, a static stoplist removes the universal booru filler that would
- * otherwise win on a tiny/unrelated library, and duplicates collapse to one
- * chip. The ordering is fully deterministic (score → category weight →
- * normalised tag), so a re-render never reshuffles a card's chips.
- *
- * When the frequency map is unavailable (endpoint failed, not loaded yet) the
- * selector falls back to category-priority ordering with the same stoplist.
- * Pure — no fetch, no Vue, no DOM.
+ * excluded, a static stoplist removes universal booru filler (`1girl`, `solo`,
+ * `looking_at_viewer`, …), and duplicates collapse to one chip. With
+ * frequencies available, ties inside a tier are broken by score and then by
+ * payload position; without frequencies the selector keeps payload order
+ * (identity buckets first, then the first tags from the payload). Pure — no
+ * fetch, no Vue, no DOM.
  */
 
 /** Payload of `GET /api/tags/frequencies`. */
@@ -36,7 +32,15 @@ export interface AccentTag {
   score: number
 }
 
-export const ACCENT_TAG_LIMIT = 3
+export const CARD_TAG_LIMIT = 5
+
+/** Identity categories are shown FIRST, in this order. */
+export const IDENTITY_ORDER = ['artist', 'copyright', 'character'] as const
+const IDENTITY_RANK: Record<string, number> = {
+  artist: 0,
+  copyright: 1,
+  character: 2,
+}
 
 /** Identity categories describe WHAT the post is; general tags describe how it looks. */
 const CATEGORY_WEIGHT: Record<string, number> = {
@@ -45,7 +49,7 @@ const CATEGORY_WEIGHT: Record<string, number> = {
   character: 1.4,
   general: 1,
   uncategorized: 0.7,
-  // Non-content buckets: never accent a post with a language/category/meta tag.
+  // Non-content buckets: never show a language/category/meta tag as a card chip.
   meta: 0,
   language: 0,
   category: 0,
@@ -120,10 +124,31 @@ function frequencyCount(counts: Record<string, number>, tag: string, norm: strin
  *                       the category-priority fallback
  * @param limit          max chips (defaults to 3)
  */
+interface Candidate extends AccentTag {
+  index: number
+  weight: number
+}
+
+function identityRank(category: string): number {
+  return IDENTITY_RANK[category] ?? -1
+}
+
+/**
+ * Rank and pick at most `limit` (default 5) card tags from a search result's
+ * grouped tags.
+ *
+ * Order: identity categories (artist → copyright → character) first, then the
+ * remaining tags by IDF rarity (or payload order when frequencies are absent).
+ *
+ * @param tagsByCategory `item.tags_by_category` from the search payload
+ * @param frequencies    local document frequencies, or null/undefined to use
+ *                       the payload-order fallback
+ * @param limit          max chips (defaults to `CARD_TAG_LIMIT` = 5)
+ */
 export function selectAccentTags(
   tagsByCategory: Record<string, string[]> | null | undefined,
   frequencies?: TagFrequencies | null,
-  limit: number = ACCENT_TAG_LIMIT,
+  limit: number = CARD_TAG_LIMIT,
 ): AccentTag[] {
   if (!tagsByCategory || typeof tagsByCategory !== 'object' || limit <= 0) return []
 
@@ -138,7 +163,8 @@ export function selectAccentTags(
   const total = hasFrequencies ? frequencies!.total : 0
   const counts = hasFrequencies ? frequencies!.counts : {}
 
-  const picked = new Map<string, AccentTag>()
+  const picked = new Map<string, Candidate>()
+  let payloadIndex = 0
 
   for (const [rawCategory, tags] of Object.entries(tagsByCategory)) {
     if (!Array.isArray(tags)) continue
@@ -147,6 +173,7 @@ export function selectAccentTags(
     if (weight <= 0) continue
 
     for (const rawTag of tags) {
+      const index = payloadIndex++
       if (typeof rawTag !== 'string') continue
       const tag = rawTag.trim()
       if (!tag) continue
@@ -164,32 +191,50 @@ export function selectAccentTags(
 
       const existing = picked.get(norm)
       if (existing) {
-        // Same tag in two buckets: keep the stronger claim (higher score),
-        // then the higher-weight category, so the result never depends on
-        // payload iteration order.
+        // Same tag in two buckets: keep the stronger claim — identity bucket
+        // wins over general, then higher score, then earlier payload position.
+        const newIdentity = identityRank(category)
+        const oldIdentity = identityRank(existing.category)
+        const betterIdentity = (
+          newIdentity >= 0
+          && (oldIdentity < 0 || newIdentity < oldIdentity)
+        )
         if (
-          score > existing.score
-          || (score === existing.score && weight > categoryWeight(existing.category))
+          betterIdentity
+          || (newIdentity === oldIdentity && score > existing.score)
+          || (newIdentity === oldIdentity && score === existing.score && weight > existing.weight)
         ) {
           existing.tag = tag
           existing.category = category
           existing.score = score
+          existing.weight = weight
         }
         continue
       }
 
-      picked.set(norm, { tag, category, score })
+      picked.set(norm, { tag, category, score, index, weight })
     }
   }
 
   const sorted = [...picked.values()].sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score
-    const weightDiff = categoryWeight(b.category) - categoryWeight(a.category)
-    if (weightDiff !== 0) return weightDiff
+    const aRank = identityRank(a.category)
+    const bRank = identityRank(b.category)
+    const aIdentity = aRank >= 0
+    const bIdentity = bRank >= 0
+
+    // Identity tags lead the card, in artist → copyright → character order.
+    if (aIdentity !== bIdentity) return aIdentity ? -1 : 1
+    if (aIdentity && aRank !== bRank) return aRank - bRank
+
+    // Within a tier: rarity by IDF when frequencies are known, else payload order.
+    if (hasFrequencies && b.score !== a.score) return b.score - a.score
+    if (a.index !== b.index) return a.index - b.index
     const normA = normalizeTag(a.tag)
     const normB = normalizeTag(b.tag)
     return normA < normB ? -1 : normA > normB ? 1 : 0
   })
 
-  return sorted.slice(0, Math.floor(limit))
+  return sorted
+    .slice(0, Math.floor(limit))
+    .map(({ tag, category, score }) => ({ tag, category, score }))
 }

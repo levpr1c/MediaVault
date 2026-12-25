@@ -419,8 +419,46 @@ function pushInto(buckets: Map<TagFamily, SidebarChip[]>, key: TagFamily, chip: 
   else buckets.set(key, [chip])
 }
 
+export interface SidebarChipMotionOptions {
+  initial: false | { opacity: number; y: number; scale: number }
+  animate: { opacity: number; y: number; scale: number }
+  transition: { duration: number; delay?: number; ease?: [number, number, number, number] }
+}
+
+/** Fade + short lift + slight scale-in; transform/opacity only. */
+const CHIP_ENTER_DURATION = 0.18
+const CHIP_STAGGER_STEP = 0.012
+const CHIP_STAGGER_MAX = 0.22
+const CHIP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1]
+
 /**
- * ── THE ORDERING RULE, NAMED ─────────────────────────────────────────────────
+ * The motion-v options for one sidebar chip when a page change re-keys the
+ * chip list. Pure so the reduced-motion branch is testable without a DOM:
+ * `reduced` skips `initial` and collapses the transition to zero, matching
+ * the project idiom (`CatalogDropdown.vue:67-75`).
+ */
+export function sidebarChipMotion(reduced: boolean, order: number): SidebarChipMotionOptions {
+  const safeOrder = Number.isFinite(order) ? Math.max(0, Math.floor(order)) : 0
+  if (reduced) {
+    return {
+      initial: false,
+      animate: { opacity: 1, y: 0, scale: 1 },
+      transition: { duration: 0 },
+    }
+  }
+  return {
+    initial: { opacity: 0, y: 4, scale: 0.96 },
+    animate: { opacity: 1, y: 0, scale: 1 },
+    transition: {
+      duration: CHIP_ENTER_DURATION,
+      delay: Math.min(CHIP_STAGGER_MAX, safeOrder * CHIP_STAGGER_STEP),
+      ease: CHIP_EASE,
+    },
+  }
+}
+
+/**
+ * The ordering rule, named — see below.
  * Count descending (`tags.js:159`), then ALPHABETICAL — lifted out of
  * {@link sidebarGroups} as a single named comparator because the search field's
  * suggestion menu ranks the SAME vocabulary by the SAME rule, and two inline

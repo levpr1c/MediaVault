@@ -179,10 +179,6 @@ html[data-gv-theme='obsidian'] .cs-samples-btn--open {
   color: var(--ob-ink);
 }
 
-html[data-gv-theme='obsidian'] .cs-sources-sep {
-  background: var(--ob-rule);
-}
-
 html[data-gv-theme='obsidian'] .cs-ai-toggle-track {
   background: var(--ob-rule);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ob-ink) 8%, transparent);
@@ -255,10 +251,31 @@ html[data-gv-theme='obsidian'] .cs-ai-badge {
   -webkit-backdrop-filter: none;
 }
 
+/* AI degree badges keep their semantic colours under Obsidian (deliberate
+   exception to the monochrome ramp): red = generated, blue = assisted,
+   purple = both. Do NOT collapse these to --ob-scrim — the degree is useful
+   content, not chrome. Selectors outrank the base scoped rule. */
 html[data-gv-theme='obsidian'] .cs-ai-badge {
-  background: var(--ob-scrim);
-  color: var(--ob-ink-bright);
-  border: 1px solid var(--ob-rule-soft);
+  color: #fff;
+  border: 1px solid transparent;
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--generated {
+  background: rgba(220, 38, 38, 0.94);
+  border-color: rgba(248, 113, 113, 0.95);
+  color: #fff;
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--assisted {
+  background: rgba(37, 99, 235, 0.94);
+  border-color: rgba(96, 165, 250, 0.95);
+  color: #fff;
+}
+
+html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--both {
+  background: rgba(126, 34, 206, 0.94);
+  border-color: rgba(192, 132, 252, 0.95);
+  color: #fff;
 }
 
 html[data-gv-theme='obsidian'] .cs-card-name {

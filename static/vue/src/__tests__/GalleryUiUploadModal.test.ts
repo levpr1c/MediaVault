@@ -47,6 +47,80 @@ vi.mock('../mediavault/hooks/useSearch', () => {
   return { useSearch: () => state }
 })
 
+/* The REAL Lightbox is a heavy shared component with its own suites; this modal
+ * suite stubs it to assert the integration contract: inline prop, isOpen, data,
+ * mediaUrlFn/nameFn/category fns and the close callback. */
+vi.mock('../components/Lightbox.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      name: 'LightboxStub',
+      props: {
+        inline: Boolean,
+        isOpen: Boolean,
+        currentIndex: Number,
+        data: { type: Array, default: () => [] },
+        prefix: String,
+        tagPanel: Boolean,
+        readonly: Boolean,
+        arrowNav: Boolean,
+        mediaUrlFn: Function,
+        nameFn: Function,
+        getCatListFn: Function,
+        getTagCategoryNameFn: Function,
+        onClose: Function,
+      },
+      emits: ['update:isOpen', 'close'],
+      setup(props, { emit }) {
+        return () => {
+          const data = (props.data ?? []) as Record<string, any>[]
+          const first = (data[0] ?? null) as Record<string, any> | null
+          const url = props.mediaUrlFn as ((p: string) => string) | undefined
+          const cats = props.getCatListFn as (() => unknown[]) | undefined
+          const tagCat = props.getTagCategoryNameFn as ((t: string) => string) | undefined
+          const close = props.onClose as (() => void) | undefined
+          const tags = first && typeof first['tags'] === 'string' ? (first['tags'] as string) : ''
+          const firstTag = tags.split(',')[0] ?? ''
+          return h(
+            'div',
+            {
+              class: 'lb-stub',
+              'data-open': props.isOpen ? 'true' : 'false',
+              'data-inline': props.inline ? 'true' : 'false',
+              'data-prefix': props.prefix ?? '',
+              'data-count': data.length,
+              'data-path': first?.['path'] ?? '',
+              'data-src': first && url ? url(String(first['path'])) : '',
+              'data-tags': tags,
+              'data-tbc': JSON.stringify(first?.['_tagsByCategory'] ?? {}),
+              'data-cats': JSON.stringify(cats ? cats() : []),
+              'data-tagcat': firstTag && tagCat ? tagCat(firstTag) : '',
+              'data-tag-panel': props.tagPanel ? 'true' : 'false',
+              'data-readonly': props.readonly ? 'true' : 'false',
+              'data-arrow-nav': props.arrowNav ? 'true' : 'false',
+            },
+            [
+              h(
+                'button',
+                {
+                  class: 'lb-stub-close',
+                  type: 'button',
+                  onClick: () => {
+                    emit('update:isOpen', false)
+                    emit('close')
+                    if (close) close()
+                  },
+                },
+                'close',
+              ),
+            ],
+          )
+        }
+      },
+    }),
+  }
+})
+
 import { useSearch } from '../mediavault/hooks/useSearch'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
@@ -302,6 +376,10 @@ describe('upload dialog · wiring', () => {
     const rowButton = view.find('.up__result')
     expect(rowButton.exists()).toBe(true)
     await rowButton.trigger('click')
+    await flushPromises()
+    // The clicked tile opened the inline Lightbox; close it to reach the modal.
+    await view.find('.lb-stub-close').trigger('click')
+    await flushPromises()
 
     const button = view.find('[data-testid="upload-copy-tags"]')
     expect(button.exists()).toBe(true)
@@ -321,23 +399,108 @@ describe('upload dialog · wiring', () => {
     expect(body.tags).toBe('alpha,beta')
   })
 
-  it('opens the preview in a nested top-layer dialog above the upload modal', async () => {
+  it('opens the local preview through the inline real Lightbox with the picked tags', async () => {
     const view = mountModal()
     await pickFile(view)
+
+    // Pick a source row first so the preview can show the tags to be copied.
+    const s = useSearch() as unknown as { pageItems: { value: unknown[] } }
+    s.pageItems.value = [
+      {
+        id: 7,
+        _source: 'r34',
+        tags: ['alpha', 'beta'],
+        tags_by_category: { artist: ['alpha'], general: ['beta'] },
+      },
+    ]
+    await view.vm.$nextTick()
+    await view.find('.up__result').trigger('click')
+    await flushPromises()
+    await view.find('.lb-stub-close').trigger('click')
+    await flushPromises()
 
     await view.find('[data-testid="upload-preview"]').trigger('click')
     await flushPromises()
 
-    const viewer = view.find('[data-testid="upload-viewer"]')
-    expect(viewer.exists()).toBe(true)
-    expect(viewer.element.tagName).toBe('DIALOG')
-    expect(viewer.attributes('open')).toBeDefined()
-    expect(viewer.find('img').attributes('src')).toBe('data:image/png;base64,eA==')
-    expect(viewer.find('img').attributes('alt')).toBe('')
+    const lb = view.find('.lb-stub')
+    expect(lb.exists()).toBe(true)
+    expect(lb.attributes('data-open')).toBe('true')
+    expect(lb.attributes('data-inline')).toBe('true')
+    expect(lb.attributes('data-prefix')).toBe('up')
+    expect(lb.attributes('data-tag-panel')).toBe('true')
+    expect(lb.attributes('data-readonly')).toBe('true')
+    expect(lb.attributes('data-arrow-nav')).toBe('false')
+    expect(lb.attributes('data-path')).toContain('__upload_local__/pic.png')
+    expect(lb.attributes('data-src')).toBe('data:image/png;base64,eA==')
+    expect(lb.attributes('data-tags')).toBe('alpha,beta')
+    expect(JSON.parse(lb.attributes('data-tbc') ?? '{}')).toEqual({
+      artist: ['alpha'],
+      general: ['beta'],
+    })
+    expect(JSON.parse(lb.attributes('data-cats') ?? '[]')).toEqual([
+      { name: 'artist', color: '#ff4444' },
+      { name: 'general', color: '#cccccc' },
+    ])
+    expect(lb.attributes('data-tagcat')).toBe('artist')
 
-    await view.find('[data-testid="upload-viewer-close"]').trigger('click')
+    await view.find('.lb-stub-close').trigger('click')
     await flushPromises()
-    expect(viewer.attributes('open')).toBeUndefined()
+    expect(lb.attributes('data-open')).toBe('false')
+  })
+
+  it('clicking a result tile selects it, badges the source, opens the inline Lightbox and moves tags left', async () => {
+    const view = mountModal()
+    const s = useSearch() as unknown as {
+      query: { value: string }
+      pageItems: { value: unknown[] }
+    }
+    s.query.value = 'alpha'
+    s.pageItems.value = [
+      {
+        id: 9,
+        _source: 'dan',
+        file_url: 'https://cdn.donmai.us/original/x.jpg',
+        preview_url: 'https://cdn.donmai.us/preview/x.jpg',
+        tags: ['alpha', 'beta'],
+        tags_by_category: { artist: ['alpha'], general: ['beta'] },
+      },
+    ]
+    await view.vm.$nextTick()
+
+    const row = view.find('.up__result')
+    expect(row.exists()).toBe(true)
+    // Source badge is visible on the tile; the accessible title still names it.
+    expect(view.find('[data-testid="upload-result-badge"]').text()).toBe('Dan')
+    expect(row.attributes('aria-label')).toContain('Danbooru')
+
+    await row.trigger('click')
+    await flushPromises()
+
+    expect(row.attributes('aria-pressed')).toBe('true')
+    const lb = view.find('.lb-stub')
+    expect(lb.attributes('data-open')).toBe('true')
+    expect(lb.attributes('data-inline')).toBe('true')
+    expect(lb.attributes('data-prefix')).toBe('up')
+    expect(lb.attributes('data-path')).toBe('/api/cdn?url=' + encodeURIComponent('https://cdn.donmai.us/original/x.jpg'))
+    expect(lb.attributes('data-src')).toBe(lb.attributes('data-path'))
+    expect(JSON.parse(lb.attributes('data-tbc') ?? '{}')).toEqual({
+      artist: ['alpha'],
+      general: ['beta'],
+    })
+    expect(lb.attributes('data-tagcat')).toBe('artist')
+
+    // The tag hand-off lives in the LEFT pane, not the right search pane.
+    expect(view.find('.up__left [data-testid="upload-handoff"]').exists()).toBe(true)
+    expect(view.find('.up__right [data-testid="upload-handoff"]').exists()).toBe(false)
+    expect(view.find('.up__left [data-testid="upload-copy-tags"]').exists()).toBe(true)
+    expect(view.find('.up__left .up__tags').text()).toContain('alpha')
+
+    // Closing the Lightbox keeps the selection and the left-hand tags.
+    await view.find('.lb-stub-close').trigger('click')
+    await flushPromises()
+    expect(lb.attributes('data-open')).toBe('false')
+    expect(row.attributes('aria-pressed')).toBe('true')
+    expect(view.find('.up__left [data-testid="upload-handoff"]').exists()).toBe(true)
   })
 
   it('renders the AI filter as a real checkbox toggle switch and passes it to useSearch', async () => {
@@ -441,5 +604,20 @@ describe('upload dialog · the stylesheet obeys the gallery house rules', () => 
     expect(css).not.toContain('aspect-ratio: 1')
     const vue = readFileSync(join(UI_DIR, 'UploadModal.vue'), 'utf8')
     expect(vue).not.toContain('up__result-src')
+  })
+
+  it('sizes the dialog large enough for both panes (1480px / 1100px caps)', () => {
+    expect(css).toContain('width: min(1480px, 96vw)')
+    expect(css).toContain('max-height: min(94dvh, 1100px)')
+    expect(css).toContain('height: min(94dvh, 1100px)')
+  })
+
+  it('gives «Добавить» and «Выбрать другой файл» identical geometry', () => {
+    expect(css).toContain('.up__actions .up__add')
+    expect(css).toContain('.up__actions .up__replace')
+    expect(css).toContain('flex: 1 1 0')
+    // The old compact-only `.up__replace` override must not shrink it again.
+    expect(css).not.toMatch(/(?:^|\n)\.up__replace\s*\{/)
+    expect(css).toMatch(/\.up__actions \.up__add,\s*\n\.up__actions \.up__replace\s*\{[\s\S]*?min-height: 44px/)
   })
 })

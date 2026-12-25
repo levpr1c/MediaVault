@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import {
-  ACCENT_TAG_LIMIT,
+  CARD_TAG_LIMIT,
   selectAccentTags,
   type TagFrequencies,
 } from '../mediavault/views/search/accentTags'
@@ -43,7 +43,7 @@ afterEach(() => {
 })
 
 describe('selectAccentTags — pure ranking helper', () => {
-  it('leads with rare identity tags and drops generic filler and meta', () => {
+  it('leads with identity tags, then rare IDF accents, dropping generic filler and meta', () => {
     const frequencies: TagFrequencies = {
       total: 1000,
       counts: {
@@ -51,6 +51,7 @@ describe('selectAccentTags — pure ranking helper', () => {
         solo: 950,
         looking_at_viewer: 900,
         common_general: 900,
+        medium_rare: 50,
         rare_general: 5,
         famous_artist: 800,
         obscure_artist: 2,
@@ -58,49 +59,72 @@ describe('selectAccentTags — pure ranking helper', () => {
     }
     const picked = selectAccentTags(
       {
-        general: ['1girl', 'solo', 'looking_at_viewer', 'common_general', 'rare_general'],
+        general: ['1girl', 'solo', 'looking_at_viewer', 'common_general', 'rare_general', 'medium_rare'],
         artist: ['famous_artist', 'obscure_artist'],
         meta: ['highres'],
       },
       frequencies,
     )
 
-    expect(picked.map(t => t.tag)).toEqual(['obscure_artist', 'rare_general', 'famous_artist'])
-    expect(picked.map(t => t.category)).toEqual(['artist', 'general', 'artist'])
-    // never generic filler, never meta
+    // identity first (artist tags by rarity), then general accents by IDF
+    expect(picked.map(t => t.tag)).toEqual([
+      'obscure_artist',
+      'famous_artist',
+      'rare_general',
+      'medium_rare',
+      'common_general',
+    ])
+    expect(picked.map(t => t.category)).toEqual(['artist', 'artist', 'general', 'general', 'general'])
     expect(picked.some(t => t.tag === '1girl' || t.tag === 'solo')).toBe(false)
     expect(picked.some(t => t.category === 'meta')).toBe(false)
-    expect(picked).toHaveLength(ACCENT_TAG_LIMIT)
+    expect(picked).toHaveLength(CARD_TAG_LIMIT)
   })
 
-  it('privileges artist/copyright/character over general when frequencies are equal', () => {
+  it('orders identity categories artist → copyright → character before general', () => {
     const frequencies: TagFrequencies = {
       total: 100,
-      counts: { a_artist: 10, a_character: 10, a_copyright: 10, a_general: 10 },
+      counts: { a_artist: 10, a_character: 10, a_copyright: 10, a_general: 10, second_general: 10 },
     }
     const picked = selectAccentTags(
       {
-        general: ['a_general'],
+        general: ['a_general', 'second_general'],
         copyright: ['a_copyright'],
         character: ['a_character'],
         artist: ['a_artist'],
       },
       frequencies,
     )
-    expect(picked.map(t => t.category)).toEqual(['artist', 'copyright', 'character'])
-    expect(picked.some(t => t.tag === 'a_general')).toBe(false)
+    expect(picked.map(t => t.category)).toEqual([
+      'artist',
+      'copyright',
+      'character',
+      'general',
+      'general',
+    ])
+    expect(picked.map(t => t.tag).slice(0, 3)).toEqual([
+      'a_artist',
+      'a_copyright',
+      'a_character',
+    ])
   })
 
-  it('falls back to category priority + stoplist without a frequency map', () => {
+  it('falls back to identity-first + payload order without a frequency map', () => {
     const picked = selectAccentTags({
       general: ['1girl', 'zeta', 'alpha'],
       character: ['bob'],
+      copyright: ['cpr'],
       artist: ['amy'],
       meta: ['highres'],
     }, null)
 
-    expect(picked.map(t => t.tag)).toEqual(['amy', 'bob', 'alpha'])
-    expect(picked.map(t => t.category)).toEqual(['artist', 'character', 'general'])
+    expect(picked.map(t => t.tag)).toEqual(['amy', 'cpr', 'bob', 'zeta', 'alpha'])
+    expect(picked.map(t => t.category)).toEqual([
+      'artist',
+      'copyright',
+      'character',
+      'general',
+      'general',
+    ])
   })
 
   it('dedupes a tag across categories and keeps the stronger identity claim', () => {
@@ -112,11 +136,14 @@ describe('selectAccentTags — pure ranking helper', () => {
     expect(picked[0]!.category).toBe('artist')
   })
 
-  it('is deterministic on equal scores (normalised tag tie-break)', () => {
+  it('keeps payload order deterministically without frequencies', () => {
     const a = selectAccentTags({ general: ['gamma', 'alpha', 'beta'] }, null)
     const b = selectAccentTags({ general: ['beta', 'gamma', 'alpha'] }, null)
-    expect(a.map(t => t.tag)).toEqual(['alpha', 'beta', 'gamma'])
-    expect(b.map(t => t.tag)).toEqual(['alpha', 'beta', 'gamma'])
+    expect(a.map(t => t.tag)).toEqual(['gamma', 'alpha', 'beta'])
+    expect(b.map(t => t.tag)).toEqual(['beta', 'gamma', 'alpha'])
+    // same input → same output every time
+    expect(selectAccentTags({ general: ['gamma', 'alpha', 'beta'] }, null).map(t => t.tag))
+      .toEqual(['gamma', 'alpha', 'beta'])
   })
 
   it('returns an empty list when only meta/empty buckets exist', () => {
@@ -172,17 +199,28 @@ describe('ContentSearchCard accent rendering', () => {
     })
   }
 
-  it('renders exactly 3 accent chips with category paint, titles and no labels/+N', () => {
+  it('renders up to 5 chips (identity first) with category paint, titles and no labels/+N', () => {
     const w = mountCard({
       total: 1000,
       counts: { common_general: 900, rare_general: 5, famous_artist: 800, obscure_artist: 2 },
     })
     const chips = w.findAll('button.cs-tag-chip')
-    expect(chips).toHaveLength(3)
-    expect(chips.map(c => c.text())).toEqual(['obscure_artist', 'rare_general', 'famous_artist'])
-    expect(chips.map(c => c.attributes('title'))).toEqual(['obscure_artist', 'rare_general', 'famous_artist'])
+    expect(chips).toHaveLength(4)
+    expect(chips.map(c => c.text())).toEqual([
+      'obscure_artist',
+      'famous_artist',
+      'rare_general',
+      'common_general',
+    ])
+    expect(chips.map(c => c.attributes('title'))).toEqual([
+      'obscure_artist',
+      'famous_artist',
+      'rare_general',
+      'common_general',
+    ])
     expect(chips[0]!.attributes('data-category')).toBe('artist')
-    expect(chips[1]!.attributes('data-category')).toBe('general')
+    expect(chips[1]!.attributes('data-category')).toBe('artist')
+    expect(chips[2]!.attributes('data-category')).toBe('general')
     expect(w.find('.cs-tag-group').exists()).toBe(false)
     expect(w.find('.cs-tag-group-label').exists()).toBe(false)
     expect(w.find('.cs-tag-more').exists()).toBe(false)
@@ -195,11 +233,16 @@ describe('ContentSearchCard accent rendering', () => {
     expect(vnodeStyle?.WebkitTextStroke).toBe(artistPaint.WebkitTextStroke)
   })
 
-  it('falls back to category-priority chips when frequencies are absent', () => {
+  it('falls back to identity + payload-order chips when frequencies are absent', () => {
     const w = mountCard(null)
     const chips = w.findAll('button.cs-tag-chip')
-    expect(chips).toHaveLength(3)
-    // artist weight > general; generic filler excluded
+    expect(chips).toHaveLength(4)
+    expect(chips.map(c => c.text())).toEqual([
+      'famous_artist',
+      'obscure_artist',
+      'common_general',
+      'rare_general',
+    ])
     expect(chips[0]!.attributes('data-category')).toBe('artist')
     expect(chips.map(c => c.text())).not.toContain('1girl')
     expect(chips.map(c => c.text())).not.toContain('solo')

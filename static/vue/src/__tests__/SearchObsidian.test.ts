@@ -19,6 +19,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SearchView from '../mediavault/views/search/SearchView.vue'
+import { cssBlock, declaration } from './galleryCss'
 
 const MV = join(import.meta.dirname, '..', 'mediavault')
 const SEARCH_DIR = join(MV, 'views', 'search')
@@ -126,6 +127,30 @@ describe('Obsidian palette · shared tokens and search-only layer', () => {
     for (const src of [...SEARCH_COMPONENTS, SAMPLES_COMPONENT]) {
       expect(withoutComments(src)).not.toMatch(/class="[^"]*\btext-red-\d+\b/)
     }
+  })
+
+  it('keeps distinct AI degree badge colours under Obsidian (not flattened to scrim)', () => {
+    const css = withoutComments(SEARCH_CSS)
+    const generic = cssBlock(css, "html[data-gv-theme='obsidian'] .cs-ai-badge")
+    // The generic rule must not paint a background that wipes the degree colours.
+    expect(declaration(generic, 'background')).toBeNull()
+
+    const generated = cssBlock(css, "html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--generated")
+    const assisted = cssBlock(css, "html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--assisted")
+    const both = cssBlock(css, "html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--both")
+
+    const backgrounds = [generated, assisted, both].map(rule => declaration(rule, 'background'))
+    const borders = [generated, assisted, both].map(rule => declaration(rule, 'border-color'))
+    for (const value of backgrounds) expect(value, 'missing degree background').toBeTruthy()
+    for (const value of borders) expect(value, 'missing degree border').toBeTruthy()
+    expect(new Set(backgrounds).size, 'degree backgrounds must be distinct').toBe(3)
+    expect(new Set(borders).size, 'degree borders must be distinct').toBe(3)
+
+    // red = generated, blue = assisted, purple = both
+    expect(generated).toMatch(/rgba\(220,\s*38,\s*38/)
+    expect(assisted).toMatch(/rgba\(37,\s*99,\s*235/)
+    expect(both).toMatch(/rgba\(126,\s*34,\s*206/)
+    expect(declaration(generated, 'color')).toBe('#fff')
   })
 
   it('never sniffs window.innerWidth in the search subtree', () => {

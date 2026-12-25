@@ -89,10 +89,11 @@ function getTruncatedTags(r: CsResultWithSource): string {
 /* ── Colored tag chips ────────────────────────────────────────── */
 
 /**
- * The card leads with at most THREE accent tags chosen across every category
- * by rarity against the local library (`accentTags.ts`): identity buckets win
- * over `general`, meta and universal filler (`1girl`, `solo`, …) are skipped.
- * No category headers, no `+N` counter — a chip click still selects the tag.
+ * The card shows up to FIVE compact tag chips chosen across every category
+ * (`accentTags.ts`): identity buckets (artist → copyright → character) lead,
+ * then the rarity-ranked accents against the local library. Meta and universal
+ * filler (`1girl`, `solo`, …) are skipped. No category headers, no `+N`
+ * counter — a chip click still selects the tag.
  */
 const accentTags = computed(() => selectAccentTags(props.item.tags_by_category, props.frequencies))
 
@@ -150,6 +151,22 @@ function getAiDegree(r: CsResultWithSource): 'generated' | 'assisted' | 'both' |
 function getFileCount(r: CsResultWithSource): number {
   return r.file_count || (r.file_previews ? r.file_previews.length : 1)
 }
+
+/** Badge degree, computed once per render. */
+const aiDegree = computed(() => getAiDegree(props.item))
+
+/** Short visible degree + full title/aria so the colour is not the only carrier. */
+const AI_DEGREE_LABEL: Record<'generated' | 'assisted' | 'both', string> = {
+  generated: 'AI gen',
+  assisted: 'AI assist',
+  both: 'AI both',
+}
+
+const AI_DEGREE_TITLE: Record<'generated' | 'assisted' | 'both', string> = {
+  generated: 'AI-generated',
+  assisted: 'AI-assisted',
+  both: 'AI-generated and AI-assisted',
+}
 </script>
 
 <template>
@@ -179,8 +196,13 @@ function getFileCount(r: CsResultWithSource): number {
       <span v-if="getFileCount(item) > 1" class="cs-fc-badge">
         {{ getFileCount(item) }} files
       </span>
-      <span v-if="getAiDegree(item)" :class="['cs-ai-badge', 'cs-ai-badge--' + getAiDegree(item)]">
-        AI
+      <span
+        v-if="aiDegree"
+        :class="['cs-ai-badge', 'cs-ai-badge--' + aiDegree]"
+        :title="AI_DEGREE_TITLE[aiDegree]"
+        :aria-label="AI_DEGREE_TITLE[aiDegree]"
+      >
+        {{ AI_DEGREE_LABEL[aiDegree] }}
       </span>
       <span v-if="hasVideo(item)" class="cs-vid-badge">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
@@ -319,6 +341,7 @@ function getFileCount(r: CsResultWithSource): number {
   top: 6px;
   left: 6px;
   padding: 2px 6px;
+  border: 1px solid transparent;
   border-radius: 4px;
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -327,10 +350,22 @@ function getFileCount(r: CsResultWithSource): number {
   font-weight: 700;
   line-height: 1.4;
   letter-spacing: 0.3px;
+  white-space: nowrap;
 }
-.cs-ai-badge--generated { background: rgba(239, 68, 68, 0.75); }
-.cs-ai-badge--assisted { background: rgba(59, 130, 246, 0.75); }
-.cs-ai-badge--both { background: rgba(168, 85, 247, 0.75); }
+/* Degree colour is a deliberate content signal (not decoration): red = generated,
+   blue = assisted, purple = both. Kept readable on the scrim over any photo. */
+.cs-ai-badge--generated {
+  background: rgba(220, 38, 38, 0.92);
+  border-color: rgba(248, 113, 113, 0.9);
+}
+.cs-ai-badge--assisted {
+  background: rgba(37, 99, 235, 0.92);
+  border-color: rgba(96, 165, 250, 0.9);
+}
+.cs-ai-badge--both {
+  background: rgba(126, 34, 206, 0.92);
+  border-color: rgba(192, 132, 252, 0.9);
+}
 
 .cs-card-body {
   padding: 8px 10px;

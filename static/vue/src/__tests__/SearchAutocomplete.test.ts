@@ -127,12 +127,17 @@ describe('ContentSearchSearchBar autocomplete dropdown', () => {
     const list = cssBlock(SEARCH_BAR_SRC, '.cs-autocomplete')
     expect(declaration(list, 'position')).toBe('absolute')
     expect(declaration(list, 'left')).toBe('0')
-    expect(declaration(list, 'right')).toBe('0')
+    expect(declaration(list, 'right')).toBe('auto')
+    // Compact content-sized panel, not a full-width empty sheet.
+    expect(declaration(list, 'width')).toBe('max-content')
+    expect(declaration(list, 'max-width')).toBe('min(100%, 560px)')
     expect(declaration(list, 'max-height')).toBe('320px')
     expect(declaration(list, 'overflow-y')).toBe('auto')
+    expect(declaration(list, 'overflow-x')).toBe('hidden')
 
     const item = cssBlock(SEARCH_BAR_SRC, '.cs-autocomplete-item')
-    expect(declaration(item, 'min-height')).toBe('40px')
+    expect(declaration(item, 'min-height')).toBe('36px')
+    expect(declaration(item, 'padding')).toBe('8px 12px')
 
     const text = cssBlock(SEARCH_BAR_SRC, '.cs-autocomplete-text')
     expect(declaration(text, 'text-overflow')).toBe('ellipsis')

@@ -125,34 +125,36 @@ const summary = computed<string>(() => {
          390px, where the panel kept painting over the results without it. -->
     <div class="cs-filters-body">
       <div class="cs-sources">
-        <div class="cs-sources-flow">
-          <div class="cs-pills">
-            <!-- Check all toggle -->
-            <button
-              class="cs-source-pill"
-              :class="{ active: allChecked }"
-              type="button"
-              @click="emit('toggle-all')"
-            >
-              <PhChecks :size="14" weight="bold" aria-hidden="true" />
-              <span>{{ t('mv.search.all') }}</span>
-            </button>
+        <!-- Row 1: sources (wrapping pills) + the one action (Samples) -->
+        <div class="cs-pills" role="group" :aria-label="t('mv.search.filters')">
+          <!-- Check all toggle -->
+          <button
+            class="cs-source-pill"
+            :class="{ active: allChecked }"
+            type="button"
+            @click="emit('toggle-all')"
+          >
+            <PhChecks :size="14" weight="bold" aria-hidden="true" />
+            <span>{{ t('mv.search.all') }}</span>
+          </button>
 
-            <!-- Static sources -->
-            <button
-              v-for="s in staticSources"
-              :key="s.id"
-              class="cs-source-pill"
-              :class="{ active: sourceState[s.id] }"
-              type="button"
-              :data-source="s.id"
-              @click="emit('toggle-source', s.id)"
-            >
-              <component :is="s.icon" :size="14" weight="bold" aria-hidden="true" />
-              <span>{{ s.labelKey ? t(s.labelKey) : s.label }}</span>
-            </button>
-          </div>
+          <!-- Static sources -->
+          <button
+            v-for="s in staticSources"
+            :key="s.id"
+            class="cs-source-pill"
+            :class="{ active: sourceState[s.id] }"
+            type="button"
+            :data-source="s.id"
+            @click="emit('toggle-source', s.id)"
+          >
+            <component :is="s.icon" :size="14" weight="bold" aria-hidden="true" />
+            <span>{{ s.labelKey ? t(s.labelKey) : s.label }}</span>
+          </button>
+        </div>
 
+        <!-- Row 2: options (AI switch + density/page size clusters) -->
+        <div class="cs-sources-options">
           <!-- AI filter toggle: a real checkbox styled as an app switch.
                The input stays in the accessibility tree (visually hidden, not
                display:none), wrapped in the label so the text is its name. -->
@@ -171,11 +173,9 @@ const summary = computed<string>(() => {
             <span class="cs-ai-toggle-lbl">AI Filter</span>
           </label>
 
-          <!-- Card size + page size.
-               The two clusters are each ONE flex item, so a divider can never be
-               left behind at the end of a wrapped line: the divider between them
-               lives inside this wrapper and travels with it. On a phone the wrapper
-               is one row of six 44px buttons. -->
+          <!-- Card size + page size: two tight segmented clusters; the border
+               between them lives on the second cluster so a wrap can never
+               leave a dangling divider. -->
           <div class="cs-sizes">
             <div class="cs-top-card-size">
               <button
@@ -190,8 +190,6 @@ const summary = computed<string>(() => {
                 {{ size.toUpperCase() }}
               </button>
             </div>
-
-            <span class="cs-sources-sep" aria-hidden="true"></span>
 
             <div class="cs-top-page-size">
               <button
@@ -209,9 +207,9 @@ const summary = computed<string>(() => {
           </div>
         </div>
 
-        <!-- The action, on its own line. Divider and button travel as one item. -->
+        <!-- The action, aligned with the sources row on desktop and on its
+             own full-width line on a phone. -->
         <div class="cs-sources-actions">
-          <span class="cs-sources-sep" aria-hidden="true"></span>
           <button
             type="button"
             class="cs-samples-btn"
@@ -251,66 +249,81 @@ const summary = computed<string>(() => {
    390px: the panel kept painting over the results until the flex child was moved
    behind this plain, unstyled wrapper. */
 
-/* ── SourceBar ──
-   Two children, and the split IS the fix: the flow wraps freely, the action
-   never joins it. `align-items: flex-end` parks the action on the LAST line the
-   flow produced, so it lines up with the size controls it belongs beside — at the
-   far right, not wedged between them. */
+/* ── SourceBar: a calm two-row control bar ──
+   Row 1 = sources on the left, the Samples action on the right.
+   Row 2 = AI switch + density/page-size clusters behind a hairline.
+   Grid areas keep the groups aligned at every desktop width and let the
+   phone/tablet layout stack them in reading order without wrappers. */
 .cs-sources {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "pills action"
+    "options options";
+  align-items: center;
+  gap: 10px 12px;
   font-size: 13px;
 }
 
-.cs-sources-flow {
-  display: flex;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  min-width: 0;
-}
-
-/* The pills cluster: the only part of the flow that becomes a scroll row on a
-   phone. It is one item on desktop, which keeps the wrap identical there. */
 .cs-pills {
+  grid-area: pills;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: 6px;
   min-width: 0;
 }
 
-/* A divider that belongs to a cluster rather than to the row: it is a CHILD of
-   the cluster, so when the cluster wraps the divider goes with it instead of
-   being orphaned at the end of the previous line. */
+.cs-sources-options {
+  grid-area: options;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--ob-rule-soft, var(--border, #333));
+}
+
 .cs-sizes {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-width: 0;
 }
 
-.cs-sizes .cs-sources-sep {
-  margin: 0;
+.cs-top-card-size,
+.cs-top-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
-/* `flex: 0 0 auto` + `margin-left: auto`: the action column keeps its intrinsic
-   width and takes whatever space the flow left at the end of its last line. */
+/* Divider between the two clusters is a border on the second cluster (not a
+   free-standing flex item), so it can never dangle at the end of a wrapped row. */
+.cs-sizes .cs-top-page-size {
+  padding-left: 10px;
+  border-left: 1px solid var(--ob-rule-soft, var(--border, #333));
+}
+
+/* The action aligns with the sources row; `grid-area` replaces the old
+   margin-left:auto pin. */
 .cs-sources-actions {
+  grid-area: action;
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
-  margin-left: auto;
+  justify-content: flex-end;
 }
 
+/* One shared control height across pills, segmented sizes, the switch and the
+   Samples action — the bar reads as one row of equal-weight controls. */
 .cs-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 32px;
-  padding: 6px 14px;
+  min-height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border, #333);
   border-radius: 8px;
   background: transparent;
@@ -333,7 +346,7 @@ const summary = computed<string>(() => {
 .cs-source-pill.active {
   background: var(--v2c-primary, #6366f1);
   border-color: var(--v2c-primary, #6366f1);
-  color: #fff;
+  color: var(--ob-accent-ink, #fff);
 }
 
 .cs-source-pill:focus-visible,
@@ -353,7 +366,7 @@ const summary = computed<string>(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: 34px;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
@@ -430,38 +443,11 @@ const summary = computed<string>(() => {
   color: var(--ob-ink, var(--text, #e0e0e0));
 }
 
-/* ── Separator ── */
-.cs-sources-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--border, #333);
-  margin: 0 4px;
-  flex: 0 0 auto;
-}
-
-/* ── Card Size ──
-   `margin-left: 8px` is the only separation it needs from the AI toggle when both
-   share a line (12 row-gap + 8 = 20): a DIVIDER here would be a free-standing flex
-   item, and at 1440 the wrap lands exactly between it and this cluster, leaving a
-   1px stub dangling at the end of line 1. That is the defect the cluster wrapper
-   exists to prevent, so the boundary simply carries no divider. */
-.cs-top-card-size {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  margin-left: 8px;
-}
-
-/* ── Page Size ── */
-.cs-top-page-size {
-  display: flex;
-  gap: 4px;
-}
-
+/* ── Page size / density segmented buttons ── */
 .cs-page-size-btn {
-  min-width: 36px;
-  min-height: 32px;
-  padding: 6px 14px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0 11px;
   border: 1px solid var(--border, #333);
   border-radius: 8px;
   background: transparent;
@@ -483,7 +469,7 @@ const summary = computed<string>(() => {
 .cs-page-size-btn.active {
   background: var(--v2c-primary, #6366f1);
   border-color: var(--v2c-primary, #6366f1);
-  color: #fff;
+  color: var(--ob-accent-ink, #fff);
 }
 
 /* ── Sample browser trigger: the row's one ACTION ──
@@ -501,8 +487,8 @@ const summary = computed<string>(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 6px 12px;
+  min-height: 34px;
+  padding: 0 14px;
   border: 1px solid color-mix(in srgb, var(--v2c-primary, #6366f1) 45%, transparent);
   border-radius: 8px;
   background: transparent;
@@ -535,12 +521,14 @@ const summary = computed<string>(() => {
   background: color-mix(in srgb, var(--v2c-primary, #6366f1) 12%, transparent);
 }
 
-/* ── Below 768px the action's pin would cost the flow 100px it does not have.
-      The action column drops under the flow and right-aligns itself, which keeps
-      it out of the control cluster and off the size row at every width. ── */
+/* ── Below 768px the bar stacks in reading order: sources, options, action. ── */
 @media (max-width: 768px) {
   .cs-sources {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "pills"
+      "options"
+      "action";
     align-items: stretch;
   }
 
@@ -606,15 +594,21 @@ const summary = computed<string>(() => {
   }
 
   .cs-sources {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "pills"
+      "options"
+      "action";
     gap: 8px;
     padding-top: 8px;
     font-size: 12px;
   }
 
-  .cs-sources-flow {
+  .cs-sources-options {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+    padding-top: 8px;
   }
 
   /* Explicit widths, not `stretch`: measured in Firefox at 390px, the flex
@@ -655,11 +649,11 @@ const summary = computed<string>(() => {
   .cs-top-page-size {
     flex: 1 1 0;
     gap: 4px;
-    margin-left: 0;
   }
 
-  .cs-sizes .cs-sources-sep {
-    display: none;
+  .cs-sizes .cs-top-page-size {
+    padding-left: 0;
+    border-left: 0;
   }
 
   .cs-page-size-btn {
@@ -675,10 +669,6 @@ const summary = computed<string>(() => {
     align-items: stretch;
     gap: 0;
     margin-left: 0;
-  }
-
-  .cs-sources-actions .cs-sources-sep {
-    display: none;
   }
 
   .cs-samples-btn {

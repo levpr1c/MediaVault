@@ -356,7 +356,7 @@ describe('AI Filter switch', () => {
 
   it('styles the switch with tokens, focus-visible, 44px phone row and a reduced-motion gate', () => {
     const toggle = cssBlock(SOURCE_BAR, '.cs-ai-toggle')
-    expect(declaration(toggle, 'min-height')).toBe('32px')
+    expect(declaration(toggle, 'min-height')).toBe('34px')
 
     const input = cssBlock(SOURCE_BAR, '.cs-ai-toggle-input')
     // visually hidden, not display:none — stays focusable/announced
@@ -381,5 +381,46 @@ describe('AI Filter switch', () => {
     const gated = atRuleBody(SOURCE_BAR, '@media (prefers-reduced-motion: reduce)')
     expect(gated).toContain('.cs-ai-toggle-track')
     expect(gated).toContain('.cs-ai-toggle-thumb')
+  })
+})
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * 5. Source bar layout — a calm two-row grid with equal-height controls
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+describe('SourceBar layout', () => {
+  it('is a two-row grid: sources + Samples action, then options behind a hairline', () => {
+    const sources = cssBlock(SOURCE_BAR, '.cs-sources')
+    expect(declaration(sources, 'display')).toBe('grid')
+    expect(sources).toContain('"pills action"')
+    expect(sources).toContain('"options options"')
+
+    const options = cssBlock(SOURCE_BAR, '.cs-sources-options')
+    expect(declaration(options, 'display')).toBe('flex')
+    expect(declaration(options, 'border-top')).toContain('1px solid')
+
+    // the divider between size clusters lives on the cluster, not a free span
+    const pageSize = cssBlock(SOURCE_BAR, '.cs-sizes .cs-top-page-size')
+    expect(declaration(pageSize, 'border-left')).toContain('1px solid')
+    expect(SOURCE_BAR).not.toContain('cs-sources-sep')
+
+    // phone stacks in reading order: sources, options, action
+    const phone = atRuleBody(SOURCE_BAR, PHONE)
+    expect(cssBlock(phone, '.cs-sources')).toContain('"pills"')
+    expect(cssBlock(phone, '.cs-sources')).toContain('"action"')
+    expect(cssBlock(phone, '.cs-sources-options')).toContain('flex-direction: column')
+  })
+
+  it('uses one 34px control height across pills, sizes, switch and Samples action', () => {
+    expect(declaration(cssBlock(SOURCE_BAR, '.cs-source-pill'), 'min-height')).toBe('34px')
+    expect(declaration(cssBlock(SOURCE_BAR, '.cs-page-size-btn'), 'min-height')).toBe('34px')
+    expect(declaration(cssBlock(SOURCE_BAR, '.cs-ai-toggle'), 'min-height')).toBe('34px')
+    expect(declaration(cssBlock(SOURCE_BAR, '.cs-samples-btn'), 'min-height')).toBe('34px')
+    // phone bumps every target to 44px
+    const phone = atRuleBody(SOURCE_BAR, PHONE)
+    expect(declaration(cssBlock(phone, '.cs-source-pill'), 'min-height')).toBe('44px')
+    expect(declaration(cssBlock(phone, '.cs-ai-toggle'), 'min-height')).toBe('44px')
+    expect(declaration(cssBlock(phone, '.cs-page-size-btn'), 'min-height')).toBe('44px')
+    expect(declaration(cssBlock(phone, '.cs-samples-btn'), 'min-height')).toBe('44px')
   })
 })

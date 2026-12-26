@@ -8,6 +8,7 @@
 @import 'medeo-font/sans.css';
 @import '@fontsource/unbounded/600.css';
 @import '@fontsource/unbounded/700.css';
+@import '../shared/theme/theme.css';
 
 *,
 *::before,
@@ -24,22 +25,22 @@
    resolves to initial (transparent bg, 0px border). These anchors fix that.
    Do not remove. */
 :root {
-  --bg:#121212;
-  --surface:#1e1e1e;
-  --surface2:#2a2a2a;
-  --surface3:#383838;
-  --text:#e0e0e0;
-  --text2:#999;
-  --accent:#64b5f6;
-  --border:#333;
-  --border-light:#555;
-  --accent-glow:rgba(100,181,246,0.12);
-  --shadow:rgba(0,0,0,0.3);
-  --overlay:rgba(0,0,0,0.8);
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --surface3:var(--th-surface-3);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --border:var(--th-border);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
+  --shadow:var(--th-shadow-color);
+  --overlay:var(--th-overlay);
   --transition:0.2s ease;
   --theme-transition:0.3s ease;
-  --danger:#ef5350;
-  --success:#66bb6a;
+  --danger:var(--th-danger);
+  --success:var(--th-success);
   --font:'Medeo Sans',sans-serif;
   --radius:8px;
 }
@@ -47,7 +48,7 @@
 /* ─── M3 Prismatic tokens ─── */
 :root {
   --font-display:'Unbounded','Medeo Sans',sans-serif;
-  --prism-gradient:linear-gradient(135deg,#ff0080,#ff8c00,#40e0d0,#6366f1,#a855f7,#ff0080);
+  --prism-gradient:var(--th-prism-gradient);
   --ease-out:cubic-bezier(0.22,1,0.36,1);
 }
 
@@ -56,18 +57,18 @@
    каскад решает в пользу светлых токенов. danger/success/radius/font
    и остальные нейтральные токены остаются из :root. */
 [data-theme="light"] {
-  --bg:#f5f5f5;
-  --surface:#ffffff;
-  --surface2:#e8e8e8;
-  --text:#1a1a1a;
-  --text2:#666;
-  --accent:#4a90d9;
-  --border:#ddd;
-  --shadow:rgba(0,0,0,0.1);
-  --overlay:rgba(0,0,0,0.6);
-  --surface3:#d4d4d4;
-  --border-light:#eee;
-  --accent-glow:rgba(74,144,217,0.12);
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --border:var(--th-border);
+  --shadow:var(--th-shadow-color);
+  --overlay:var(--th-overlay);
+  --surface3:var(--th-surface-3);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
 }
 
 /* The canvas is painted by `html` ONLY, and `body` deliberately stays unpainted.

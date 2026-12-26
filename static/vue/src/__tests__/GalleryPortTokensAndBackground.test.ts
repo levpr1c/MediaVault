@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { SHARED_THEME_CSS } from './sharedTheme'
 
 /* ═══════════════════════════════════════════════════════════════
  * PORT GUARDS — gallery `views/gallery/ui/` (2026-10-11).
@@ -60,7 +61,9 @@ function declaredTokens(css: string): Set<string> {
   return out
 }
 
-const declared = declaredTokens(read(TOKEN_CSS))
+// `style.css` imports `shared/theme/theme.css`, so both layers declare tokens
+// available to `ui/`.
+const declared = declaredTokens(`${SHARED_THEME_CSS}\n${read(TOKEN_CSS)}`)
 
 /**
  * Declarations only — comments and prose stripped, for the READ scan below.

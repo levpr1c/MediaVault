@@ -38,7 +38,7 @@
 }
 
 .up::backdrop {
-  background: rgb(0 0 0 / 62%);
+  background: var(--th-ob-scrim-62);
   backdrop-filter: blur(2px);
 }
 
@@ -230,7 +230,7 @@
   min-height: 220px;
   max-height: 46dvh;
   padding: 0;
-  background: #050506;
+  background: var(--th-ob-ground);
   border: 1px solid var(--ob-rule, color-mix(in srgb, var(--v2c-on-surface) 22%, transparent));
   border-radius: 12px;
   cursor: zoom-in;
@@ -529,9 +529,9 @@
   left: 4px;
   bottom: 4px;
   padding: 2px 6px;
-  color: #fff;
-  background: rgb(0 0 0 / 78%);
-  border: 1px solid rgb(255 255 255 / 26%);
+  color: var(--th-badge-ink);
+  background: var(--th-ob-scrim-78);
+  border: 1px solid var(--th-white-026);
   border-radius: 4px;
   font-family: var(--font, 'Medeo Sans', sans-serif);
   font-size: 11px;

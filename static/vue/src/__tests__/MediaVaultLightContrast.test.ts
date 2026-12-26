@@ -4,6 +4,7 @@ import type { Browser, Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FALLBACK_CAT_COLORS } from '../shared/color'
+import { SHARED_THEME_CSS, resolvedHex } from './sharedTheme'
 
 /* Контраст светлой темы в слое токенов mediavault.
  * Замер — чтением отрендеренного пикселя через canvas (HANDOFF A.5):
@@ -30,7 +31,9 @@ const LIGHT_SURFACE_VARS = ['--v2c-bg', '--v2c-surface', '--v2c-surface-containe
 const AA = 4.5
 
 const styleCss = readFileSync(join(process.cwd(), 'src/mediavault/style.css'), 'utf8')
-const cssNoImports = styleCss.replace(/^@import[^;]+;/gm, '')
+// Imports are inlined because happy-dom/Firefox fixture renders raw CSS text;
+// the canonical shared tokens must cascade before the app's `--x: var(--th-*)` aliases.
+const cssNoImports = `${SHARED_THEME_CSS}\n${styleCss.replace(/^@import[^;]+;/gm, '')}`
 
 /** Честное сужение вместо non-null: бросает внятную ошибку, возвращает T. */
 function required<T>(value: T | null | undefined, what: string): T {
@@ -139,11 +142,11 @@ async function sampleTheme(theme: 'dark' | 'light', swatches: Swatch[]): Promise
 
 describe('mediavault light theme: --v2c-primary has a light value that clears AA', () => {
   it('declares --v2c-primary and all five --cat-* in [data-theme="light"] with exact values', () => {
-    expect(tokenIn(dark, 'v2c-primary')).toBe('#6366f1')
-    expect(tokenIn(light, 'v2c-primary')).toBe('#4338ca')
+    expect(resolvedHex(styleCss, ':root', '--v2c-primary', 'dark')).toBe('#6366f1')
+    expect(resolvedHex(styleCss, '[data-theme="light"]', '--v2c-primary', 'light')).toBe('#4338ca')
     for (const c of CATEGORIES) {
-      expect(tokenIn(dark, `cat-${c}`), `dark --cat-${c}`).toBe(FALLBACK_CAT_COLORS[c])
-      expect(tokenIn(light, `cat-${c}`), `light --cat-${c}`).toBe(LIGHT_CAT[c])
+      expect(resolvedHex(styleCss, ':root', `--cat-${c}`, 'dark'), `dark --cat-${c}`).toBe(FALLBACK_CAT_COLORS[c])
+      expect(resolvedHex(styleCss, '[data-theme="light"]', `--cat-${c}`, 'light'), `light --cat-${c}`).toBe(LIGHT_CAT[c])
     }
   })
 
@@ -165,7 +168,7 @@ describe('mediavault light theme: --v2c-primary has a light value that clears AA
       'v2c-bg': '#0f1119', 'v2c-surface': '#1a1c26',
       'v2c-surface-container': '#1e2030', 'v2c-surface-container-high': '#262836',
     })) {
-      expect(tokenIn(dark, name)).toBe(value)
+      expect(resolvedHex(styleCss, ':root', `--${name}`, 'dark')).toBe(value)
     }
   })
 })

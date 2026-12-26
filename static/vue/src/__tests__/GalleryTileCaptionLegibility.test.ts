@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { cssBlock, declaration, readUi, stripSfcComments } from './galleryCss'
+import { resolvedHex } from './sharedTheme'
 import {
   GALLERY_CHIP_ROW_HEIGHT,
   GALLERY_CAPTION_STRIP_MARGIN,
@@ -223,21 +224,20 @@ const stripHeight = (rows: number): number => PAD + MARGIN + ROW * rows + PAD
 /** Where the TOP chip row's top edge sits, measured from the strip's bottom. */
 const topRowTop = (rows: number): number => stripHeight(rows) - PAD - MARGIN
 
-/** The two `--cat-*` palettes, one block each. */
-function catColors(block: string): Record<string, string> {
+/** The two `--cat-*` palettes, resolved through the one canonical theme file. */
+function catColors(mode: 'dark' | 'light'): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const m of block.matchAll(/--cat-([a-z]+)\s*:\s*(#[0-9a-f]{6})\s*;/gi)) out[m[1]!] = m[2]!
+  for (const c of ['artist', 'copyright', 'general', 'character', 'meta']) {
+    out[c] = resolvedHex(STYLES, mode === 'dark' ? ':root' : '[data-theme="light"]', `--cat-${c}`, mode)
+  }
   return out
 }
-const DARK_CATS = catColors(cssBlock(STYLES, ':root'))
-const LIGHT_CATS = catColors(cssBlock(STYLES, '[data-theme="light"]'))
+const DARK_CATS = catColors('dark')
+const LIGHT_CATS = catColors('light')
 
 /** `--v2c-surface` per theme — the opaque plate `below` paints its row on. */
-function tokenHex(block: string, name: string): string {
-  return new RegExp(`${name}\\s*:\\s*(#[0-9a-f]{6})\\s*;`).exec(block)?.[1] ?? ''
-}
-const DARK_SURFACE = hexToRgb(tokenHex(cssBlock(STYLES, ':root'), '--v2c-surface'))
-const LIGHT_SURFACE = hexToRgb(tokenHex(cssBlock(STYLES, '[data-theme="light"]'), '--v2c-surface'))
+const DARK_SURFACE = hexToRgb(resolvedHex(STYLES, ':root', '--v2c-surface', 'dark'))
+const LIGHT_SURFACE = hexToRgb(resolvedHex(STYLES, '[data-theme="light"]', '--v2c-surface', 'light'))
 
 /**
  * The chip's own ink and fill, resolved from the sheet.

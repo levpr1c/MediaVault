@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import SearchView from '../mediavault/views/search/SearchView.vue'
 import { cssBlock, declaration } from './galleryCss'
+import { resolveShared, resolvedBlock } from './sharedTheme'
 
 const MV = join(import.meta.dirname, '..', 'mediavault')
 const SEARCH_DIR = join(MV, 'views', 'search')
@@ -70,13 +71,14 @@ describe('SearchView · Obsidian theme scope', () => {
 describe('Obsidian palette · shared tokens and search-only layer', () => {
   it('declares the five Obsidian ramp colours in the shared token block', () => {
     const block = /html\[data-gv-theme='obsidian'\]\s*\{([^}]*)\}/.exec(STYLE_CSS)?.[1] ?? ''
-    expect(block).toContain('--ob-ground: #050506')
-    expect(block).toContain('--ob-well: #17191d')
-    expect(block).toContain('--ob-rule: #3b3f46')
-    expect(block).toContain('--ob-muted: #8a8f98')
-    expect(block).toContain('--ob-ink: #d8dbe0')
-    expect(block).toContain('--ob-accent: #d8dbe0')
-    expect(block).toContain('--ob-accent-ink: #050506')
+    const resolved = resolvedBlock(STYLE_CSS, "html[data-gv-theme='obsidian']")
+    expect(resolved).toContain('--ob-ground: #050506')
+    expect(resolved).toContain('--ob-well: #17191d')
+    expect(resolved).toContain('--ob-rule: #3b3f46')
+    expect(resolved).toContain('--ob-muted: #8a8f98')
+    expect(resolved).toContain('--ob-ink: #d8dbe0')
+    expect(resolved).toContain('--ob-accent: #d8dbe0')
+    expect(resolved).toContain('--ob-accent-ink: #050506')
     // Generic tokens are remapped too, so the shared header and lightbox follow.
     expect(block).toContain('--bg: var(--ob-ground)')
     expect(block).toContain('--surface: var(--ob-well)')
@@ -93,7 +95,7 @@ describe('Obsidian palette · shared tokens and search-only layer', () => {
   it('paints the search ground with the same simple radial gradient as the gallery', () => {
     // The `:has(.cs-container)` guard keeps this off the gallery's own .mv-main.
     expect(SEARCH_CSS).toContain("html[data-gv-theme='obsidian'] .mv-main:has(.cs-container)")
-    expect(SEARCH_CSS).toContain(
+    expect(resolveShared(SEARCH_CSS)).toContain(
       'radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%)',
     )
   })
@@ -147,10 +149,11 @@ describe('Obsidian palette · shared tokens and search-only layer', () => {
     expect(new Set(borders).size, 'degree borders must be distinct').toBe(3)
 
     // red = generated, blue = assisted, purple = both
-    expect(generated).toMatch(/rgba\(220,\s*38,\s*38/)
-    expect(assisted).toMatch(/rgba\(37,\s*99,\s*235/)
-    expect(both).toMatch(/rgba\(126,\s*34,\s*206/)
-    expect(declaration(generated, 'color')).toBe('#fff')
+    const [gen, ass, bt] = [generated, assisted, both].map(rule => resolveShared(rule ?? ''))
+    expect(gen).toMatch(/rgba\(220,\s*38,\s*38/)
+    expect(ass).toMatch(/rgba\(37,\s*99,\s*235/)
+    expect(bt).toMatch(/rgba\(126,\s*34,\s*206/)
+    expect(resolveShared(declaration(generated, 'color') ?? '')).toBe('#ffffff')
   })
 
   it('never sniffs window.innerWidth in the search subtree', () => {

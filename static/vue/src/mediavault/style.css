@@ -25,6 +25,7 @@
    что он уже переполнен. Радиус плитки принадлежит corners.css, тень — этому
    слою; токены значений живут в :root выше. */
 @import './tile-shadow.css';
+@import '../shared/theme/theme.css';
 
 *,
 *::before,
@@ -40,22 +41,22 @@
    cycles → guaranteed-invalid → var() resolves to initial (transparent bg,
    0px border). These anchors fix that. Do not remove. */
 :root {
-  --bg:#121212;
-  --surface:#1e1e1e;
-  --surface2:#2a2a2a;
-  --surface3:#383838;
-  --text:#e0e0e0;
-  --text2:#999;
-  --accent:#64b5f6;
-  --border:#333;
-  --border-light:#555;
-  --accent-glow:rgba(100,181,246,0.12);
-  --brand:#34d399;
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --surface3:var(--th-surface-3);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --border:var(--th-border);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
+  --brand:var(--th-brand);
   --transition:0.2s ease;
   --theme-transition:.35s ease;
-  --danger:#ef5350;
-  --success:#66bb6a;
-  --warning:#ffc107;
+  --danger:var(--th-danger);
+  --success:var(--th-success);
+  --warning:var(--th-warning);
   /* `--pt-ok/err/run/idle/track` were deleted here 2026-11-09: the five
      status colours are read by exactly one file, `admin/components/
      SourceTestBar.vue`, which belongs to the admin bundle — zero reads in
@@ -74,31 +75,31 @@
      переименование делает объявление циклическим и браузер отбрасывает
      его целиком. Шрифты намеренно БЕЗ light-переопределения. */
   --font-display:'Unbounded','Medeo Sans',system-ui,sans-serif;
-  --v2c-primary:#6366f1;
-  --v2c-primary-container:rgba(99,102,241,0.12);
-  --v2c-bg:#0f1119;
-  --v2c-surface:#1a1c26;
-  --v2c-surface-container:#1e2030;
-  --v2c-surface-container-high:#262836;
-  --v2c-on-surface:#e2e3ee;
-  --v2c-on-surface-variant:#9395a6;
-  --v2c-on-primary-container:#d6d7ff;
-  --v2c-shadow:rgba(0,0,0,0.45);
-  --glass-bg:rgba(24,24,44,0.42);
-  --glass-border:rgba(255,255,255,0.12);
-  --input-bg:rgba(255,255,255,0.06);
-  --input-border:rgba(255,255,255,0.14);
+  --v2c-primary:var(--th-indigo-mv-primary);
+  --v2c-primary-container:var(--th-indigo-wash);
+  --v2c-bg:var(--th-m3-bg);
+  --v2c-surface:var(--th-m3-surface);
+  --v2c-surface-container:var(--th-m3-container);
+  --v2c-surface-container-high:var(--th-m3-container-high);
+  --v2c-on-surface:var(--th-m3-on-surface);
+  --v2c-on-surface-variant:var(--th-m3-on-surface-variant);
+  --v2c-on-primary-container:var(--th-indigo-on-container);
+  --v2c-shadow:var(--th-m3-shadow);
+  --glass-bg:var(--th-glass-bg);
+  --glass-border:var(--th-glass-border);
+  --input-bg:var(--th-input-bg);
+  --input-border:var(--th-input-border);
   /* ─── Цвета категорий тегов (пять живых из `tag_categories`):
      artist/copyright/general/character/meta. Тёмные значения = живой палитре
      (`shared/color.ts`, колонка `tag_categories.color`); светлые затемнены до
      AA 4.5:1 на светлых поверхностях: general 5.84/meta 8.22 на `#eef0fa`.
      НОВЫЕ имена (правило: новый цвет — новое имя); потребители — чипы
      задач 23/24 через `var(--cat-*, <server-hex>)`. */
-  --cat-artist:#ff4444;
-  --cat-copyright:#4488ff;
-  --cat-general:#cccccc;
-  --cat-character:#44cc44;
-  --cat-meta:#999999;
+  --cat-artist:var(--th-cat-artist);
+  --cat-copyright:var(--th-cat-copyright);
+  --cat-general:var(--th-cat-general);
+  --cat-character:var(--th-cat-character);
+  --cat-meta:var(--th-cat-meta);
   /* ─── Тень плитки (Todo 29): одна, статичная, в акцентном цвете ───
      НОВЫЕ имена. `--gv3-shadow-rest`/`--gv3-shadow-hover` удалены: их читал
      `gv3-*` Tile, поколение которого снесено, и к моменту этой правки они были
@@ -135,17 +136,17 @@
    каскад решает в пользу светлых токенов. danger/success/warning/radius/font
    и статус-токены остаются из :root. */
 [data-theme="light"] {
-  --bg:#f5f5f5;
-  --surface:#ffffff;
-  --surface2:#e8e8e8;
-  --text:#1a1a1a;
-  --text2:#666;
-  --accent:#4a90d9;
-  --border:#ddd;
-  --surface3:#d4d4d4;
-  --border-light:#eee;
-  --accent-glow:rgba(74,144,217,0.12);
-  --brand:#34d399;
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --border:var(--th-border);
+  --surface3:var(--th-surface-3);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
+  --brand:var(--th-brand);
   /* ─── Светлые значения шкалы мокапа gallery-v3.html:34-45 (T10) ─── */
   /* `--v2c-primary` ЕДИНСТВЕННЫЙ из десяти `--v2c-*`, у кого не было
      светлого значения: тёмный `#6366f1` утекал в светлую тему, и на
@@ -158,16 +159,16 @@
      on-surface/shadow), а НЕ цвета категорий тегов; палитра категорий
      вынесена ниже отдельным блоком `--cat-*`.
      Замер и границы правки — `MediaVaultLightContrast.test.ts`. */
-  --v2c-primary:#4338ca;
-  --v2c-primary-container:rgba(99,102,241,0.12);
-  --v2c-bg:#f5f5fa;
-  --v2c-surface:#ffffff;
-  --v2c-surface-container:#eef0fa;
-  --v2c-surface-container-high:#e2e5f5;
-  --v2c-on-surface:#1c1c33;
-  --v2c-on-surface-variant:#62627f;
-  --v2c-on-primary-container:#2f31a8;
-  --v2c-shadow:rgba(90,100,180,0.25);
+  --v2c-primary:var(--th-indigo-mv-primary);
+  --v2c-primary-container:var(--th-indigo-wash);
+  --v2c-bg:var(--th-m3-bg);
+  --v2c-surface:var(--th-m3-surface);
+  --v2c-surface-container:var(--th-m3-container);
+  --v2c-surface-container-high:var(--th-m3-container-high);
+  --v2c-on-surface:var(--th-m3-on-surface);
+  --v2c-on-surface-variant:var(--th-m3-on-surface-variant);
+  --v2c-on-primary-container:var(--th-indigo-on-container);
+  --v2c-shadow:var(--th-m3-shadow);
 /* Светлая палитра категорий. Значения измерены, не подобраны на глаз:
      каждая держит ≥4.5:1 (WCAG AA, мелкий текст) на всех четырёх
      светлых поверхностях; худшая пара general/`#e2e5f5` = 5.29.
@@ -176,15 +177,15 @@
      <server-hex>)` в задачах 23/24. До тех пор production-код сюда
      НЕ смотрит (цвет чипа приходит из БД, `useTagCategories.ts:139`),
      т.е. контраст категорий в светлой теме пока НЕ исправлен. */
-  --cat-artist:#991b1b;
-  --cat-copyright:#1e40af;
-  --cat-general:#5b5b6e;
-  --cat-character:#14532d;
-  --cat-meta:#454559;
-  --glass-bg:rgba(255,255,255,0.55);
-  --glass-border:rgba(255,255,255,0.75);
-  --input-bg:rgba(30,30,60,0.05);
-  --input-border:rgba(30,30,60,0.12);
+  --cat-artist:var(--th-cat-artist);
+  --cat-copyright:var(--th-cat-copyright);
+  --cat-general:var(--th-cat-general);
+  --cat-character:var(--th-cat-character);
+  --cat-meta:var(--th-cat-meta);
+  --glass-bg:var(--th-glass-bg);
+  --glass-border:var(--th-glass-border);
+  --input-bg:var(--th-input-bg);
+  --input-border:var(--th-input-border);
   /* Светлая тень плитки (Todo 29). Слабее, а НЕ сильнее: на светлой поверхности
      цветная тень при той же альфе читается тяжелее, поэтому светлой теме нужно
      меньше. Геометрия та же — здесь меняется только цвет, как и у `--v2c-*`. */
@@ -253,7 +254,7 @@ a:hover {
   left: -25%;
   width: 50%;
   height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, var(--th-shine-stop), transparent);
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
@@ -432,7 +433,7 @@ a:hover {
   left: -25%;
   width: 50%;
   height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, var(--th-shine-stop), transparent);
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
@@ -508,12 +509,14 @@ a:hover {
    legible in SFW mode by the owner's 2026-11-06 decision («хештеги можно
    показывать в gallery») — but THESE surfaces keep both, so the 6px stays.
 
-   THE RAMP applies to the CHIPS only. `.cs-card-thumb img`, `.nw-card-img` and
-   `.cc-cover-img` each already declare their own `transition` list — the search
-   card's page-flight, the new-card's hover zoom, the catalog's hover scale — and
-   a `transition: filter …` here would replace that list wholesale and kill the
-   animation the surface already has. Their blur therefore snaps, which is the
-   honest trade: the mode is a state, not an entrance.
+   THE RAMP applies to the CHIPS only. `.cs-card-thumb img` and `.nw-card-img`
+   each already declare their own `transition` list — the search card's
+   page-flight, the new-card's hover zoom — and a `transition: filter …` here
+   would replace that list wholesale and kill the animation the surface already
+   has. `.cc-cover-img` declares no transition at all (the catalog's cover hover
+   zoom was removed at the owner's request), so its blur snaps too. Their blur
+   therefore snaps, which is the honest trade: the mode is a state, not an
+   entrance.
 
    Literal `180ms` matches `SfwPlate.vue`'s entrance, so a plate arriving and a
    chip frosting land on one beat. The gate for it lives in the reduced-motion
@@ -589,25 +592,25 @@ html[data-sfw='true'] .cs-results .cs-card[data-sfw-mask='true'] .cs-tag-chip {
    галереи живут под `.gv-*`, правила поиска — в `views/search/search-obsidian.css`
    под `.cs-*` / `.ss-*`, поэтому маршруты не пересекаются. */
 html[data-gv-theme='obsidian'] {
-  --ob-ground: #050506;
-  --ob-well: #17191d;
-  --ob-raise: color-mix(in srgb, #17191d 55%, #3b3f46);
-  --ob-rule: #3b3f46;
-  --ob-rule-soft: color-mix(in srgb, #3b3f46 55%, transparent);
-  --ob-muted: #8a8f98;
-  --ob-ink: #d8dbe0;
-  --ob-ink-bright: #f2f4f6;
-  --ob-accent: #d8dbe0;
-  --ob-accent-ink: #050506;
-  --ob-accent-wash: rgba(216, 219, 224, 0.12);
-  --ob-focus: #d8dbe0;
-  --ob-field-edge: #8a8f98;
-  --ob-glass: rgba(23, 25, 29, 0.78);
-  --ob-scrim: rgba(5, 5, 6, 0.72);
-  --ob-preview: rgba(5, 5, 6, 0.55);
-  --ob-shadow: rgba(0, 0, 0, 0.65);
-  --ob-vignette: rgba(5, 5, 6, 0.12);
-  --ob-scrim-strong: rgba(5, 5, 6, 0.92);
+  --ob-ground: var(--th-ob-ground);
+  --ob-well: var(--th-ob-well);
+  --ob-raise: var(--th-ob-raise);
+  --ob-rule: var(--th-ob-rule);
+  --ob-rule-soft: var(--th-ob-rule-soft);
+  --ob-muted: var(--th-ob-muted);
+  --ob-ink: var(--th-ob-ink);
+  --ob-ink-bright: var(--th-ob-ink-bright);
+  --ob-accent: var(--th-ob-ink);
+  --ob-accent-ink: var(--th-ob-ground);
+  --ob-accent-wash: var(--th-ob-accent-wash);
+  --ob-focus: var(--th-ob-ink);
+  --ob-field-edge: var(--th-ob-muted);
+  --ob-glass: var(--th-ob-glass);
+  --ob-scrim: var(--th-ob-scrim);
+  --ob-preview: var(--th-ob-preview);
+  --ob-shadow: var(--th-ob-shadow);
+  --ob-vignette: var(--th-ob-vignette);
+  --ob-scrim-strong: var(--th-ob-scrim-strong);
   /* Lightbox (shared component) geometry/type under the gallery theme. Every
      consumer reads them with the original literal as fallback, so other routes
      and other builds keep the old lightbox pixel-for-pixel. */
@@ -623,7 +626,7 @@ html[data-gv-theme='obsidian'] {
   --ob-lb-transform: uppercase;
   --ob-lb-tracking: 0.05em;
   --ob-lb-panel-shadow: inset 1px 0 0 var(--ob-rule);
-  --ob-lb-match-wash: linear-gradient(rgba(216, 219, 224, 0.14), rgba(216, 219, 224, 0.14));
+  --ob-lb-match-wash: var(--th-ob-accent-wash-strong);
   /* Chips in the lightbox copy the sidebar's `.gv-chip` box and paint. */
   --ob-chip-margin: 1px;
   --ob-chip-pad: 3px 7px;
@@ -663,24 +666,24 @@ html[data-gv-theme='obsidian'] {
 }
 
 html[data-gv-theme='obsidian'][data-theme='light'] {
-  --ob-ground: #d8dbe0;
-  --ob-well: #eef0f2;
-  --ob-raise: #f7f8f9;
-  --ob-rule: #8a8f98;
-  --ob-rule-soft: color-mix(in srgb, #8a8f98 55%, transparent);
-  --ob-muted: #3b3f46;
-  --ob-ink: #050506;
-  --ob-ink-bright: #050506;
-  --ob-accent: #050506;
-  --ob-accent-ink: #d8dbe0;
-  --ob-accent-wash: rgba(5, 5, 6, 0.08);
-  --ob-focus: #050506;
-  --ob-field-edge: #3b3f46;
-  --ob-glass: rgba(238, 240, 242, 0.86);
-  --ob-scrim: rgba(5, 5, 6, 0.55);
-  --ob-preview: rgba(5, 5, 6, 0.45);
-  --ob-shadow: rgba(5, 5, 6, 0.25);
-  --ob-vignette: rgba(5, 5, 6, 0.12);
+  --ob-ground: var(--th-ob-l-ground);
+  --ob-well: var(--th-ob-l-well);
+  --ob-raise: var(--th-ob-l-raise);
+  --ob-rule: var(--th-ob-l-rule);
+  --ob-rule-soft: var(--th-ob-l-rule-soft);
+  --ob-muted: var(--th-ob-l-muted);
+  --ob-ink: var(--th-ob-l-ink);
+  --ob-ink-bright: var(--th-ob-l-ink);
+  --ob-accent: var(--th-ob-l-ink);
+  --ob-accent-ink: var(--th-ob-l-ground);
+  --ob-accent-wash: var(--th-ob-l-accent-wash);
+  --ob-focus: var(--th-ob-l-ink);
+  --ob-field-edge: var(--th-ob-l-muted);
+  --ob-glass: var(--th-ob-l-glass);
+  --ob-scrim: var(--th-ob-l-scrim);
+  --ob-preview: var(--th-ob-l-preview);
+  --ob-shadow: var(--th-ob-l-shadow);
+  --ob-vignette: var(--th-ob-l-vignette);
 }
 
 /* Документ, оболочка и общий хедер на маршруте галереи. */
@@ -764,13 +767,13 @@ html[data-gv-theme='obsidian'] .cc-stack {
 html[data-gv-theme='obsidian'] .gv-stack .v2c-bg,
 html[data-gv-theme='obsidian'] .cc-stack .v2c-bg {
   background-color: var(--ob-ground);
-  background-image: radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%);
+  background-image: radial-gradient(130% 95% at 50% -10%, var(--th-ob-grad-top) 0%, var(--th-ob-grad-mid) 46%, var(--th-ob-grad-bottom) 100%);
 }
 
 html[data-gv-theme='obsidian'][data-theme='light'] .gv-stack .v2c-bg,
 html[data-gv-theme='obsidian'][data-theme='light'] .cc-stack .v2c-bg {
   background-color: var(--ob-ground);
-  background-image: radial-gradient(130% 95% at 50% -10%, #e9ebee 0%, #d8dbe0 50%, #c9cdd3 100%);
+  background-image: radial-gradient(130% 95% at 50% -10%, var(--th-ob-l-grad-top) 0%, var(--th-ob-l-grad-mid) 50%, var(--th-ob-l-grad-bottom) 100%);
 }
 
 html[data-gv-theme='obsidian'] .gv-view {

@@ -12,6 +12,8 @@ import { join } from 'node:path'
  * а легаси-селекторы исчезли.
  * ═══════════════════════════════════════════════════════════════ */
 
+import { SHARED_THEME_CSS, resolvedHex } from './sharedTheme'
+
 const CSS_PATH = join(process.cwd(), 'src/content-mgmt/style.css')
 const CSS_SOURCE = readFileSync(CSS_PATH, 'utf8')
 
@@ -47,9 +49,12 @@ describe('content-mgmt/style.css — контракт рерайта', () => {
   })
 
   it(':root-токены заанкорены (SPA не грузит base.css)', () => {
-    expect(CSS_SOURCE).toContain('--bg:#121212')
-    expect(CSS_SOURCE).toContain('--accent:#f59e0b')
+    expect(SHARED_THEME_CSS).toContain('--th-bg: #121212')
+    expect(SHARED_THEME_CSS).toContain('--th-amber: #f59e0b')
+    expect(resolvedHex(CSS_SOURCE, ':root', '--bg')).toBe('#121212')
+    expect(resolvedHex(CSS_SOURCE, ':root', '--accent')).toBe('#f59e0b')
     expect(CSS_SOURCE).toContain('[data-theme="light"]')
+    expect(CSS_SOURCE).toContain("@import '../shared/theme/theme.css';")
   })
 
   it('легаси-классы content.css полностью удалены', () => {

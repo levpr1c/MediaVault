@@ -14,11 +14,11 @@
       and /new, which share `.mv-main`). ── */
 html[data-gv-theme='obsidian'] .mv-main:has(.cs-container) {
   background-color: var(--ob-ground);
-  background-image: radial-gradient(130% 95% at 50% -10%, #131519 0%, #0a0b0d 46%, #050506 100%);
+  background-image: radial-gradient(130% 95% at 50% -10%, var(--th-ob-grad-top) 0%, var(--th-ob-grad-mid) 46%, var(--th-ob-grad-bottom) 100%);
 }
 
 html[data-gv-theme='obsidian'][data-theme='light'] .mv-main:has(.cs-container) {
-  background-image: radial-gradient(130% 95% at 50% -10%, #e9ebee 0%, #d8dbe0 50%, #c9cdd3 100%);
+  background-image: radial-gradient(130% 95% at 50% -10%, var(--th-ob-l-grad-top) 0%, var(--th-ob-l-grad-mid) 50%, var(--th-ob-l-grad-bottom) 100%);
 }
 
 /* ── Container ── */
@@ -253,26 +253,26 @@ html[data-gv-theme='obsidian'] .cs-ai-badge {
    purple = both. Do NOT collapse these to --ob-scrim — the degree is useful
    content, not chrome. Selectors outrank the base scoped rule. */
 html[data-gv-theme='obsidian'] .cs-ai-badge {
-  color: #fff;
+  color: var(--th-badge-ink);
   border: 1px solid transparent;
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--generated {
-  background: rgba(220, 38, 38, 0.94);
-  border-color: rgba(248, 113, 113, 0.95);
-  color: #fff;
+  background: var(--th-badge-generated-bg);
+  border-color: var(--th-badge-generated-border);
+  color: var(--th-badge-ink);
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--assisted {
-  background: rgba(37, 99, 235, 0.94);
-  border-color: rgba(96, 165, 250, 0.95);
-  color: #fff;
+  background: var(--th-badge-assisted-bg);
+  border-color: var(--th-badge-assisted-border);
+  color: var(--th-badge-ink);
 }
 
 html[data-gv-theme='obsidian'] .cs-ai-badge.cs-ai-badge--both {
-  background: rgba(126, 34, 206, 0.94);
-  border-color: rgba(192, 132, 252, 0.95);
-  color: #fff;
+  background: var(--th-badge-both-bg);
+  border-color: var(--th-badge-both-border);
+  color: var(--th-badge-ink);
 }
 
 html[data-gv-theme='obsidian'] .cs-card-name {

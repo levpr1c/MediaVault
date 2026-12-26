@@ -13,6 +13,7 @@ import SettingsToolbar from '../mediavault/views/gallery/ui/SettingsToolbar.vue'
 import { useGalleryStore } from '../mediavault/stores/useGallery'
 import type { GalleryFile } from '../mediavault/views/gallery/core/types'
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
+import { SHARED_THEME_CSS, resolvedHex } from './sharedTheme'
 
 /* ═══════════════════════════════════════════════════════════════
  * Контракт геометрии угла галереи (D11, squircle).
@@ -265,7 +266,8 @@ describe('mediavault corners (D11) — радиусы остались legacy', 
 
   it('contract snapshot: защищённые токены на месте — --radius:8px и --accent:#64b5f6', () => {
     expect(declaration(cssBlock(styleCss, ':root'), '--radius')).toBe('8px')
-    expect(declaration(cssBlock(styleCss, ':root'), '--accent')).toBe('#64b5f6')
+    expect(SHARED_THEME_CSS).toContain('--th-blue: #64b5f6')
+    expect(resolvedHex(styleCss, ':root', '--accent')).toBe('#64b5f6')
   })
 
   it('contract snapshot: fallback каждой поверхности РАВЕН своему токену в :root', () => {

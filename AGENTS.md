@@ -59,6 +59,7 @@ Frontend (`static/vue/package.json`, `bun.lock`; Bun 1.4.5):
 | Медиа | `routes/media.py` → `services/media_serve.py` (`SafeFileResponse`, Range) |
 | Галерея | `static/vue/src/mediavault/views/gallery/` (реэкспорт → `ui/GalleryView.vue`) |
 | Лайтбокс | `static/vue/src/components/Lightbox*.vue` + `lightbox/mount.ts` |
+| Тема/цвета SPA | `static/vue/src/shared/theme/theme.css` (единый источник `--th-*`; остальные `style.css` только алиасят его) |
 | Тесты | `tests/` (pytest), `static/vue/src/__tests__/` (vitest), `static/vue/tests/e2e/` (Playwright) |
 
 ## ARCHITECTURAL FACTS
@@ -81,7 +82,7 @@ Frontend (`static/vue/package.json`, `bun.lock`; Bun 1.4.5):
 - Пакетный менеджер — **Bun** (`static/vue/bun.lock`, `bun install --frozen-lockfile`). `package-lock.json` оставлен только для теста `motionPluginSources.ts` — не удалять без правки теста.
 - Одна сборка: `bun run build` = `vue-tsc --noEmit && vite build && BUILD_STEP=shell vite build`; конфиг один — `static/vue/vite.config.ts` (старые `vite.*.config.ts` удалены). `static/dist` — gitignored; в Docker собирается внутри образа.
 - SPA-точки входа: `src/{admin,content-mgmt,mediavault,portal,settings}/...`; `src/shell/prepaint.ts` — отдельный classic IIFE (`dist/shell/boot.js`). Каждая точка ставит `MotionPlugin` ровно один раз; `MotionConfig reduced-motion="user"` + `useReducedMotion()` — обязательный гейт.
-- Токены дизайна у каждой сборки свои (`style.css`); `--v2c-*` (10 токенов) и радиусы/шрифты в `:root` запинены тестами (`MediaVaultTokens`, `MediaVaultCorners`, `MediaVaultLightContrast`, `GalleryUiStyleTokens`). Светлая тема — только цвета после `:root`, без `prefers-color-scheme`.
+- **Единый файл цветов SPA:** `static/vue/src/shared/theme/theme.css` (`--th-*`; тёмная в `:root`, светлая в `[data-theme="light"]`). Все сборки (`admin`, `content-mgmt`, `mediavault`, `portal`, `settings`) импортируют его в своём `style.css` и алиасят прежние имена (`--bg`, `--surface`, `--accent`, `--v2c-*`, `--ob-*`, `--glass-*`, …) через `var(--th-*)`. Менять палитру — только здесь; компоненты не объявляют новых цветов темы. `--v2c-*` (10 токенов) и радиусы/шрифты в `:root` запинены тестами (`MediaVaultTokens`, `MediaVaultCorners`, `MediaVaultLightContrast`, `GalleryUiStyleTokens`). Светлая тема — только цвета после `:root`, без `prefers-color-scheme`.
 - Шрифты: `Unbounded` — только заголовки/лого, `Medeo Sans` — тело. `window.innerWidth` запрещён (проверяется 12+ тестами); responsive — CSS media queries/composables. `backdrop-filter` запрещён на сетке/плитках.
 - Галерея: одна (`views/gallery/`), row-major раскладка абсолютными боксами (`core/layout/masonry.ts`), клиент грузит всю коллекцию и пагинирует сам (`core/data/media.ts`); `masonry-wall.vue` — только content-mgmt. `views/gallery/GalleryView.vue` — реэкспорт + `MotionConfig`/`data-gv-theme="obsidian"` (Obsidian-тема сейчас scoped на галерею; см. `events`/текущую ветку дизайна).
 - Лайтбокс — общие `components/Lightbox*.vue`; цвета берут `--ob-*` с fallback на старые значения, поэтому Obsidian применяется только на маршруте галереи (`html[data-gv-theme='obsidian']`), остальные маршруты видят прежний вид.
@@ -107,7 +108,7 @@ cd static/vue && bun run build
 cd static/vue && bun run test:e2e              # нужен живой :5050, в CI не запускается
 ```
 
-Текущая база: frontend — **199 файлов / 2602 passed / 2 expected-fail**; Python — **2207 тестов** (полный sequential: 2190 passed / 14 failed / 3 errors; все failed/errors порядко-зависимые и проходят файлами по отдельности, кроме `test_vault_settings_keys_accepted` при наличии `cryptomator-cli`). Полный последовательный прогон содержит известные **порядко-зависимые** падения (`auto_scan_folders`, `auto_scan_excludes_managed_galleries`, `security_fixes` thumbs, `thumbnail_users_state`, `tagfetch_untagged` и др.) и средовые (`test_vault_settings_keys_accepted` при наличии `cryptomator-cli`); проверять их точечно/в изоляции. `tests/conftest.py` патчит `_DB_DIR`/`_DB_PATH` до импорта приложения — порядок импортов священен. Тесты этого проекта частично контрактные (читают исходники/CSS), поэтому «зелёный тест» ≠ визуальная проверка (happy-dom без layout).
+Текущая база: frontend — **210 файлов / 2743 passed / 2 expected-fail**; Python — **2207 тестов** (полный sequential: 2190 passed / 14 failed / 3 errors; все failed/errors порядко-зависимые и проходят файлами по отдельности, кроме `test_vault_settings_keys_accepted` при наличии `cryptomator-cli`). Полный последовательный прогон содержит известные **порядко-зависимые** падения (`auto_scan_folders`, `auto_scan_excludes_managed_galleries`, `security_fixes` thumbs, `thumbnail_users_state`, `tagfetch_untagged` и др.) и средовые (`test_vault_settings_keys_accepted` при наличии `cryptomator-cli`); проверять их точечно/в изоляции. `tests/conftest.py` патчит `_DB_DIR`/`_DB_PATH` до импорта приложения — порядок импортов священен. Тесты этого проекта частично контрактные (читают исходники/CSS), поэтому «зелёный тест» ≠ визуальная проверка (happy-dom без layout).
 
 ## CONVENTIONS / ANTI-PATTERNS
 

@@ -45,6 +45,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { SHARED_THEME_CSS } from './sharedTheme'
 
 const PORTAL_DIR = join('src', 'portal')
 const CSS_PATH = join(PORTAL_DIR, 'style.css')
@@ -239,7 +240,7 @@ describe('portal build is self-contained (no cross-build class or token leak)', 
 
   it('resolves every custom property the portal bundle reads', () => {
     const defined = new Set<string>()
-    for (const source of [CSS, sharedCss]) {
+    for (const source of [SHARED_THEME_CSS, CSS, sharedCss]) {
       for (const m of source.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) defined.add(m[1]!)
     }
     /** Set at runtime, not in a stylesheet: `--x`/`--y` by `shared/fx/themeWave.ts:44-45`,
@@ -247,7 +248,7 @@ describe('portal build is self-contained (no cross-build class or token leak)', 
     const SET_AT_RUNTIME = new Set(['--x', '--y', '--i', '--glow-accent'])
 
     const unresolved = new Set<string>()
-    for (const source of [CSS, sharedCss]) {
+    for (const source of [SHARED_THEME_CSS, CSS, sharedCss]) {
       for (const m of source.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
         const name = m[1]!
         if (!defined.has(name) && !SET_AT_RUNTIME.has(name)) unresolved.add(name)

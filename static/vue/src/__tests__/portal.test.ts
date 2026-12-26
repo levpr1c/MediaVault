@@ -8,6 +8,7 @@ import LoginApp from '../portal/LoginApp.vue'
 import SetupApp from '../portal/SetupApp.vue'
 import PortalToolbar from '../portal/PortalToolbar.vue'
 import { readHomeConfig } from '../portal/store'
+import { resolveShared, resolvedHex } from './sharedTheme'
 
 /* ═══════════════════════════════════════════════════════════
  * E1: portal bundle (login + setup). (a) LoginApp → POST
@@ -578,17 +579,16 @@ describe('contract snapshot: portal style.css — toolbar cards', () => {
       [DARK, 'dark'],
       [LIGHT, 'light'],
     ] as const) {
-      const css = cssBlock(block)
       for (const token of ['--toolbar-btn-bg', '--toolbar-btn-border']) {
-        const value = declaration(css, token)
+        const value = resolvedHex(PORTAL_CSS_SOURCE, block, token, theme)
         expect(value, `${theme} ${token}`).toMatch(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/)
       }
     }
-    expect(declaration(cssBlock(DARK), '--toolbar-btn-bg')).not.toBe(
-      declaration(cssBlock(LIGHT), '--toolbar-btn-bg'),
+    expect(resolvedHex(PORTAL_CSS_SOURCE, DARK, '--toolbar-btn-bg', 'dark')).not.toBe(
+      resolvedHex(PORTAL_CSS_SOURCE, LIGHT, '--toolbar-btn-bg', 'light'),
     )
-    expect(declaration(cssBlock(DARK), '--toolbar-btn-bg')).not.toBe(
-      declaration(cssBlock(DARK), '--toolbar-btn-bg-hover'),
+    expect(resolvedHex(PORTAL_CSS_SOURCE, DARK, '--toolbar-btn-bg', 'dark')).not.toBe(
+      resolvedHex(PORTAL_CSS_SOURCE, DARK, '--toolbar-btn-bg-hover', 'dark'),
     )
   })
 
@@ -611,12 +611,12 @@ describe('contract snapshot: portal style.css — toolbar cards', () => {
   it('the amber scope re-points --accent for login and setup only, at an AA ratio', () => {
     // Vision 2f values win inside `.m3p-scope`; the global (home) accent is
     // untouched, which is the whole scope of the merge.
-    const scope = cssBlock('.m3p-scope')
+    const scope = resolveShared(cssBlock('.m3p-scope'))
     expect(scope).toContain('--accent: #f59e0b')
     expect(scope).toContain('--accent-contrast: #121212')
     expect(scope).toContain('--radius-hero: 14px')
     expect(scope).toContain('--radius-chip: 6px')
-    expect(cssBlock(DARK)).toContain('--accent: #6366f1')
+    expect(resolvedHex(PORTAL_CSS_SOURCE, DARK, '--accent', 'dark')).toBe('#6366f1')
     // The dark amber pair is 8.72:1; `#fff` on amber is 2.15:1 and must not be
     // used as button ink. Computed here, not quoted: retune either half and this
     // row goes red with the real number.

@@ -38,6 +38,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { cssBlock, readUiDir, stripComments } from './galleryCss'
+import { resolvedHex } from './sharedTheme'
 
 const styleCss = readFileSync(join(import.meta.dirname, '..', 'mediavault', 'style.css'), 'utf8')
 const dark = stripComments(cssBlock(styleCss, ':root'))
@@ -109,9 +110,8 @@ describe('mediavault style.css · every colour the gallery reads follows the the
     // `static/vue/AGENTS.md`: `--v2c-primary` is the ONE `--v2c-*` with a light
     // override (`style.css:151-163`), chosen so the gallery's hairline follows the
     // theme instead of drifting. Reversing the pair silently kills that.
-    const primary = (block: string): string => /--v2c-primary\s*:\s*([^;]+)/.exec(block)?.[1]?.trim() ?? ''
-    expect(primary(dark)).toBe('#6366f1')
-    expect(primary(light)).toBe('#4338ca')
+    expect(resolvedHex(styleCss, ':root', '--v2c-primary', 'dark')).toBe('#6366f1')
+    expect(resolvedHex(styleCss, '[data-theme="light"]', '--v2c-primary', 'light')).toBe('#4338ca')
   })
 })
 

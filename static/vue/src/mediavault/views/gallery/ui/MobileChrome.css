@@ -234,7 +234,7 @@
 }
 
 .gvm__sheet::backdrop {
-  background: rgb(4 5 8 / 0.62);
+  background: var(--th-mobile-chrome-scrim);
 }
 
 /* The opening gesture only. There is deliberately no EXIT animation: closing is

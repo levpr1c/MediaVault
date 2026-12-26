@@ -724,6 +724,16 @@ describe('ComicsCatalogView — responsive columns contract', () => {
     expect(css).toMatch(/\.cc-card-title\s*\{[^}]*min-width:\s*0;/)
     expect(css).toContain(':focus-visible')
     expect(css).toContain('@media (hover: hover)')
+    // No hover glow/zoom on the card itself (owner: silver hover border + shadow
+    // read as an ugly highlight around the cover). Only keyboard focus rings.
+    expect(css).not.toMatch(/\.cc-card:hover\s*\{/)
+    expect(css).not.toMatch(/\.cc-card:hover\s+\.cc-cover-img/)
+    expect(css).not.toMatch(/\.cc-card[^{]*:hover[^{]*\{[^}]*(outline|box-shadow|scale)\s*:/)
+    // Badge slots are fixed on every card: language top-left, pages top-right,
+    // source/date in the bottom meta row (whose reveal follows cardStyle).
+    expect(css).toMatch(/\.cc-lang\s*\{[^}]*left:\s*6px;\s*top:\s*6px;/)
+    expect(css).toMatch(/\.cc-pages\s*\{[^}]*right:\s*6px;\s*top:\s*6px;/)
+    expect(css).toMatch(/\.cc-card-meta\s*\{[^}]*justify-content:\s*space-between;/)
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*transition:\s*none;/)
     // Every colour goes through an Obsidian / --v2c token; no bare literals bypass them.

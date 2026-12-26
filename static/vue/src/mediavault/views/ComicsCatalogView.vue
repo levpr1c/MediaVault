@@ -1059,10 +1059,11 @@ onBeforeUnmount(() => {
 
 /* ─── The card ───
    Obsidian: radius 8, 1px `--ob-rule` hairline as outline (no layout shift),
-   `.cc-well` at 88%, no resting shadow, hover = scale 1.02 + silver hairline +
-   one shadow. Each card is its own inline-size container, so the caption strip
-   adapts to the card's ACTUAL width (not the viewport's) on a 320px phone or a
-   short ultrawide window. No backdrop blur (banned on repeating surfaces). */
+   `.cc-well` at 88%, no resting shadow. Hover deliberately changes NO outline,
+   shadow or scale (owner, 2026-12-26: the silver hover border + glow read as an
+   ugly highlight around the cover); the keyboard focus ring below is the only
+   border change. Each card is its own inline-size container, so the caption strip
+   adapts to the card's ACTUAL width (not the viewport's). No backdrop blur. */
 .cc-card {
   container: comic-card / inline-size;
   position: relative;
@@ -1078,15 +1079,6 @@ onBeforeUnmount(() => {
   color: inherit;
   cursor: pointer;
   isolation: isolate;
-  transition: scale 120ms ease-out, outline-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-@media (hover: hover) {
-  .cc-card:hover {
-    scale: 1.02;
-    outline-color: var(--ob-accent, #d8dbe0);
-    box-shadow: 0 2px 8px var(--ob-shadow, rgba(0, 0, 0, 0.65));
-  }
 }
 
 .cc-card:focus-visible {
@@ -1113,13 +1105,6 @@ onBeforeUnmount(() => {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: scale 0.2s ease;
-}
-
-@media (hover: hover) {
-  .cc-card:hover .cc-cover-img {
-    scale: 1.03;
-  }
 }
 
 .cc-cover-placeholder {
@@ -1466,7 +1451,6 @@ onBeforeUnmount(() => {
     animation: none;
   }
 
-  .cc-card,
   .cc-cover-img,
   .cc-chrome,
   .cc-icon-btn,
@@ -1475,14 +1459,6 @@ onBeforeUnmount(() => {
   .cc-search-clear,
   .cc-empty__action {
     transition: none;
-  }
-
-  .cc-card:hover {
-    scale: none;
-  }
-
-  .cc-card:hover .cc-cover-img {
-    scale: none;
   }
 
   .cc-card[data-card-style='simple'] .cc-card-body {

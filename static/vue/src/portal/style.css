@@ -9,6 +9,7 @@
 @import '@fontsource/unbounded/600.css';
 @import '@fontsource/unbounded/700.css';
 @import '@fontsource/unbounded/900.css';
+@import '../shared/theme/theme.css';
 
 *,
 *::before,
@@ -25,37 +26,35 @@
    settings/style.css. Do not remove. */
 :root {
   --font: 'Medeo Sans', sans-serif;
-  --accent: #6366f1;
-  --fg: #e7e7f5;
-  --fg-dim: #9d9db8;
-  --glass-bg: rgba(24, 24, 44, 0.42);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --input-bg: rgba(255, 255, 255, 0.06);
-  --input-border: rgba(255, 255, 255, 0.14);
-  --shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
-  --bg: linear-gradient(160deg, #0b0b18 0%, #101029 100%);
-  --g1: rgba(99, 102, 241, 0.34);
-  --g2: rgba(34, 211, 238, 0.22);
-  --g3: rgba(168, 85, 247, 0.26);
-  --g4: rgba(168, 85, 247, 0.20);
-  --g5: rgba(99, 102, 241, 0.24);
-  --g6: rgba(34, 211, 238, 0.12);
-  --conic: conic-gradient(from 0deg at 50% 50%,
-    rgba(99, 102, 241, 0.10), rgba(34, 211, 238, 0.08), rgba(168, 85, 247, 0.10),
-    rgba(99, 102, 241, 0.04), transparent 55%, rgba(99, 102, 241, 0.10));
+  --accent: var(--th-indigo);
+  --fg: var(--th-portal-fg);
+  --fg-dim: var(--th-portal-fg-dim);
+  --glass-bg: var(--th-glass-bg);
+  --glass-border: var(--th-glass-border);
+  --input-bg: var(--th-input-bg);
+  --input-border: var(--th-input-border);
+  --shadow: var(--th-portal-shadow);
+  --bg: linear-gradient(160deg, var(--th-portal-bg-start) 0%, var(--th-portal-bg-end) 100%);
+  --g1: var(--th-portal-g1);
+  --g2: var(--th-portal-g2);
+  --g3: var(--th-portal-g3);
+  --g4: var(--th-portal-g4);
+  --g5: var(--th-portal-g5);
+  --g6: var(--th-portal-g6);
+  --conic: var(--th-portal-conic);
   --grain-op: 0.07;
-  --danger: #ff6b6b;
-  --danger-border: rgba(255, 107, 107, 0.35);
-  --success: #66bb6a;
+  --danger: var(--th-portal-danger);
+  --danger-border: var(--th-portal-danger-border);
+  --success: var(--th-success);
   --radius: 20px;
   --radius-sm: 12px;
   --transition: 0.2s ease;
-  --surface2: rgba(255, 255, 255, 0.055);
-  --surface3: rgba(255, 255, 255, 0.1);
+  --surface2: var(--th-white-055);
+  --surface3: var(--th-white-10);
   /* C9: тулбар-кнопки как карточки Admin — непрозрачные (#1e1e1e/#2a2a2a/#333) */
-  --toolbar-btn-bg: #1e1e1e;
-  --toolbar-btn-bg-hover: #2a2a2a;
-  --toolbar-btn-border: #333;
+  --toolbar-btn-bg: var(--th-surface);
+  --toolbar-btn-bg-hover: var(--th-surface-2);
+  --toolbar-btn-border: var(--th-border);
   --theme-transition: 0.3s ease;
 }
 
@@ -68,32 +67,30 @@ html {
 
 html[data-theme="light"] {
   color-scheme: light;
-  --accent: #4f46e5;
-  --fg: #1c1c33;
-  --fg-dim: #62627f;
-  --glass-bg: rgba(255, 255, 255, 0.55);
-  --glass-border: rgba(255, 255, 255, 0.75);
-  --input-bg: rgba(30, 30, 60, 0.05);
-  --input-border: rgba(30, 30, 60, 0.12);
-  --shadow: 0 24px 70px rgba(90, 100, 180, 0.28);
-  --bg: linear-gradient(160deg, #eef1fb 0%, #dde2f4 100%);
-  --g1: rgba(99, 102, 241, 0.18);
-  --g2: rgba(34, 211, 238, 0.14);
-  --g3: rgba(168, 85, 247, 0.16);
-  --g4: rgba(168, 85, 247, 0.13);
-  --g5: rgba(99, 102, 241, 0.14);
-  --g6: rgba(34, 211, 238, 0.10);
-  --conic: conic-gradient(from 0deg at 50% 50%,
-    rgba(79, 70, 229, 0.10), rgba(6, 182, 212, 0.08), rgba(147, 51, 234, 0.10),
-    rgba(79, 70, 229, 0.04), transparent 55%, rgba(79, 70, 229, 0.10));
+  --accent: var(--th-indigo);
+  --fg: var(--th-portal-fg);
+  --fg-dim: var(--th-portal-fg-dim);
+  --glass-bg: var(--th-glass-bg);
+  --glass-border: var(--th-glass-border);
+  --input-bg: var(--th-input-bg);
+  --input-border: var(--th-input-border);
+  --shadow: var(--th-portal-shadow);
+  --bg: linear-gradient(160deg, var(--th-portal-bg-start) 0%, var(--th-portal-bg-end) 100%);
+  --g1: var(--th-portal-g1);
+  --g2: var(--th-portal-g2);
+  --g3: var(--th-portal-g3);
+  --g4: var(--th-portal-g4);
+  --g5: var(--th-portal-g5);
+  --g6: var(--th-portal-g6);
+  --conic: var(--th-portal-conic);
   --grain-op: 0.05;
-  --danger: #d64545;
-  --danger-border: rgba(214, 69, 69, 0.35);
-  --surface2: rgba(18, 18, 36, 0.06);
-  --surface3: rgba(18, 18, 36, 0.10);
-  --toolbar-btn-bg: #ffffff;
-  --toolbar-btn-bg-hover: #e8e8e8;
-  --toolbar-btn-border: #ddd;
+  --danger: var(--th-portal-danger);
+  --danger-border: var(--th-portal-danger-border);
+  --surface2: var(--th-portal-light-surface-2);
+  --surface3: var(--th-portal-light-surface-3);
+  --toolbar-btn-bg: var(--th-surface);
+  --toolbar-btn-bg-hover: var(--th-surface-2);
+  --toolbar-btn-border: var(--th-border);
 }
 
 html, body {
@@ -203,7 +200,7 @@ html[data-effects-level="0"] .portal-bg {
 }
 
 html[data-effects-level="0"] .portal-card {
-  background: #101029;
+  background: var(--th-portal-panel-bg);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: var(--input-border);
@@ -211,7 +208,7 @@ html[data-effects-level="0"] .portal-card {
 }
 
 html[data-effects-level="0"][data-theme="light"] .portal-card {
-  background: #eef1fb;
+  background: var(--th-portal-bg-start);
 }
 
 @keyframes meshA { from { transform: translate3d(-4%, -3%, 0) rotate(-4deg) scale(1); } to { transform: translate3d(4%, 3%, 0) rotate(4deg) scale(1.12); } }
@@ -1036,7 +1033,7 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
   padding: 10px 14px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--danger-border);
-  background: rgba(255, 107, 107, 0.1);
+  background: var(--th-portal-danger-wash);
   color: var(--danger);
   font-size: 13px;
 }
@@ -1103,13 +1100,13 @@ html[data-effects-level="0"][data-theme="light"] .portal-card {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #fff;
+  background: linear-gradient(135deg, var(--th-indigo), var(--th-indigo-violet));
+  color: var(--th-white);
 }
 
 .btn-primary:not(:disabled):hover {
   transform: translateY(-1px);
-  box-shadow: 0 8px 24px rgba(99, 102, 241, 0.40);
+  box-shadow: 0 8px 24px var(--th-portal-btn-glow);
   filter: brightness(1.06);
 }
 
@@ -1325,8 +1322,8 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   height: 14px;
   margin-right: 8px;
   vertical-align: -2px;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
+  border: 2px solid var(--th-white-035);
+  border-top-color: var(--th-white);
   border-radius: 50%;
   animation: portalSpin 0.7s linear infinite;
 }
@@ -1388,48 +1385,48 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 
 /* ─── M3 color tokens ─── */
 .v2c {
-  --v2c-bg: #0f1119;
-  --v2c-surface: #1a1c26;
-  --v2c-surface-container: #1e2030;
-  --v2c-surface-container-high: #262836;
-  --v2c-on-surface: #e2e3ee;
-  --v2c-on-surface-variant: #9395a6;
-  --v2c-primary: #6366f1;
-  --v2c-primary-container: rgba(99, 102, 241, 0.12);
-  --v2c-on-primary-container: #c7c9ff;
-  --v2c-secondary: #f59e0b;
-  --v2c-secondary-container: rgba(245, 158, 11, 0.12);
-  --v2c-tertiary: #34d399;
-  --v2c-tertiary-container: rgba(52, 211, 153, 0.12);
-  --v2c-quaternary: #38bdf8;
-  --v2c-quaternary-container: rgba(56, 189, 248, 0.12);
-  --v2c-shadow: rgba(0, 0, 0, 0.3);
-  --v2c-state-hover: rgba(255, 255, 255, 0.08);
-  --v2c-state-pressed: rgba(255, 255, 255, 0.12);
+  --v2c-bg: var(--th-m3-bg);
+  --v2c-surface: var(--th-m3-surface);
+  --v2c-surface-container: var(--th-m3-home-container);
+  --v2c-surface-container-high: var(--th-m3-home-container-high);
+  --v2c-on-surface: var(--th-m3-home-on-surface);
+  --v2c-on-surface-variant: var(--th-m3-home-on-surface-variant);
+  --v2c-primary: var(--th-indigo-home-primary);
+  --v2c-primary-container: var(--th-indigo-wash);
+  --v2c-on-primary-container: var(--th-indigo-home-on-container);
+  --v2c-secondary: var(--th-amber);
+  --v2c-secondary-container: var(--th-amber-wash);
+  --v2c-tertiary: var(--th-m3-tertiary);
+  --v2c-tertiary-container: var(--th-m3-tertiary-wash);
+  --v2c-quaternary: var(--th-m3-quaternary);
+  --v2c-quaternary-container: var(--th-m3-quaternary-wash);
+  --v2c-shadow: var(--th-m3-home-shadow);
+  --v2c-state-hover: var(--th-m3-state-hover);
+  --v2c-state-pressed: var(--th-m3-state-pressed);
 
   --v2c-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --v2c-ease-pop: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 [data-theme='light'] .v2c {
-  --v2c-bg: #f5f5fa;
-  --v2c-surface: #ffffff;
-  --v2c-surface-container: #f0f0f8;
-  --v2c-surface-container-high: #e8e8f0;
-  --v2c-on-surface: #1a1c26;
-  --v2c-on-surface-variant: #666878;
-  --v2c-primary: #5558e0;
-  --v2c-primary-container: rgba(85, 88, 224, 0.08);
-  --v2c-on-primary-container: #3536a0;
-  --v2c-secondary: #e09000;
-  --v2c-secondary-container: rgba(224, 144, 0, 0.08);
-  --v2c-tertiary: #20b080;
-  --v2c-tertiary-container: rgba(32, 176, 128, 0.08);
-  --v2c-quaternary: #2090d0;
-  --v2c-quaternary-container: rgba(32, 144, 208, 0.08);
-  --v2c-shadow: rgba(0, 0, 0, 0.08);
-  --v2c-state-hover: rgba(0, 0, 0, 0.06);
-  --v2c-state-pressed: rgba(0, 0, 0, 0.1);
+  --v2c-bg: var(--th-m3-bg);
+  --v2c-surface: var(--th-m3-surface);
+  --v2c-surface-container: var(--th-m3-home-container);
+  --v2c-surface-container-high: var(--th-m3-home-container-high);
+  --v2c-on-surface: var(--th-m3-home-on-surface);
+  --v2c-on-surface-variant: var(--th-m3-home-on-surface-variant);
+  --v2c-primary: var(--th-indigo-home-primary);
+  --v2c-primary-container: var(--th-indigo-wash-soft);
+  --v2c-on-primary-container: var(--th-indigo-home-on-container);
+  --v2c-secondary: var(--th-amber-soft);
+  --v2c-secondary-container: var(--th-amber-soft-wash);
+  --v2c-tertiary: var(--th-m3-tertiary);
+  --v2c-tertiary-container: var(--th-m3-tertiary-wash);
+  --v2c-quaternary: var(--th-m3-quaternary);
+  --v2c-quaternary-container: var(--th-m3-quaternary-wash);
+  --v2c-shadow: var(--th-m3-home-shadow);
+  --v2c-state-hover: var(--th-m3-state-hover);
+  --v2c-state-pressed: var(--th-m3-state-pressed);
 }
 
 /* ─── Page layout ─── */
@@ -1474,7 +1471,7 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   right: -160px;
   bottom: -200px;
   opacity: 0.32;
-  background: radial-gradient(circle at 60% 40%, #d946ef, transparent 70%);
+  background: radial-gradient(circle at 60% 40%, var(--th-indigo-fuchsia), transparent 70%);
   animation: driftB 30s ease-in-out infinite alternate;
 }
 
@@ -1573,12 +1570,12 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px -8px var(--th-modal-shadow-color);
   z-index: 300;
 }
 
 [data-theme='light'] .v2c-acct-menu {
-  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 12px 32px -8px var(--th-portal-m3p-shadow-color);
 }
 
 .v2c-acct-item {
@@ -1605,12 +1602,12 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 }
 
 .v2c-acct-quit {
-  color: #f87171;
+  color: var(--th-portal-danger-text);
 }
 
 .v2c-acct-quit:hover {
-  color: #fca5a5;
-  background: color-mix(in srgb, #ef4444 10%, transparent);
+  color: var(--th-portal-danger-text-soft);
+  background: color-mix(in srgb, var(--th-portal-danger-mix) 10%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1631,15 +1628,14 @@ html[data-no-effects] .portal-collapse-body .portal-field {
    The three class names are API: WarningBanner.test.ts finds them by name and
    `role="alert"` stays on the component — never rename either. */
 .v2c-banner {
-  --v2c-bn-accent: #f59e0b;
-  --v2c-bn-accent-hover: #d97706;
-  --v2c-bn-accent-glow: rgba(245, 158, 11, 0.14);
+  --v2c-bn-accent: var(--th-amber-bn-accent);
+  --v2c-bn-accent-hover: var(--th-amber-bn-hover);
+  --v2c-bn-accent-glow: var(--th-amber-bn-glow);
   --v2c-bn-r-panel: 12px;
   --v2c-bn-r-chip: 6px;
   --v2c-bn-tint: 12%;
   --v2c-bn-edge: 30%;
-  --v2c-bn-prism: linear-gradient(135deg,
-    #ff0080, #ff8c00, #40e0d0, #f59e0b, #a855f7, #ff0080);
+  --v2c-bn-prism: var(--th-prism-amber-gradient);
 
   position: fixed;
   top: 16px;
@@ -1681,8 +1677,8 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   padding: 2px;
   background: var(--v2c-bn-prism);
   background-size: 300% 300%;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask: linear-gradient(var(--th-white) 0 0) content-box, linear-gradient(var(--th-white) 0 0);
+  mask: linear-gradient(var(--th-white) 0 0) content-box, linear-gradient(var(--th-white) 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0.5;
@@ -1732,9 +1728,9 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 /* Light theme: the dark ratios disappear on white — same reason content-mgmt's
    glass family is not a ratio copy of its dark column. */
 [data-theme='light'] .v2c-banner {
-  --v2c-bn-accent: #d97706;
-  --v2c-bn-accent-hover: #b45309;
-  --v2c-bn-accent-glow: rgba(217, 119, 6, 0.16);
+  --v2c-bn-accent: var(--th-amber-bn-accent);
+  --v2c-bn-accent-hover: var(--th-amber-bn-hover);
+  --v2c-bn-accent-glow: var(--th-amber-bn-glow);
   --v2c-bn-tint: 18%;
   --v2c-bn-edge: 45%;
 }
@@ -1827,7 +1823,7 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: radial-gradient(ellipse at center, rgba(239, 68, 68, 0.18), transparent 70%);
+  background: radial-gradient(ellipse at center, var(--th-portal-locked-wash), transparent 70%);
   filter: blur(9px);
   opacity: 0.8;
   pointer-events: none;
@@ -1859,12 +1855,12 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   border-radius: inherit;
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, #ff8c00),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, #40e0d0),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #6366f1),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, #a855f7),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080)
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-prism-pink)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, var(--th-prism-orange)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, var(--th-prism-teal)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-indigo)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, var(--th-indigo-magenta)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-prism-pink))
   );
   background-size: 300% 300%;
   filter: blur(12px);
@@ -1901,7 +1897,7 @@ html[data-no-effects] .portal-collapse-body .portal-field {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--th-portal-banner-shadow);
   opacity: 0;
   transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 0;
@@ -1956,7 +1952,7 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 }
 
 .v2c-tile--on .v2c-chip {
-  background: color-mix(in srgb, var(--v2c-primary-container) 45%, #000);
+  background: color-mix(in srgb, var(--v2c-primary-container) 45%, var(--th-black));
 }
 
 @keyframes v2c-chip-pop {
@@ -2067,12 +2063,12 @@ html[data-no-effects] .portal-collapse-body .portal-field {
 .v2c-pill-label {
   background: linear-gradient(
     135deg,
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, #ff8c00),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, #40e0d0),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #6366f1),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, #a855f7),
-    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, #ff0080)
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-prism-pink)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 30%, var(--th-prism-orange)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 25%, var(--th-prism-teal)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-indigo)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 35%, var(--th-indigo-magenta)),
+    color-mix(in srgb, var(--glow-accent, var(--v2c-primary)) 40%, var(--th-prism-pink))
   );
   background-size: 300% 300%;
   -webkit-background-clip: text;
@@ -2208,20 +2204,20 @@ html[data-no-effects] .v2c-bg .blob {
          `--glass-shadow` instead.
      The old `--m3p-*` names are kept as aliases so every rule that reads them
      still resolves — nothing is renamed and nothing is deleted. */
-  --accent: #f59e0b;
-  --accent-hover: #d97706;
-  --accent-glow: rgba(245, 158, 11, 0.14);
+  --accent: var(--th-amber);
+  --accent-hover: var(--th-amber-hover);
+  --accent-glow: var(--th-amber-glow);
   /* The ink ON a filled accent surface. #fff on #f59e0b is 2.15:1 — it fails;
      #121212 on #f59e0b is 8.72:1. The light theme flips to white because its
      accent is the darker #b45309 (5.02:1). */
-  --accent-contrast: #121212;
+  --accent-contrast: var(--th-amber-contrast);
 
   /* Surfaces, adopted from content-mgmt (the 2f anchor). */
-  --surface: #1e1e1e;
-  --text: #e0e0e0;
-  --text2: #999;
-  --border: #333;
-  --border-light: #555;
+  --surface: var(--th-surface);
+  --text: var(--th-text);
+  --text2: var(--th-text-2);
+  --border: var(--th-border);
+  --border-light: var(--th-border-light);
 
   /* Radii: the 2f scale. Pills (999px) stay count-badges-only; dots are 50%. */
   --radius-hero: 14px;
@@ -2234,8 +2230,8 @@ html[data-no-effects] .v2c-bg .blob {
   --glass-border: color-mix(in srgb, var(--accent) 8%, transparent);
   --glass-border-strong: color-mix(in srgb, var(--accent) 22%, transparent);
   --glass-blur: 12px;
-  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.3);
-  --glass-shadow-lift: 0 10px 28px rgba(0, 0, 0, 0.3);
+  --glass-shadow: var(--th-portal-glass-shadow);
+  --glass-shadow-lift: var(--th-portal-glass-shadow-lift);
 
   /* Motion, from the mockup: portal had no step-transition token. */
   --step-transition: 0.26s;
@@ -2256,25 +2252,25 @@ html[data-no-effects] .v2c-bg .blob {
 /* Light theme: content-mgmt's contrast-safe amber pair, and the glass ratios it
    raises on purpose (8% of a near-black amber on white is invisible). */
 html[data-theme="light"] .m3p-scope {
-  --accent: #b45309;
-  --accent-hover: #92400e;
-  --accent-glow: rgba(180, 83, 9, 0.14);
-  --accent-contrast: #ffffff;
-  --surface: #ffffff;
-  --text: #1a1a1a;
-  --text2: #666;
-  --border: #ddd;
-  --border-light: #eee;
+  --accent: var(--th-amber);
+  --accent-hover: var(--th-amber-hover);
+  --accent-glow: var(--th-amber-glow);
+  --accent-contrast: var(--th-amber-contrast);
+  --surface: var(--th-surface);
+  --text: var(--th-text);
+  --text2: var(--th-text-2);
+  --border: var(--th-border);
+  --border-light: var(--th-border-light);
   --glass-bg: color-mix(in srgb, var(--surface) 84%, transparent);
   --glass-border: color-mix(in srgb, var(--accent) 14%, transparent);
   --glass-border-strong: color-mix(in srgb, var(--accent) 34%, transparent);
   --glass-blur: 10px;
-  --glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 6px 18px rgba(0, 0, 0, 0.1);
-  --glass-shadow-lift: 0 12px 32px rgba(0, 0, 0, 0.1);
+  --glass-shadow: var(--th-portal-glass-shadow);
+  --glass-shadow-lift: var(--th-portal-glass-shadow-lift);
   /* The portal's light danger (#d64545) measures 3.91:1 ON ITS OWN 10% wash —
      under the 4.5:1 floor for the error sentence. #b3261e is the same hue at
      5.91:1 there (6.53:1 on the bare card). Dark keeps #ff6b6b (5.32:1). */
-  --danger: #b3261e;
+  --danger: var(--th-portal-danger-m3p);
 }
 
 /* ── Login: the vision-2f floating card ───────────────────────────────────
@@ -2338,13 +2334,13 @@ html[data-theme="light"] .m3p-scope {
    Transition below hands off seamlessly (no JS choreography needed). ── */
 
 .m3p-scope {
-  --v2c-bg: #0f1119;       /* = .v2c token (HOME-FREEZE 973), scoped copy */
-  --v2c-primary: #6366f1;  /* = .v2c token (HOME-FREEZE 979), scoped copy */
+  --v2c-bg: var(--th-m3-bg);       /* = .v2c token (HOME-FREEZE 973), scoped copy */
+  --v2c-primary: var(--th-indigo-home-primary);  /* = .v2c token (HOME-FREEZE 979), scoped copy */
 }
 
 html[data-theme="light"] .m3p-scope {
-  --v2c-bg: #f5f5fa;
-  --v2c-primary: #5558e0;
+  --v2c-bg: var(--th-m3-bg);
+  --v2c-primary: var(--th-indigo-home-primary);
 }
 
 .m3p-bg-mirror {
@@ -2737,7 +2733,7 @@ html[data-effects-level="0"] .v2c-banner {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
   box-shadow: none !important;
-  background: var(--v2c-surface, #1a1c26) !important;
+  background: var(--v2c-surface, var(--th-m3-surface)) !important;
 }
 
 /* The prism edge is pure decoration — level 0 has no budget for it. */

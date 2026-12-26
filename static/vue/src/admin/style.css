@@ -6,6 +6,7 @@
    only 300/400/600 — без 500/700 админки). Unbounded НЕ импортируем: в admin/
    нет ни одного font-family:'Unbounded' (grep-proof). */
 @import 'medeo-font/sans.css';
+@import '../shared/theme/theme.css';
 
 *,
 *::before,
@@ -21,28 +22,28 @@
    cycles → guaranteed-invalid → var() resolves to initial (transparent bg,
    0px border). These anchors fix that. Do not remove. */
 :root {
-  --bg:#121212;
-  --surface:#1e1e1e;
-  --surface2:#2a2a2a;
-  --surface3:#383838;
-  --text:#e0e0e0;
-  --text2:#999;
-  --accent:#64b5f6;
-  --accent-hover:#42a5f5;
-  --border:#333;
-  --border-light:#555;
-  --accent-glow:rgba(100,181,246,0.12);
-  --brand:#34d399;
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --surface3:var(--th-surface-3);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --accent-hover:var(--th-blue-hover);
+  --border:var(--th-border);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
+  --brand:var(--th-brand);
   --transition:0.2s ease;
   --theme-transition:.35s ease;
-  --danger:#ef5350;
-  --success:#66bb6a;
-  --warning:#ffc107;
-  --pt-ok:#22c55e;
-  --pt-err:#ef4444;
-  --pt-run:#3b82f6;
-  --pt-idle:#4b5563;
-  --pt-track:#374151;
+  --danger:var(--th-danger);
+  --success:var(--th-success);
+  --warning:var(--th-warning);
+  --pt-ok:var(--th-pt-ok);
+  --pt-err:var(--th-pt-err);
+  --pt-run:var(--th-pt-run);
+  --pt-idle:var(--th-pt-idle);
+  --pt-track:var(--th-pt-track);
   --radius:8px;
   --font:'Medeo Sans',sans-serif;
 }
@@ -52,18 +53,18 @@
    каскад решает в пользу светлых токенов. danger/success/warning/radius/font
    и статус-токены остаются из :root. */
 [data-theme="light"] {
-  --bg:#f5f5f5;
-  --surface:#ffffff;
-  --surface2:#e8e8e8;
-  --text:#1a1a1a;
-  --text2:#666;
-  --accent:#4a90d9;
-  --accent-hover:#357abd;
-  --border:#ddd;
-  --surface3:#d4d4d4;
-  --border-light:#eee;
-  --accent-glow:rgba(74,144,217,0.12);
-  --brand:#34d399;
+  --bg:var(--th-bg);
+  --surface:var(--th-surface);
+  --surface2:var(--th-surface-2);
+  --text:var(--th-text);
+  --text2:var(--th-text-2);
+  --accent:var(--th-blue);
+  --accent-hover:var(--th-blue-hover);
+  --border:var(--th-border);
+  --surface3:var(--th-surface-3);
+  --border-light:var(--th-border-light);
+  --accent-glow:var(--th-blue-glow);
+  --brand:var(--th-brand);
 }
 
 html, body {
@@ -127,7 +128,7 @@ a:hover {
   left: -25%;
   width: 50%;
   height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, var(--th-shine-stop), transparent);
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
@@ -288,7 +289,7 @@ a:hover {
   left: -25%;
   width: 50%;
   height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, var(--th-shine-stop), transparent);
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
@@ -466,7 +467,7 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--th-scrim-60);
   padding: 16px;
 }
 
@@ -476,7 +477,7 @@ a:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 40px var(--th-modal-shadow-color);
 }
 
 .db-modal-wide {
@@ -661,7 +662,7 @@ a:hover {
   left: -25%;
   width: 50%;
   height: 100%;
-  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  background: linear-gradient(105deg, transparent, var(--th-shine-stop), transparent);
   transform: translateX(-120%);
   pointer-events: none;
   z-index: 1;
@@ -698,7 +699,7 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--th-scrim-60);
   padding: 16px;
 }
 
@@ -708,7 +709,7 @@ a:hover {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 40px var(--th-modal-shadow-color);
 }
 
 .uv-modal-header {

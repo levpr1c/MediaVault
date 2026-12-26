@@ -11,6 +11,7 @@ import type { GalleryFile } from '../mediavault/views/gallery/core/types'
 import type { Placement } from '../mediavault/views/gallery/core/layout/masonry'
 import { GALLERY_BELOW_CAPTION_HEIGHT } from '../mediavault/views/gallery/ui/use-gallery-card-style'
 import type { GalleryStyleMode } from '../shared/galleryCardStyle'
+import { resolvedHex } from './sharedTheme'
 
 /* ═══════════════════════════════════════════════════════════════
  * GUARD — in `below`, the caption is a ROW on the tile's own
@@ -184,12 +185,12 @@ describe('contract snapshot: below · the caption sits on an opaque plate, never
     const background = declaration(plate, 'background') ?? ''
     expect(background).toMatch(/^var\(--v2c-surface,\s*#[0-9a-f]{6}\)$/)
     // And the fallback must be the token's real dark value, not a guess.
-    const token = /^\s*--v2c-surface:\s*(#[0-9a-f]{6});/m.exec(TILE_STYLES)?.[1]
-    expect(token).toBeDefined()
-    expect(background).toContain(token as string)
+    const token = resolvedHex(TILE_STYLES, ':root', '--v2c-surface', 'dark')
+    expect(token).toMatch(/^#[0-9a-f]{6}$/)
+    expect(background).toContain(token)
     // …and the light theme has to override it, or the caption is a dark band on a
     // white card.
-    expect(/\[data-theme="light"\][\s\S]*?--v2c-surface:\s*#/m.test(TILE_STYLES)).toBe(true)
+    expect(resolvedHex(TILE_STYLES, '[data-theme="light"]', '--v2c-surface', 'light')).not.toBe(token)
   })
 
   it('the plate spans the full tile width at the image bottom', () => {

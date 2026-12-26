@@ -63,15 +63,13 @@ async def quick_scan(force=False):
                 return (0, 0)
 
             current_count = await count_media_files(media_dir)
-            prev_count = s.get('startup_scan_count', 0)
-            prev_dir = s.get('startup_scan_dir', '')
 
-            if not force and prev_dir == media_dir and current_count == prev_count:
-                log.debug('quick_scan: file count unchanged, skipping', current_count=current_count)
-                async with _scan_progress_lock:
-                    _scan_progress['status'] = 'idle'
-                return (0, 0)
-
+            # ALWAYS reconcile the index with the tree. The old "same file count
+            # as last startup → skip" shortcut missed the case this scan exists
+            # for: a deleted photo plus an added one keeps the count identical,
+            # while the deleted row stays in the gallery (404 thumbnail, black
+            # tile) and the new file is never indexed. A walk over filenames is
+            # cheap; metadata is only computed for rows that are NOT in the DB.
             log.info(
                 'quick_scan: scanning',
                 media_dir=media_dir,
@@ -95,11 +93,27 @@ async def quick_scan(force=False):
             async with get_async_session() as session:
                 try:
                     all_db_paths = set(row[0] for row in (await session.execute(text('SELECT path FROM files'))).fetchall())
+                    tree = await asyncio.to_thread(_walk_media_tree, media_dir)
+
+                    # One disk walk, two cheap in-memory passes: collect all visible
+                    # paths FIRST so we know which DB rows are stale before inserting
+                    # new ones. Otherwise a moved file is INSERTed at the new path and
+                    # the subsequent relocation UPDATE collides with that fresh row.
                     seen_paths = set()
-                    name_to_rel = {}
+                    for root, _dirs, files in tree:
+                        for f in files:
+                            if f.startswith('.') or os.path.splitext(f)[1].lower() not in _MEDIA_EXTS:
+                                continue
+                            seen_paths.add(os.path.relpath(os.path.join(root, f), media_dir))
+
+                    stale_by_name: dict[str, list[str]] = {}
+                    for path in all_db_paths - seen_paths:
+                        stale_by_name.setdefault(os.path.basename(path), []).append(path)
+                    relocated_from: set[str] = set()
+                    relocated = 0
 
                     _last_top = None
-                    for root, dirs, files in await asyncio.to_thread(_walk_media_tree, media_dir):
+                    for root, _dirs, files in tree:
                         rel_path = os.path.relpath(root, media_dir)
                         top_dir = rel_path.split('/')[0] if '/' in rel_path else '.'
                         if top_dir != _last_top:
@@ -116,10 +130,42 @@ async def quick_scan(force=False):
                                 continue
                             full = os.path.join(root, f)
                             rel = os.path.relpath(full, media_dir)
-                            seen_paths.add(rel)
-                            name_to_rel[f] = rel
                             if rel in all_db_paths:
                                 continue
+
+                            # Moved file: if a stale row has the same basename and the
+                            # target is not already in the DB, relocate that row (keeping
+                            # its tags and `file_tags`) instead of inserting a blank one.
+                            old_path = next(
+                                (p for p in stale_by_name.get(f, ()) if p not in relocated_from),
+                                None,
+                            )
+                            if old_path:
+                                try:
+                                    size = os.path.getsize(full)
+                                    mtime = int(os.path.getmtime(full))
+                                    # Savepoint: a failed relocation must not poison the
+                                    # outer transaction (nor roll back freshly inserted rows).
+                                    async with session.begin_nested():
+                                        await session.execute(
+                                            text('UPDATE files SET path = :new_path, name = :name, '
+                                                 'size = :size, mtime = :mtime WHERE path = :path'),
+                                            {'new_path': rel, 'name': f, 'size': size,
+                                             'mtime': mtime, 'path': old_path},
+                                        )
+                                        await session.execute(
+                                            text('UPDATE file_tags SET path = :new_path WHERE path = :path'),
+                                            {'new_path': rel, 'path': old_path},
+                                        )
+                                    all_db_paths.discard(old_path)
+                                    all_db_paths.add(rel)
+                                    relocated_from.add(old_path)
+                                    relocated += 1
+                                    log.debug('[Relocate quick_scan] →', path=old_path, new_rel=rel)
+                                    continue
+                                except Exception as exc:
+                                    log.warning('quick_scan: relocation failed', path=old_path, new_rel=rel, error=exc)
+
                             try:
                                 auto_tags = await get_auto_tags(full)
                                 auto_set = set(t.strip() for t in auto_tags.split(',') if t.strip()) if auto_tags else set()
@@ -158,22 +204,12 @@ async def quick_scan(force=False):
                         stale = set()
                     if stale:
                         log.debug(
-                            'quick_scan: stale DB records (files not on disk); trying relocate first',
+                            'quick_scan: stale DB records (files not on disk)',
                             count=len(stale),
                         )
                         for path in stale:
-                            basename = os.path.basename(path)
-                            new_rel = name_to_rel.get(basename)
-                            if new_rel:
-                                try:
-                                    await session.execute(text('UPDATE files SET path = :new_path WHERE path = :path'),
-                                                          {'new_path': new_rel, 'path': path})
-                                    log.debug('[Relocate quick_scan] →', path=path, new_rel=new_rel)
-                                except Exception:
-                                    await remove_stale_record(session, path, 'quick_scan: relocation target already in DB')
-                            else:
-                                await remove_stale_record(session, path, 'quick_scan: file not found on disk')
-                            stale_count += 1
+                            await remove_stale_record(session, path, 'quick_scan: file not found on disk')
+                    stale_count = len(stale)
                 finally:
                     await session.commit()
 
@@ -183,8 +219,10 @@ async def quick_scan(force=False):
             save_settings(s)
 
             log.info(
-                'quick_scan done: new, errors',
+                'quick_scan done: new, relocated, stale, errors',
                 count=count,
+                relocated=relocated,
+                stale=stale_count,
                 errors=errors,
                 current_count=current_count,
             )

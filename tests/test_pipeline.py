@@ -183,6 +183,23 @@ async def test_auto_can_be_switched_off(monkeypatch, no_spawn):
     assert no_spawn == []
 
 
+async def test_later_launch_with_auto_off_does_not_quick_scan(monkeypatch, no_spawn):
+    monkeypatch.setitem(live_settings, pipeline.SETTING_AUTO, False)
+    monkeypatch.setitem(live_settings, 'media_dir', '/tmp/media')
+    monkeypatch.setattr(pipeline, 'detect',
+                        _detect(_detected(files=100, comics=3, sfw_pending=0, kind_pending=0)))
+
+    async def _scheduled() -> dict:
+        return {'sfw': 'skipped_disabled', 'content_kind': 'skipped_disabled'}
+
+    monkeypatch.setattr(pipeline, '_maybe_classify_autostart', _scheduled)
+
+    outcome = await pipeline.startup()
+    assert outcome['scheduled'] == []
+    assert 'scan:auto:disabled' in outcome['skipped']
+    assert no_spawn == []
+
+
 async def test_later_launch_runs_only_unfinished_classification(monkeypatch, no_spawn, manual_only):
     monkeypatch.setitem(live_settings, pipeline.SETTING_AUTO, True)
     monkeypatch.setattr(pipeline, 'detect',
@@ -204,6 +221,7 @@ async def test_later_launch_runs_only_unfinished_classification(monkeypatch, no_
 
 async def test_later_launch_skips_finished_classification(monkeypatch, no_spawn, manual_only):
     monkeypatch.setitem(live_settings, pipeline.SETTING_AUTO, True)
+    monkeypatch.setitem(live_settings, 'media_dir', '/tmp/media')
     monkeypatch.setattr(pipeline, 'detect',
                         _detect(_detected(files=100, comics=3, sfw_pending=0, kind_pending=0)))
 
@@ -213,8 +231,10 @@ async def test_later_launch_skips_finished_classification(monkeypatch, no_spawn,
     monkeypatch.setattr(pipeline, '_maybe_classify_autostart', _forbidden)
 
     outcome = await pipeline.startup()
-    assert outcome['scheduled'] == []
+    # A late launch still reconciles the index with disk via the cheap quick scan.
+    assert outcome['scheduled'] == ['scan:quick']
     assert 'classify:done' in outcome['skipped']
+    assert [name for name, _coro in no_spawn] == ['startup-quick-scan']
 
 
 async def test_second_launch_does_not_rerun_finished_comics(monkeypatch, no_spawn):
@@ -222,13 +242,16 @@ async def test_second_launch_does_not_rerun_finished_comics(monkeypatch, no_spaw
     state = {pipeline.STAGE_COMICS: {'status': 'empty', 'detail': 'no_comics_dir'},
              pipeline.STAGE_SCAN: {'status': 'done', 'detail': 'added=10'}}
     monkeypatch.setitem(live_settings, pipeline.SETTING_AUTO, True)
+    monkeypatch.setitem(live_settings, 'media_dir', '/tmp/media')
     monkeypatch.setattr(pipeline, 'detect',
                         _detect(_detected(files=10, comics=0, sfw_pending=0, kind_pending=0,
                                           state=state)))
     outcome = await pipeline.startup()
     assert outcome['first_launch'] is False
     assert pipeline.STAGE_COMICS not in outcome['scheduled']
-    assert no_spawn == []
+    # Only the fast index reconciliation runs on a late launch — never full scan/comics.
+    assert outcome['scheduled'] == ['scan:quick']
+    assert [name for name, _coro in no_spawn] == ['startup-quick-scan']
 
 
 async def test_manual_stages_are_refused_while_a_stage_runs(monkeypatch):

@@ -8,7 +8,9 @@
 3. Файлы, у которых так и нет настоящих тегов, получают теги от модели — тоже
    отдельной кнопкой, никогда автоматом.
 4. SFW + art/real — отдельные модели, и на ПОЗДНЕМ старте эти две ДОзапускаются,
-   если не были закончены.
+   если не были закончены. Поздний старт также выполняет быстрый инкрементальный
+   скан (`quick_scan`): устаревшие строки удалённых файлов уходят из индекса,
+   новые файлы добираются, без пересчёта метаданных существующих строк.
 5. Файл, чей пост нигде не нашёлся, получает `source_site = 'manual'` (пишется
    не здесь — см. `tasks/scan_markers.mark_tags_not_found`).
 
@@ -16,7 +18,7 @@
 
 | стадия      | 1-й запуск | поздний запуск | кнопка |
 |-------------|-----------|----------------|--------|
-| `scan`      | авто      | —              | да     |
+| `scan`      | авто (полный) | быстрый скан (сверка индекса) | да |
 | `comics`    | авто      | —              | да     |
 | `classify`  | —         | авто, если не закончена | да |
 | `tagfetch`  | никогда   | никогда        | да     |
@@ -729,7 +731,24 @@ async def startup() -> dict:
         log.info('pipeline: first launch — scan scheduled (comics follow the scan)')
         return outcome
 
-    # Поздний запуск: авто — ТОЛЬКО классификация, и только незаконченная.
+    # Поздний запуск: быстрый инкрементальный скан каждый старт (подтвердить,
+    # что удалённые на диске файлы ушли и из индекса, и добрать новые), затем
+    # до-классификация незаконченного.
+    if enabled:
+        media_dir = str(_state.settings.get('media_dir') or '')
+        if not media_dir:
+            outcome['skipped'].append('scan:no_media_dir')
+        else:
+            from . import scan as scan_module
+
+            if scan_module._scan_in_progress:
+                outcome['skipped'].append('scan:scan_in_progress')
+            else:
+                _state.spawn_task('startup-quick-scan', scan_module.quick_scan())
+                outcome['scheduled'].append('scan:quick')
+    else:
+        outcome['skipped'].append('scan:auto:disabled')
+
     if detected.get(STAGE_CLASSIFY, {}).get('done'):
         outcome['skipped'].append('classify:done')
     else:

@@ -114,15 +114,13 @@ def render_template(request: Request, template_name: str, **context) -> HTMLResp
 
 
 def _is_dir_empty(path: str) -> bool:
-    """Quick check if directory has no files at all (max depth=2)."""
+    """True only when the visible tree has no files at any depth."""
     try:
-        for entry in os.scandir(path):
-            if entry.is_file(follow_symlinks=False) and not entry.name.startswith('.'):
-                return False
-            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith('.'):
-                for sub in os.scandir(entry.path):
-                    if sub.is_file(follow_symlinks=False) and not sub.name.startswith('.'):
-                        return False
+        for _root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if not d.startswith('.')]
+            for name in files:
+                if not name.startswith('.'):
+                    return False
         return True
     except Exception:
         return True

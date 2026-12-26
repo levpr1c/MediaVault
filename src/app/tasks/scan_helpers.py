@@ -14,10 +14,10 @@ from ..config import (
 )
 from ..services.media_helpers import (
     _video_has_audio_sync,  # noqa: F401 — re-export: scan.py imports it from here
-    compute_dhash as _compute_dhash_sync,
-    get_image_dimensions as _get_image_dimensions_sync,
     video_has_audio,
 )
+from ..services.media_helpers import compute_dhash as _compute_dhash_sync
+from ..services.media_helpers import get_image_dimensions as _get_image_dimensions_sync
 
 
 def _walk_media_tree(media_dir):
@@ -46,14 +46,20 @@ async def get_aspect_ratio_tag(width, height):
 
 
 def _is_dir_empty_sync(path):
+    """True only when the WHOLE visible tree has no files (any depth).
+
+    The old version looked at root files and one level of children. A library
+    whose media lives deeper (``Downloads/<Site>/<pack>/<file>``) read as
+    “empty/unmounted” while it was fully mounted, so both full_scan and
+    quick_scan skipped stale-record deletion forever. Dot-directories and
+    dot-files are ignored, matching the media walk.
+    """
     try:
-        for entry in os.scandir(path):
-            if entry.is_file(follow_symlinks=False) and not entry.name.startswith('.'):
-                return False
-            if entry.is_dir(follow_symlinks=False) and not entry.name.startswith('.'):
-                for sub in os.scandir(entry.path):
-                    if sub.is_file(follow_symlinks=False) and not sub.name.startswith('.'):
-                        return False
+        for _root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs if not d.startswith('.')]
+            for name in files:
+                if not name.startswith('.'):
+                    return False
         return True
     except Exception:
         return True

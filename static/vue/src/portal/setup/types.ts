@@ -1,7 +1,7 @@
 /**
  * Domain types for the first-run setup wizard.
  *
- * Ported from `/home/mediavault/Projects/setup-mockup/src/core/types.ts` with two
+ * Ported from the setup mockup's `src/core/types.ts` with two
  * changes only: the credential source id is a named type (it was inline) and the
  * wire shape gained nothing — because the mockup deliberately mirrored
  * MediaVault's `POST /setup` body (src/app/routes/misc.py), so the payload drops

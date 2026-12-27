@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+      - 'maintenance/**'
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup uv and Python
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.14.0'
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Check lockfile freshness
+        run: uv lock --check
+
+      - name: Lint tests
+        run: uv run ruff check tests/
+
+      - name: Run tests
+        run: uv run pytest tests/ -q --no-header --no-cov
+
+  frontend:
+    name: Frontend (Vue / TypeScript)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: static/vue
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Audit dependencies
+        run: bun audit --audit-level=high
+
+      - name: Type-check
+        run: bun run type-check
+
+      - name: Run tests
+        run: bunx vitest run
+
+      - name: Build
+        run: bun run build
+
+  docker:
+    name: Docker image build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: mediavault:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

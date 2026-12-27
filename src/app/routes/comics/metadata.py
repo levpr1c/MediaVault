@@ -13,7 +13,6 @@ from sqlalchemy import text
 
 from ...auth import require_admin
 from ...database import get_async_session
-
 from ...schemas import MetadataExportResult, MetadataImportResult
 from .common import _settings
 
@@ -127,7 +126,9 @@ async def api_comics_metadata_import(request: Request, admin_user: dict = Depend
             possible_folders.append(os.path.dirname(os.path.join(combined_dir, page_path_str)))
         if page_path_str and os.path.isabs(page_path_str):
             possible_folders.append(os.path.dirname(page_path_str))
-        cryptomator_base = "/home/mediavault/.local/share/Cryptomator/mnt/Encrypted files/Downloads"
+        cryptomator_base = os.path.join(
+            os.path.expanduser('~'), '.local', 'share', 'Cryptomator', 'mnt', 'Encrypted files', 'Downloads'
+        )
         possible_folders.append(os.path.dirname(os.path.join(cryptomator_base, page_path_str)))
 
         meta_path = None
@@ -154,7 +155,7 @@ async def api_comics_metadata_import(request: Request, admin_user: dict = Depend
             for base in search_bases:
                 if not base or not os.path.isdir(base):
                     continue
-                for root, dirs, files in os.walk(base):
+                for root, _dirs, files in os.walk(base):
                     for f in files:
                         if f == 'metadata.json':
                             meta_path_candidate = os.path.join(root, f)

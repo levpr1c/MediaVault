@@ -1,8 +1,6 @@
 site_name: MediaVault
 site_description: Документация MediaVault — локальный сборщик, тегировщик и просмотрщик медиа
-site_url: https://localhost:3001/mediavault/
-repo_url: https://github.com/levpr1c/MediaVault
-edit_uri: blob/main/docs/
+site_url: http://localhost:8000/
 
 # Относительно папки с этим конфигом (docs/)
 docs_dir: .

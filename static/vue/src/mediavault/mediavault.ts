@@ -1,3 +1,4 @@
+// MediaVault SPA entry point.
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { MotionPlugin } from 'motion-v'
